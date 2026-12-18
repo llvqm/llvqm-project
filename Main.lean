@@ -3,6 +3,7 @@ import LLVQM.IR.Rules
 import LLVQM.ISA
 import LLVQM.Target
 import LLVQM.Target.Model
+import LLVQM.Placement
 import Lean
 
 open LLVQM Lean
@@ -42,6 +43,9 @@ private structure Request where
   maxQubits : Nat := 20
   device : Option String := none
   revision : Option String := none
+  placement : Option (List Nat) := none
+  capacity : Option Nat := none
+  entries : Option (List (List Nat)) := none
   deriving FromJson
 
 private def kernel (input : String) : LLVQM.Result String := do
@@ -54,6 +58,13 @@ private def kernel (input : String) : LLVQM.Result String := do
     let revision := r.revision.getD ""
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (Target.identity p device revision)).compress
+  | "place" =>
+    let some labels := r.placement | throw "missing placement"
+    let some capacity := r.capacity | throw "missing capacity"
+    let some device := r.device | throw "missing device"
+    let some revision := r.revision | throw "missing revision"
+    if device.isEmpty || revision.isEmpty then throw "missing device or revision"
+    return (toJson (← Placement.place p device revision labels capacity r.entries)).compress
   | "opt" => return (← p.optimize r.passes).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "lower" => return (← p.numeric r.bindings).render
