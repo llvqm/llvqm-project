@@ -22,14 +22,14 @@ case "$suite" in
   all|proofs) (cd proofs && lake build && lake env lean Audit.lean) ;;
 esac
 case "$suite" in
-  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics ;;
+  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking ;;
 esac
 case "$suite" in
-  all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing test_kingston test_kingston_codec test_forte ;;
+  all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing test_kingston test_kingston_codec test_forte test_search.IBM ;;
 esac
 case "$suite" in
   all|native)
-    "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files
+    "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files test_search.H2
     lake env lean --run tests/Native.lean
     lake env lean --run examples/Linked.lean
     ;;

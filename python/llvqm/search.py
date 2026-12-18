@@ -1,0 +1,260 @@
+"""Seeded proposals, exact kernel reconstruction, per-file verification and ranking."""
+from collections import Counter
+from dataclasses import dataclass
+from itertools import combinations
+import random
+import tomllib
+
+from . import h2, ionq, kingston
+from .artifacts import Verified, compare
+from .core import Error, PASSES, ROOT, digest, kernel, replay, trace
+from .metrics import metrics
+from .native import THEOREM, lower
+from .profiles import UnknownCapability, profile, require
+from .result import Diagnostic
+from .routing import RouteError
+
+OBJECTIVES = {
+    "two-qubit": ("path_two_qubit_max", "path_depth_bound"),
+    "depth": ("path_depth_bound", "path_two_qubit_max"),
+    "total": ("two_qubit", "path_two_qubit_max", "path_depth_bound"),
+}
+CODECS = {"kingston": kingston.CODEC, "forte": ionq.CODEC, "h2": h2.CODEC}
+UNITS = {"kingston": "physical OpenQASM gates", "forte": "native IonQ pulses",
+         "h2": "H2 QIR calls before vendor optimization"}
+DEFAULT_BUDGET = 6
+MAX_BUDGET = 64
+
+
+def options(objective, budget, seed):
+    if objective not in OBJECTIVES:
+        raise Error(f"unknown optimization objective {objective!r}")
+    if type(budget) is not int or not 1 <= budget <= MAX_BUDGET:
+        raise Error(f"search budget must be between 1 and {MAX_BUDGET}")
+    if type(seed) is not int or seed < 0:
+        raise Error("expected a nonnegative integer seed")
+
+
+def rank(rows, objective="two-qubit"):
+    """Order eligible trials. A faster candidate cannot justify a new zero wire."""
+    fields = OBJECTIVES[objective]
+
+    def eligible(r):
+        return (r.get("status") == 0 and r.get("verdict") == "checked"
+                and r.get("ancillas") in (0, 1)
+                and all(r.get("checks", {}).get(k) == "checked"
+                        for k in ("proof", "constraints", "readback", "isa"))
+                and all(v == "checked" for v in r["checks"].values()))
+
+    def score(r):
+        return (r["ancillas"], *(r["metrics"][k] for k in fields), r["id"])
+
+    return sorted((r for r in rows if eligible(r)), key=score)
+
+
+def _layout(ir, data):
+    """Grow a connected layout around the heaviest logical interactions."""
+    n = ir["qubits"]
+    if data["coupling"] == "all-to-all":
+        return list(reversed(range(n)))
+    weights = Counter()
+    for b in ir["blocks"]:
+        for op in b["ops"]:
+            if op["name"] != "barrier":
+                weights.update(combinations(sorted(op["wires"]), 2))
+    links = [set() for _ in range(data["qubits"])]
+    for a, b in data["coupling"]:
+        links[a].add(b)
+    neighbors = [Counter() for _ in range(n)]
+    for (a, b), w in weights.items():
+        neighbors[a][b] = neighbors[b][a] = w
+    priority = [sum(row.values()) for row in neighbors]
+    remaining = set(range(n))
+    assigned, taken = {}, set()
+    frontier, active = set(), Counter()
+    while remaining:
+        q = max(remaining, key=lambda i: (active[i], priority[i], -i))
+
+        def affinity(x):
+            weight = sum(w for other, w in neighbors[q].items() if assigned.get(other) in links[x])
+            return weight, len(links[x]-taken), -x
+
+        addr = max(frontier or set(range(data["qubits"]))-taken, key=affinity)
+        assigned[q] = addr
+        taken.add(addr)
+        remaining.remove(q)
+        frontier.update(links[addr])
+        frontier.difference_update(taken)
+        active.update(neighbors[q])
+    return [assigned[q] for q in range(n)]
+
+
+def proposals(ir, data, budget, seed):
+    """A stable prefix includes the baseline and varies all four decision types."""
+    rng = random.Random(seed)
+    first = list(range(ir["qubits"]))
+    layout = _layout(ir, data)
+    orders = [list(PASSES), ["merge-rz", *PASSES], [*PASSES, "x", "cx", "ccx"], []]
+    seen = set()
+
+    def attempts():
+        yield first, 0, False, False, False
+        yield layout, 0, True, False, False
+        yield first, 1, False, True, False
+        yield first, 0, True, True, True
+        yield layout, 2, False, True, True
+        for _ in range(budget*8):
+            labels = rng.sample(layout, len(layout))
+            yield (labels, rng.randrange(len(orders)), bool(rng.getrandbits(1)),
+                   bool(rng.getrandbits(1)), bool(rng.getrandbits(1)))
+
+    for labels, order, alternate, retain, reverse in attempts():
+        plan = dict(placement=labels, passes=orders[order], alternate=alternate,
+                    retain=retain, reverse=reverse)
+        key = digest(plan)
+        if key in seen:
+            continue
+        seen.add(key)
+        yield plan
+        if len(seen) == budget:
+            return
+
+
+def diagnostic(exc, stage):
+    """Preserve a definite location if the backend supplied one."""
+    if isinstance(exc, RouteError):
+        tips = {"branch": "Use H2 for control flow or remove feedback.",
+                "mid-measure": "Move readout to the end only if this preserves the circuit, or use H2.",
+                "repeat": "Measure each Forte data wire once or use H2.",
+                "conditional-op": "Use H2 for measurement or reset inside a conditional.",
+                "nested": "Use H2 for nested control or simplify the condition."}
+        return Diagnostic(exc.code, str(exc), tips.get(exc.code, "Try another layout or target."),
+                          "violation", exc.block, exc.instruction, exc.line).json()
+    reason = str(exc) or type(exc).__name__
+    unknown = isinstance(exc, (UnknownCapability, ImportError, FileNotFoundError))
+    code = stage
+    tip = "Inspect the circuit and bindings, or select another device."
+    if "spare wire" in reason:
+        code, tip = "phase-capacity", "Free one zero-initialized wire or select a larger target."
+    elif "capacity" in reason or "qubit count" in reason:
+        code, tip = "capacity", "Reduce circuit width or choose a target with more qubits."
+    elif "phase synthesis" in reason:
+        code, tip = "phase-unverified", "Use a supported exact phase or a different target."
+    elif any(term in reason for term in ("parameter", "binding", "unbound angle", "unknown angle")):
+        code, tip = "bindings", "Supply a value for each parameter with --bind NAME=ANGLE."
+    elif "theorem" in reason:
+        code, tip = "proof", "Rebuild the matching Lean kernel and run the proof audit."
+    elif unknown:
+        tip = "Check the pinned device profile, adapters and toolchain."
+    elif stage == "readback":
+        tip = "Inspect the decoded field and the tool versions before using this file."
+    return Diagnostic(code, reason, tip, "unverified" if unknown else "violation").json()
+
+
+@dataclass
+class Selection:
+    report: dict
+    result: dict | None = None
+    receipt: Verified | None = None
+
+
+def _prepare(ir, plan, cache, timings):
+    order = tuple(plan["passes"])
+    if order not in cache:
+        optimized, history = trace(ir, order, timings=timings)
+        compare(optimized, replay(ir, history))
+        cache[order] = optimized, history
+    return cache[order]
+
+
+def _check(ir, data, bindings, plan, optimized, lines):
+    result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
+                   retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
+                   optimized=optimized, lines=lines)
+    if result.get("theorem") != THEOREM:
+        raise UnknownCapability("missing audited pipeline theorem")
+    if result["constraints"].get("status") != 0 or result["constraints"].get("verdict") != "checked":
+        raise UnknownCapability("incomplete native constraint verification")
+    return result
+
+
+def evidence(ir, bindings, data, plan, result, receipt):
+    """Bind one reconstruction to the selected bytes, including classical decoding."""
+    doc = dict(source=digest(ir), bindings=digest(bindings), profile=digest(data),
+               proposal=digest(plan), transformation=digest(result),
+               target=digest(result["program"]), artifact=receipt.sha256,
+               readback=receipt.readbackHash)
+    if (doc["target"] != receipt.targetHash or receipt.device != data["device"]
+            or receipt.revision != data["revision"]):
+        raise Error("file does not belong to the checked target")
+    return dict(fields=doc, sha256=digest(doc))
+
+
+def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
+           objective="two-qubit", lines=None, timings=None):
+    options(objective, budget, seed)
+    data = profile(device) if isinstance(device, str) else require(device)
+    name = data["device"]
+    ir = kernel(ir)
+    if ir["qubits"] > data["qubits"]:
+        raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
+    bindings = [list(pair) for pair in bindings]
+    version = tomllib.loads((ROOT/"lakefile.toml").read_text())["version"]
+    report = dict(device=name, revision=data["revision"], compiler=version, seed=seed,
+                  budget=budget, objective=objective, unit=UNITS[name], selected=None,
+                  order=["ancillas", *OBJECTIVES[objective], "id"], candidates=[])
+    trials = report["candidates"]
+    cache, best = {}, None
+    for i, plan in enumerate(proposals(ir, data, budget, seed)):
+        checks = dict(proof="pending", constraints="pending", readback="pending")
+        row = dict(id=i, baseline=i == 0, plan=plan, checks=checks)
+        trials.append(row)
+        stage = "optimization"
+        try:
+            optimized, records = _prepare(ir, plan, cache, timings)
+            stage = "native"
+            result = _check(ir, data, bindings, plan, optimized, lines)
+            result["trace"] = records
+            target = result["program"]
+            checks.update(proof="checked", constraints="checked")
+            row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
+                       ancillas=int(target["ancilla"] is not None), allocation=result["allocation"])
+            stage = "readback"
+            receipt = store.stage(target, CODECS[name])
+            if (not receipt.checks or receipt.checks.get("readback") != "checked"
+                    or receipt.checks.get("isa") != "checked"
+                    or any(v != "checked" for v in receipt.checks.values())):
+                raise UnknownCapability("incomplete file verification")
+            binding = evidence(ir, bindings, data, plan, result, receipt)
+            checks.update(receipt.checks)
+            row.update(status=0, verdict="checked", evidence=binding)
+            if best is None or rank([best[0], row], objective)[0] is row:
+                best = row, result, receipt
+        except (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeError) as exc:
+            failure = diagnostic(exc, stage)
+            unknown = failure["severity"] == "unverified"
+            row.update(status=3 if unknown else 1, verdict=failure["severity"],
+                       diagnostic=failure, reason=failure["message"])
+            key = "proof" if failure["code"] == "proof" or stage == "optimization" else "constraints"
+            checks["readback" if stage == "readback" else key] = row["verdict"]
+    report["tried"] = len(trials)
+    qualified = rank(trials, objective)
+    report["eligible"] = len(qualified)
+    if not qualified:
+        unknown = any(row["status"] == 3 for row in trials)
+        report.update(status=3 if unknown else 1, verdict="unverified" if unknown else "violation")
+        return Selection(report)
+    winner = qualified[0]
+    for index, row in enumerate(qualified):
+        row["rank"] = index+1
+        if not index:
+            row["reason"] = "Best checked candidate under " + ", ".join(report["order"])
+            continue
+        scores = [(k, row["metrics"][k], winner["metrics"][k]) for k in OBJECTIVES[objective]]
+        scores.insert(0, ("ancillas", row["ancillas"], winner["ancillas"]))
+        row["reason"] = next((f"{k} {a} exceeds selected {b}" for k, a, b in scores if a != b),
+                             "Equal objective, later proposal")
+    report.update(status=0, verdict="checked", selected=winner["id"])
+    if best is None or best[0] is not winner:
+        raise Error("inconsistent ranking of verified proposals")
+    return Selection(report, best[1], best[2])

@@ -39,3 +39,47 @@ process and its descendants over the compilation interval. Samples are
 shared pages can count in more than one process. A missing dependency
 or denied access produces a null peak and an explanation. Neither the
 sampling thread nor timing data participates in candidate selection.
+
+## Verified search
+
+The default budget is six proposals per device, with seed zero. The
+upper bound is 64. The first proposal always uses the default pass
+pipeline, source wire order and primary decomposition. Later proposals
+vary the order of cancellation and rotation passes, native decompositions,
+connected layouts and whether to retain terminal SWAPs. The placement
+heuristic gives frequently interacting logical wires priority. The
+remaining proposals use a seeded order and the report includes every
+plan that was tried. This is a bounded comparison, with no claim of
+global optimality.
+
+A proposal supplies decisions and routing hints. The Lean kernel starts
+with the validated source and rebuilds the optimized input, parameter
+binding, common decomposition, route, physical operations, phase
+correction and device view. The [composition theorem](../proofs/LLVQMProofs/Pipeline.lean)
+covers the same successful reconstruction. The [routing proof](../proofs/LLVQMProofs/Transport.lean)
+compares the physical state to the embedded logical state after each
+operation, updates the embedding for each inserted exchange and checks
+its restoration before a join. The final list of paths agrees in order,
+public bits and probability for arbitrary logical inputs. The device cases
+include specialization of known tests, Forte's implicit readout and
+H2's result allocation. The proof audit checks theorem dependencies.
+Python separately checks the pinned constraints, replay of the proposed
+optimization and [the staged file](Artifacts.md).
+
+The ranking excludes any trial missing a check. Whenever an eligible
+candidate uses no phase wire, it takes precedence over candidates using
+one. The remaining keys, in order, are
+
+| Objective | First | Second | Third |
+| --- | --- | --- | --- |
+| `two-qubit` (default) | Worst-path two-qubit gates | Depth bound | Proposal number |
+| `depth` | Depth bound | Worst-path two-qubit gates | Proposal number |
+| `total` | Graph-wide two-qubit gates | Worst-path two-qubit gates | Depth bound, then proposal number |
+
+Metrics refer to the checked physical graph. They count CZ on Kingston,
+ZZ on Forte and two-operand QIR gate calls on H2, before any vendor
+optimizations. A candidate records its proposal, proof identifier,
+constraint and file checks, phase allocation reason, metrics and rank or
+a diagnostic. SHA-256 digests bind the source, parameters, pinned profile,
+transformation record, exact target, readback and file bytes. They detect
+changes against a trusted report and do not authenticate its author.
