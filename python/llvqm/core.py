@@ -11,6 +11,7 @@ import tempfile
 from decimal import Decimal
 from itertools import groupby
 from pathlib import Path
+from time import perf_counter_ns
 
 ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
 BUILD = ROOT / ".lake/build"
@@ -107,10 +108,14 @@ def _stages(pipeline):
             yield list(names)
 
 
-def trace(ir, pipeline):
+def trace(ir, pipeline, *, timings=None):
     records = []
     for stage in _stages(pipeline):
+        if timings is not None:
+            start = perf_counter_ns()
         result = optimize(ir, stage)
+        if timings is not None:
+            timings.append(dict(passes=list(stage), elapsedNs=perf_counter_ns()-start))
         changes = []
         for index, (before, after) in enumerate(zip(ir["blocks"], result["blocks"], strict=True)):
             a, b = before["ops"], after["ops"]
