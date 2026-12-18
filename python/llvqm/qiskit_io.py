@@ -76,7 +76,8 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
                 args = [_qasm_angle(a) for a in args]
                 if name in ("U","u3"):
                     if name == "u3":
-                        lines.append(pad + "gphase(-(" + "+".join(f"({x})" for x in args) + ")/2);")
+                        # An odd integer sum still contributes a half-radian phase.
+                        lines.append(pad + "gphase(-(" + "+".join(f"({x})" for x in args) + ")/2.0);")
                     theta, phi, lam = args
                     lines.extend(pad + f"{g}({val}) {wires};"
                                  for g,val in [("p",lam),("ry",theta),("p",phi)])

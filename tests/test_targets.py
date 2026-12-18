@@ -46,7 +46,14 @@ class Targets(unittest.TestCase):
                 self.assertIn("p(3*pi/4)", source)
                 self.assertIn("p(-π2)", source)
                 if name == "u3":
-                    self.assertIn("gphase(-((pi+π2)+(3*pi/4)+(-π2))/2)", source)
+                    self.assertIn("gphase(-((pi+π2)+(3*pi/4)+(-π2))/2.0)", source)
+
+    def test_qasm_u3_integer_phase(self):
+        for angles, phase in [(["1", "0", "0"], "-1/2"), (["0", "-2", "-1"], "3/2")]:
+            with self.subTest(angles=angles):
+                ir = flow(1, [block([op("u3", 0, angles=angles)])], 0)
+                restored = l.kernel(read(l.export(ir, "qasm"), "qasm"))
+                self.assertEqual(restored["blocks"][0]["ops"][0], op("gphase", angles=[phase]))
 
     def test_qasm_parameter_names_with_direct_measurement(self):
         from qiskit import qasm3
