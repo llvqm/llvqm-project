@@ -199,6 +199,34 @@ class Core(unittest.TestCase):
         self.assertEqual(check_isa(self.bell,target)["status"],1)
         self.assertEqual(check_isa(self.ir,target)["status"],1)
 
+    def test_target_identity(self):
+        from llvqm.result import read_identity, target_ir
+        for ir in (self.bell, self.ir, self.rot):
+            doc = json.loads(json.dumps(target_ir(ir, "device", "v1")))
+            self.assertEqual(doc["schema"], "llvqm.target/1")
+            self.assertEqual(doc["flow"]["format"], "llvqm.ir/1")
+            self.assertEqual(doc["placement"], list(range(ir["qubits"])))
+            self.assertIsNone(doc["ancilla"])
+            self.assertEqual(read_identity(ir, doc, "device", "v1"), ir)
+            for i, b in enumerate(ir["blocks"]):
+                self.assertEqual(doc["origins"][i],
+                                 [dict(block=i, instruction=j) for j in range(len(b["ops"]))])
+        doc = target_ir(self.bell, "device", "v1")
+        for field, value in [("revision", "v2"), ("device", "other"), ("origins", []),
+                             ("placement", [0,0]), ("angleUnit", "turn"), ("ancilla", 2)]:
+            with self.assertRaisesRegex(l.Error, field):
+                read_identity(self.bell, {**doc, field:value}, "device", "v1")
+        for changed, message in [([1,0], "output order"), ([0,42], "undefined result")]:
+            bad = deepcopy(doc)
+            bad["flow"]["blocks"][0]["output"] = changed
+            with self.assertRaisesRegex(l.Error, message):
+                read_identity(self.bell, bad, "device", "v1")
+        doc["flow"]["blocks"][0]["ops"][0]["wires"] = [2]
+        with self.assertRaisesRegex(l.Error, "operand"):
+            read_identity(self.bell, doc, "device", "v1")
+        with self.assertRaisesRegex(l.Error, "revision"):
+            target_ir(self.ir, "test", "")
+
     def test_verify_target(self):
         args = [ROOT/"bin/llvqm", "verify", "-", "--from", "llqir"]
         def verify(*flags, source=self.bell):

@@ -11,7 +11,7 @@ run_cmd do
     ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``IR.Rule.collectedRz,
     ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
     ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,
-    ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk]
+    ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves]
   for thm in targets do
     let axioms ← Lean.collectAxioms thm
     let unexpected := axioms.filter (!allowed.contains ·)

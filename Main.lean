@@ -2,6 +2,7 @@ import LLVQM
 import LLVQM.IR.Rules
 import LLVQM.ISA
 import LLVQM.Target
+import LLVQM.Target.Model
 import Lean
 
 open LLVQM Lean
@@ -39,6 +40,8 @@ private structure Request where
   shots : Option (Array (Array Float)) := none
   bindings : IR.Bindings := []
   maxQubits : Nat := 20
+  device : Option String := none
+  revision : Option String := none
   deriving FromJson
 
 private def kernel (input : String) : LLVQM.Result String := do
@@ -46,6 +49,11 @@ private def kernel (input : String) : LLVQM.Result String := do
   let p ← r.flow.validate
   match r.action with
   | "check" => return p.render
+  | "targetIR" =>
+    let device := r.device.getD ""
+    let revision := r.revision.getD ""
+    if device.isEmpty || revision.isEmpty then throw "missing device or revision"
+    return (toJson (Target.identity p device revision)).compress
   | "opt" => return (← p.optimize r.passes).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "lower" => return (← p.numeric r.bindings).render
