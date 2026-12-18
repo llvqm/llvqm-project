@@ -1,4 +1,5 @@
 import LLVQM.Simulator
+import Lean.Util.Path
 
 /-! Native execution consumes only checked, concrete flows. The Lean side
     owns the input type, dependent frame, decoding function and result type. -/
@@ -19,9 +20,18 @@ def prepare {α : Type} [Readout α] (body : Circuit α) (cfg : Config := {}) :
   let p ← compile body cfg
   return ⟨p, fun v => Readout.restore α v.toArray.toList⟩
 
+private def executable : IO String := do
+  if let some path ← IO.getEnv "LLVQM_BIN" then return path
+  -- Lake places LLVQM.olean in <build>/lib/lean, alongside <build>/bin.
+  let modulePath ← try pure (some (← Lean.findOLean `LLVQM)) catch _ => pure none
+  if let some build := modulePath.bind (fun p => p.parent >>= (·.parent) >>= (·.parent)) then
+    let bin := build / "bin" / "llvqm"
+    if ← bin.pathExists then return bin.toString
+  throw (IO.userError "cannot locate llvqm, run lake build or set LLVQM_BIN to the executable")
+
 def invoke (p : Checked) (samples : List Float := []) (bindings : IR.Bindings := []) :
     IO (List Bool) := do
-  let executable := (← IO.getEnv "LLVQM_BIN").getD ".lake/build/bin/llvqm"
+  let cmd ← executable
   let p ← IO.ofExcept (p.numeric bindings)
   IO.FS.withTempFile fun file path => do
     file.putStr p.render
@@ -29,7 +39,8 @@ def invoke (p : Checked) (samples : List Float := []) (bindings : IR.Bindings :=
     let mut args := #["run", path.toString, "--from", "llqir", "--jit", "--json"]
     if !samples.isEmpty then
       args := args ++ #["--samples", String.intercalate "," (samples.map Number.render)]
-    let output ← IO.Process.output { cmd := executable, args }
+    let output ← try IO.Process.output { cmd, args } catch e =>
+      throw (IO.userError s!"cannot run {cmd}, check LLVQM_BIN: {e}")
     unless output.exitCode == 0 do throw (IO.userError output.stderr)
     let json ← IO.ofExcept (Lean.Json.parse output.stdout)
     IO.ofExcept (json.getObjValAs? (List Bool) "bits")
