@@ -1,5 +1,5 @@
 import LLVQM.Target.Native
-import LLVQMProofs.Verify
+import LLVQMProofs.Parity
 import LLVQMProofs.Kingston.Flow
 import LLVQMProofs.Routing
 
@@ -11,12 +11,6 @@ open IR IR.Exact.Kingston Matrix Quantum
 open Phase (cis)
 
 variable {n : ℕ} {b : Backend} {c : Context}
-
-def ideal (n : ℕ) : List Op → Reg n
-  | [] => 1
-  | u :: us => ideal n us * match u.asCall [] with
-    | .ok call => IR.Exact.denote (standard Exact.θ) n call
-    | .error _ => 1
 
 theorem raw_sound {xs : List Op} {d : Data} (ok : raw b n xs = .ok d) :
     ideal n xs = cis (Exact.value d.amount) • Exact.matrix n d.ops ∧
@@ -69,6 +63,21 @@ theorem scalar_sound {q : ℕ} {a : Angle} {ops : List Op}
     · contradiction
   · contradiction
 
+theorem onData_sound {a : Angle} {ops : List Op} (ok : onData c a = .ok ops) :
+    Exact.matrix c.n ops = cis (Exact.value a) • (1 : Reg c.n) := by
+  unfold onData at ok
+  dsimp only at ok
+  split at ok
+  · rename_i h
+    cases ok
+    exact scalar_sound h
+  · obtain ⟨xs,hx,h⟩ := Exact.bind_ok ok
+    obtain ⟨d,hd,h⟩ := Exact.bind_ok h
+    obtain ⟨tail,ht,r⟩ := Exact.bind_ok h
+    cases r
+    rw [Exact.matrix_append,scalar_sound ht,Matrix.smul_mul,Matrix.one_mul,
+        ← (raw_sound hd).1,Parity.synthesize_sound hx]
+
 /-- The physical matrix for a coherent run on the initialized subspace.
 The auxiliary product is decoded from the emitted operations at its actual
 address. No auxiliary action is assumed when there is no extra wire. -/
@@ -116,7 +125,7 @@ theorem lower_sound {g : Group} {s : Segment} (ok : lower c g = .ok s) :
     | none =>
       rw [fixup,hw] at he
       constructor
-      · simp only [projected,hw,Segment.emit,Exact.matrix_append,scalar_sound he,
+      · simp only [projected,hw,Segment.emit,Exact.matrix_append,onData_sound he,
           Matrix.smul_mul,Matrix.one_mul,eq]
       · intro q hq
         rw [hw] at hq

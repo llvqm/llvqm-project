@@ -37,7 +37,7 @@ def require_checked(report):
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None):
     data = profile(device) if isinstance(device, str) else require(device)
-    if data["device"] != "kingston":
+    if data["device"] not in ("kingston", "forte"):
         raise UnknownCapability(f"no physical backend for {data['device']}")
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
     topology = graph(data)
@@ -45,14 +45,23 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     view = check_control(expanded, data, lines)
     if hints is None:
         hints = propose(expanded, labels, topology, retain=retain, reverse=reverse, lines=lines)
-    result = kernel(ir, "native", bindings=bindings, device=data["device"],
-                    revision=data["revision"], graph=topology, placement=labels,
-                    hints=hints, alternate=alternate, initialZero=data["initial_zero"])
+    try:
+        result = kernel(ir, "native", bindings=bindings, device=data["device"],
+                        revision=data["revision"], graph=topology, placement=labels,
+                        hints=hints, alternate=alternate, initialZero=data["initial_zero"])
+    except Error as exc:
+        if "phase synthesis exceeds" in str(exc):
+            raise UnknownCapability(str(exc)) from exc
+        raise
     if result["expanded"] != expanded:
         raise Error("native input differs from proposed circuit")
     program = result["program"]
     physical = program["flow"]
     if check_control(physical, data) != view:
         raise Error("native control structure changed")
-    report = require_checked(inspect(data, rows(physical, view), program["angleUnit"]))
+    if data["device"] == "forte":
+        from .forte import check_native
+        report = require_checked(check_native(program, result["terminal"], data))
+    else:
+        report = require_checked(inspect(data, rows(physical, view), program["angleUnit"]))
     return dict(**result, hints=hints, control=view, constraints=report)
