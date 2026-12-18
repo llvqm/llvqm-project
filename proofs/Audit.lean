@@ -31,7 +31,9 @@ run_cmd do
     ``Target.Native.compile_sound,
     ``Target.Parity.fan_apply, ``Target.Parity.synthesize_sound, ``Target.Native.onData_sound,
     ``Target.Forte.radians, ``Target.Forte.gpi_matrix, ``Target.Forte.gpi2_matrix,
-    ``Target.Forte.zz_matrix, ``Target.Forte.output_sound, ``Target.Forte.terminal_sound]
+    ``Target.Forte.zz_matrix, ``Target.Forte.output_sound, ``Target.Forte.terminal_sound,
+    ``Target.H2.fresh, ``Target.H2.finish_sound, ``Target.H2.code_sound, ``Target.H2.walk_sound,
+    ``Target.H2.pack_sound]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   for thm in targets do
     let axioms ← Lean.collectAxioms thm

@@ -30,17 +30,38 @@ def slots(ir):
 
 
 def render(ir):
+    return _render(ir)
+
+
+def render_h2(program):
+    """Render the checked device graph without a host shim or comment metadata."""
+    from .profiles import profile
+    if (program["device"] != "h2" or program["revision"] != profile("h2")["revision"]
+            or program["angleUnit"] != "radian"):
+        raise Error("expected an H2 target with exact radian angles")
+    return _render(program["flow"], h2=True)
+
+
+def _render(ir, *, h2=False):
+    from .artifacts import radians
+    angle = radians if h2 else float
     decl = {}
     count = width(ir)
     blocks = ir["blocks"]
-    base = len(blocks) == 1 and all(i >= 0 for i in blocks[0]["output"])
+    base = not h2 and len(blocks) == 1 and all(i >= 0 for i in blocks[0]["output"])
     seen = False
     for op in blocks[0]["ops"]:
         if op["name"] == "reset" or (seen and op["name"] != "measure"):
             base = False
         seen |= op["name"] == "measure"
-    lines = ["; llvqm.registers " + json.dumps(ir["registers"])]
-    for label in ["out"] + [f"out{i}" for i in range(count)]:
+    lines = [] if h2 else ["; llvqm.registers " + json.dumps(ir["registers"])]
+    exits = [i for i, b in enumerate(blocks) if b["test"] == -1]
+
+    def output_label(i, j=None):
+        prefix = f"exit{i}" if h2 else "out"
+        return prefix if j is None else prefix + ("_" if h2 else "") + str(j)
+
+    for label in [output_label(i, j) for i in (exits if h2 else [0]) for j in [None, *range(count)]]:
         lines.append(f'@{label} = internal constant [{len(label)+1} x i8] c"{label}\\00"')
     lines += ["", "define i64 @main() #0 {", "entry:"]
 
@@ -60,10 +81,10 @@ def render(ir):
         split = False
         for op in b["ops"]:
             key = op["name"]
-            args = ["double " + format(float(a), ".17e") for a in op["angles"]]
+            args = ["double " + format(angle(a), ".17e") for a in op["angles"]]
             args += [handle(w) for w in op["wires"]]
             if key == "barrier":
-                key += "_" + str(len(args))
+                key += ("" if h2 else "_") + str(len(args))
             if key == "measure":
                 if base and not split:
                     lines += ["  br label %measurements", "measurements:"]
@@ -80,12 +101,12 @@ def render(ir):
                 if not split:
                     lines += ["  br label %measurements", "measurements:"]
                 lines += ["  br label %output", "output:"]
-            call(RT+"array_record_output", [f"i64 {count}", "ptr @out"])
+            call(RT+"array_record_output", [f"i64 {count}", f"ptr @{output_label(i)}"])
             for j, x in enumerate(b["output"]):
                 if x >= 0:
-                    call(RT+"result_record_output", [handle(x), f"ptr @out{j}"])
+                    call(RT+"result_record_output", [handle(x), f"ptr @{output_label(i, j)}"])
                 else:
-                    call(RT+"bool_record_output", [f"i1 {int(x == -2)}", f"ptr @out{j}"])
+                    call(RT+"bool_record_output", [f"i1 {int(x == -2)}", f"ptr @{output_label(i, j)}"])
             lines.append("  ret i64 0" if base else "  br label %exit")
     if not base:
         lines += ["exit:", "  ret i64 0"]

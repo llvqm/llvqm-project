@@ -22,7 +22,12 @@ def rows(ir, view=None):
                 visit(node["zero"], depth+1)
 
     if view is None:
-        view = [dict(block=i) for i in reversed(range(len(ir["blocks"])))]
+        for b in reversed(ir["blocks"]):
+            for op in b["ops"]:
+                add(op, 0)
+            if b["test"] >= 0:
+                add(instruction("if_else"), 0)
+        return result
     visit(view, 0)
     return result
 
@@ -37,8 +42,6 @@ def require_checked(report):
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None):
     data = profile(device) if isinstance(device, str) else require(device)
-    if data["device"] not in ("kingston", "forte"):
-        raise UnknownCapability(f"no physical backend for {data['device']}")
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
     topology = graph(data)
     expanded = kernel(ir, "kingston", bindings=bindings)
