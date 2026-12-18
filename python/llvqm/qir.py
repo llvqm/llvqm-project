@@ -397,7 +397,18 @@ def verify_generated(ir, text):
         raise Error("QIR check failed")
 
 
-def execute(ir, draws, max_qubits):
+# Keep the exported QIR unchanged. Only the local ORC session has a batch
+# driver, which calls the verified entry point with fresh state for each shot.
+_DRIVER = """
+declare i32 @llvqm_run(ptr)
+define i32 @llvqm_batch() {
+  %status = call i32 @llvqm_run(ptr @main)
+  ret i32 %status
+}
+"""
+
+
+def execute_batches(ir, batches, max_qubits):
     if ir["qubits"] > min(24, max_qubits) or slots(ir) > 1000000:
         raise Error("qJIT capacity exceeded")
     # User LLVM text is never executed: re-emit from the validated flow.
@@ -405,7 +416,7 @@ def execute(ir, draws, max_qubits):
     verify_generated(ir, qir)
     with tempfile.TemporaryDirectory() as d:
         module = Path(d) / "run.ll"
-        module.write_text(qir)
+        module.write_text(qir + _DRIVER)
         lib = Path(d) / "runtime.so"
         runtime = Path(d) / "runtime.c"
         code = (ROOT / "native/runtime.c").read_text()
@@ -414,10 +425,24 @@ def execute(ir, draws, max_qubits):
             code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
         runtime.write_text(code)
         llvm_run([llvm("clang"), "-std=c11", "-O2", "-fPIC", "-shared", runtime, "-lm", "-o", lib])
-        llvm_run([llvm("llvm-as"), module, "-o", Path(d) / "run.bc"])
-        stdin = f'{ir["qubits"]} {slots(ir)}\n' + " ".join(map(str, draws)) + "\n"
-        output = llvm_run([llvm("lli"), "--jit-kind=orc", f"--dlopen={lib}", module], stdin)
-        result = json.loads(output)
-        if len(result["bits"]) != width(ir):
-            raise Error("qJIT result width mismatch")
-        return result
+        bitcode = Path(d) / "run.bc"
+        llvm_run([llvm("llvm-as"), module, "-o", bitcode])
+        command = [llvm("lli"), "--jit-kind=orc", "--entry-function=llvqm_batch",
+                   f"--dlopen={lib}", bitcode]
+        resources = f'{ir["qubits"]} {slots(ir)}'
+        for shots in batches:
+            stdin = f"{resources} {len(shots)}\n" + "".join(
+                f"{len(row)} " + " ".join(map(str, row)) + "\n" for row in shots)
+            output = llvm_run(command, stdin).splitlines()
+            if len(output) != len(shots):
+                raise Error("qJIT shot count mismatch")
+            for line in output:
+                result = json.loads(line)
+                if len(result["bits"]) != width(ir):
+                    raise Error("qJIT result width mismatch")
+                yield result
+
+
+def execute(ir, draws, max_qubits):
+    result, = execute_batches(ir, [[draws]], max_qubits)
+    return result

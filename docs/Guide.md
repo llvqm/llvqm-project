@@ -65,7 +65,7 @@ In the [adaptive circuit](../examples/adaptive.llq), the first two measurements 
 | Different | 0 | None | `(some false, false)` | `100` | 4 |
 | Different | 1 | X | `(some true, true)` | `111` | 4 |
 
-Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. With `--shots N --seed S`, shot `i` uses seed `S+i`, starting at `i = 0`.
+Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. Explicit samples are valid for one shot only. For reproducible repeated runs, use `--shots N --seed S`. Shot `i` uses seed `S+i`, starting at `i = 0`. Each shot starts with a fresh state and discards any unused draws.
 
 The default state-vector limit is 20 qubits. Memory use grows exponentially with the qubit count. The native qJIT backend supports at most 24 qubits and 1,000,000 result slots.
 
@@ -117,7 +117,9 @@ LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circu
 
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
 
-LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, then invokes `llvm-as` and `lli --jit-kind=orc`. Each shot builds the C runtime and starts a new ORC session.
+LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, and compiles the C runtime and assembles the module once per run. Each batch uses one `lli --jit-kind=orc` process. The Lean simulator also executes a batch in one kernel process.
+
+Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable relative to the compiled LLVQM module. Set `LLVQM_BIN` to the absolute path of the built `llvqm` executable to override discovery or when using a standalone executable without a Lean module search path.
 
 ### OpenQASM and device checks
 

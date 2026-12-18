@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import load, run, export, trace, replay
-from llvqm.core import PASSES
+from llvqm.core import PASSES, run_shots
 
 
 def main():
@@ -25,12 +25,17 @@ def main():
     p.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
     p.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
     p.add_argument("--seed", type=int)
-    p.add_argument("--samples", help="comma-separated reproducible samples")
+    p.add_argument("--samples", help="comma-separated reproducible samples for a single shot")
     p.add_argument("--shots", type=int, default=1)
     p.add_argument("--jit", action="store_true")
     p.add_argument("--json", action="store_true")
     p.add_argument("--max-qubits", type=int, default=20)
     a = p.parse_args()
+    if a.command == "run":
+        if a.shots < 1:
+            p.error("--shots must be positive")
+        if a.shots > 1 and a.samples is not None:
+            p.error("--samples requires a single shot, use --seed with --shots instead")
     bindings = [x.split("=", 1) for x in a.bind]
     if any(len(b) != 2 for b in bindings):
         p.error("expected --bind NAME=ANGLE")
@@ -53,13 +58,14 @@ def main():
         print(json.dumps(result))
         return result["status"]
     if a.command == "run":
-        if a.shots < 1:
-            p.error("--shots must be positive")
-        samples = list(map(float, a.samples.split(","))) if a.samples else None
+        options = dict(bindings=bindings, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
+        if a.shots == 1:
+            samples = list(map(float, a.samples.split(","))) if a.samples is not None else None
+            results = [run(ir, samples, **options)]
+        else:
+            results = run_shots(ir, a.shots, **options)
         rows = []
-        for i in range(a.shots):
-            seed = None if a.seed is None else a.seed + i
-            result = run(ir, samples, bindings=bindings, seed=seed, jit=a.jit, max_qubits=a.max_qubits)
+        for result in results:
             rows.append(json.dumps(result) if a.json else "".join("1" if b else "0" for b in result["bits"]))
         data = ("\n".join(rows) + "\n").encode()
     elif a.command == "inspect":

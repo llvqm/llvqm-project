@@ -141,6 +141,10 @@ def replay(ir, records):
     return ir
 
 
+def _draw_count(ir):
+    return sum(op["name"] in ("measure", "reset") for b in ir["blocks"] for op in b["ops"])
+
+
 def samples_for(ir, samples=None, seed=None):
     if samples is not None:
         samples = list(samples)
@@ -148,8 +152,7 @@ def samples_for(ir, samples=None, seed=None):
             raise Error("samples must be in [0,1)")
         return samples
     rng = random.Random(seed)
-    return [rng.random() for b in ir["blocks"] for op in b["ops"]
-            if op["name"] in ("measure", "reset")]
+    return [rng.random() for _ in range(_draw_count(ir))]
 
 
 def run(ir, samples=None, *, bindings=(), seed=None, jit=False, max_qubits=20):
@@ -158,6 +161,29 @@ def run(ir, samples=None, *, bindings=(), seed=None, jit=False, max_qubits=20):
         from .qir import execute
         return execute(kernel(ir, "lower", bindings=bindings), draws, max_qubits)
     return kernel(ir, "run", samples=draws, bindings=bindings, maxQubits=max_qubits)
+
+
+def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
+    """Bound transport memory even for circuits with many possible paths."""
+    if shots < 1:
+        raise Error("shots must be positive")
+    count = _draw_count(ir)
+    batch_size = max(1, min(1024, 262144 // max(count, width(ir), 1)))
+
+    def batches():
+        for start in range(0, shots, batch_size):
+            rows = []
+            for i in range(start, min(start + batch_size, shots)):
+                rng = random.Random(None if seed is None else seed + i)
+                rows.append([rng.random() for _ in range(count)])
+            yield rows
+
+    if jit:
+        from .qir import execute_batches
+        yield from execute_batches(kernel(ir, "lower", bindings=bindings), batches(), max_qubits)
+    else:
+        for rows in batches():
+            yield from kernel(ir, "runMany", shots=rows, bindings=bindings, maxQubits=max_qubits)
 
 
 def load(path, entry=None, fmt=None, paths=()):
