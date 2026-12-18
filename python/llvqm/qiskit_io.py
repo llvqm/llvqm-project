@@ -36,6 +36,15 @@ def _qasm_angle(expr):
     return expr.replace("+-", "-")
 
 
+def _u_rotations(name, angles, wires):
+    """Emit U or controlled U without adding angles inside a gate matrix."""
+    theta, phi, lam = angles[:3]
+    if name == "cu":
+        return [("p", angles[3], wires[:1]), ("cp", lam, wires),
+                ("cry", theta, wires), ("cp", phi, wires)]
+    return [("p", lam, wires), ("ry", theta, wires), ("p", phi, wires)]
+
+
 def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     if version not in ("3.0","3.1") or consumer not in ("standard","ibm-composer-v1"):
         raise Error("unsupported OpenQASM destination")
@@ -65,7 +74,8 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
             raise Error("QASM expansion limit exceeded")
         b = ir["blocks"][i]
         for op in b["ops"]:
-            wires = ", ".join(f"{qreg}[{j}]" for j in op["wires"])
+            operands = [f"{qreg}[{j}]" for j in op["wires"]]
+            wires = ", ".join(operands)
             name, args = op["name"], op["angles"]
             if name == "measure":
                 addr = f'{out}[{addresses[op["slot"]]}]' if direct else f'{memory}[{op["slot"]}]'
@@ -74,13 +84,17 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
                 stmt = name + " " + wires
             else:
                 args = [_qasm_angle(a) for a in args]
-                if name in ("U","u3"):
+                if name in ("U", "u3", "cu"):
                     if name == "u3":
-                        # An odd integer sum still contributes a half-radian phase.
-                        lines.append(pad + "gphase(-(" + "+".join(f"({x})" for x in args) + ")/2.0);")
-                    theta, phi, lam = args
-                    lines.extend(pad + f"{g}({val}) {wires};"
-                                 for g,val in [("p",lam),("ry",theta),("p",phi)])
+                        # Rz(x) = exp(-ix/2) P(x). The last pair supplies the
+                        # theta phase without accumulating large gphase angles.
+                        theta, phi, lam = args
+                        gates = [("rz", lam, operands), ("ry", theta, operands),
+                                 ("rz", phi, operands), ("rz", theta, operands),
+                                 ("p", f"-({theta})", operands)]
+                    else:
+                        gates = _u_rotations(name, args, operands)
+                    lines.extend(pad + f"{g}({val}) {', '.join(qs)};" for g, val, qs in gates)
                     continue
                 stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
             lines.append(pad + stmt + ";")
@@ -129,20 +143,11 @@ def dump_qpy(ir):
             elif name == "gphase":
                 qc.append(GlobalPhaseGate(angles[0]), [])
             elif name in ("U", "u3", "cu"):
-                # Keep phases separate even inside the gate. Qiskit's U matrix
-                # adds phi and lambda, which can overflow or lose a rotation.
-                theta, phi, lam = angles[:3]
                 if name == "u3":
                     for angle in angles:
                         qc.append(GlobalPhaseGate(-angle/2), [])
-                if name == "cu":
-                    qc.p(angles[3], wires[0])
-                    phase, rotate = qc.cp, qc.cry
-                else:
-                    phase, rotate = qc.p, qc.ry
-                phase(lam, *wires)
-                rotate(theta, *wires)
-                phase(phi, *wires)
+                for gate, val, qs in _u_rotations(name, angles, wires):
+                    getattr(qc, gate)(val, *qs)
             else:
                 getattr(qc, name.lower())(*angles, *wires)
         if b["test"] == -2:

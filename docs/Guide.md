@@ -121,6 +121,8 @@ LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from 
 
 OpenQASM export preserves symbolic angle parameter names. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct parameters.
 
+LLVQM exports `U`, `u3`, and `cu` as sequences of rotations and phase gates. For `u3`, the Z rotations include the phase contributions from φ and λ. A final `rz(θ)` followed by `p(-θ)` supplies the global phase exp(−iθ/2). This keeps the three angles separate even when a reader combines global phase instructions.
+
 If a parameter uses `q`, `llvqm_internal`, or `llvqm_out`, the exporter adds a numeric suffix to the generated register. For example, when both `q` and `q_1` are parameters, the quantum register becomes `q_2`.
 
 The first command below exports a Bell circuit using the default OpenQASM 3.0 declaration. The second selects OpenQASM 3.1. The final command deliberately checks a physical circuit with an out-of-range angle and returns exit code 1.

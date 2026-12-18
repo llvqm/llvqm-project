@@ -43,17 +43,38 @@ class Targets(unittest.TestCase):
                 ir = flow(1, [block([gate])], 0, params=["π2"])
                 source = l.export(ir, "qasm").decode()
                 self.assertIn("ry(pi+π2)", source)
-                self.assertIn("p(3*pi/4)", source)
-                self.assertIn("p(-π2)", source)
+                phase = "rz" if name == "u3" else "p"
+                self.assertIn(f"{phase}(3*pi/4)", source)
+                self.assertIn(f"{phase}(-π2)", source)
                 if name == "u3":
-                    self.assertIn("gphase(-((pi+π2)+(3*pi/4)+(-π2))/2.0)", source)
+                    self.assertIn("p(-(pi+π2))", source)
+
+    def assert_u_matrix(self, ir, expected):
+        import numpy as np
+        from qiskit import qasm3, qpy
+        from qiskit.quantum_info import Operator
+
+        def load_qpy(data):
+            circuit, = qpy.load(io.BytesIO(data))
+            return circuit
+
+        for fmt in ("qpy", "qasm"):
+            with self.subTest(fmt=fmt):
+                data = l.export(ir, fmt)
+                direct = load_qpy(data) if fmt == "qpy" else qasm3.loads(data.decode())
+                restored = load_qpy(l.export(read(data, fmt), "qpy"))
+                for circuit in (direct, restored):
+                    np.testing.assert_allclose(Operator(circuit).data, expected, atol=1e-12, rtol=0)
 
     def test_qasm_u3_integer_phase(self):
-        for angles, phase in [(["1", "0", "0"], "-1/2"), (["0", "-2", "-1"], "3/2")]:
+        import cmath
+        from qiskit.circuit.library import UGate
+
+        large = 2**1023
+        for angles, phase in [([1, 0, 0], -.5), ([0, -2, -1], 1.5), ([large, large, 0], -large)]:
             with self.subTest(angles=angles):
-                ir = flow(1, [block([op("u3", 0, angles=angles)])], 0)
-                restored = l.kernel(read(l.export(ir, "qasm"), "qasm"))
-                self.assertEqual(restored["blocks"][0]["ops"][0], op("gphase", angles=[phase]))
+                ir = flow(1, [block([op("u3", 0, angles=map(str, angles))])], 0)
+                self.assert_u_matrix(ir, cmath.exp(1j*phase) * UGate(*angles).to_matrix())
 
     def test_qasm_parameter_names_with_direct_measurement(self):
         from qiskit import qasm3
@@ -184,11 +205,9 @@ class Targets(unittest.TestCase):
         self.assertEqual([float(g["angles"][0]) for g in restored["blocks"][0]["ops"]
                           if g["name"] == "gphase"], phases)
 
-    def test_qpy_large_u_matrices(self):
+    def test_large_u_matrices(self):
         import cmath
         import numpy as np
-        from qiskit import qpy
-        from qiskit.quantum_info import Operator
 
         for phi, lam in [(10**16, 1), (2**1023, 2**1023)]:
             phase = cmath.exp(1j*phi) * cmath.exp(1j*lam)
@@ -202,12 +221,7 @@ class Targets(unittest.TestCase):
                         angles.append("1/4")
                     n = 2 if name == "cu" else 1
                     gate = op(name, *range(n), angles=angles)
-                    data = l.export(flow(n, [block([gate])], 0), "qpy")
-                    restored = l.export(read(data, "qpy"), "qpy")
-                    for payload in (data, restored):
-                        circuit, = qpy.load(io.BytesIO(payload))
-                        np.testing.assert_allclose(Operator(circuit).data, np.diag(diagonal),
-                                                   atol=1e-12, rtol=0)
+                    self.assert_u_matrix(flow(n, [block([gate])], 0), np.diag(diagonal))
 
     def test_qpy_missing_metadata(self):
         from qiskit import qpy
