@@ -18,7 +18,7 @@ private def realize (n : Nat) (env : List (String × (Rat × Rat)))
     args := args.push (IR.Angle.closed rad (IR.reducePi call.gate i k))
   if ["id","x","y","z","h","s","sdg","t","tdg","sx","rx","ry","rz","p","cx","cz","swap"].contains op.name then
     return [{op with angles := args.toList.map IR.Angle.render}]
-  let cx := fun a b => [Op.mk "cx" [a,b] [] 0, Op.mk "barrier" (List.range n) [] 0]
+  let cx := fun a b => [Op.mk "cx" [a,b] [] 0, Op.mk "barrier" [a,b] [] 0]
   let half := scaleAngle (1/2)
   let neg := scaleAngle (-1/2)
   let phase := fun a => [turn "rz" (scaleAngle (-2) a) 0, turn "p" (scaleAngle 2 a) 0]

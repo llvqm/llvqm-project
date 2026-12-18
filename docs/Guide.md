@@ -139,7 +139,7 @@ bin/llvqm export examples/adaptive.llq --qasm-version 3.1 --consumer standard -o
 bin/llvqm check-isa --target ibm-kingston-composer-v1 examples/physical.qasm
 ```
 
-When exporting, `--target` decomposes the logical circuit into gates supported by the target and inserts a barrier after each synthesized CX. The `--consumer ibm-composer-v1` option uses ordinary bit arrays. For a static circuit with a one-to-one mapping between measurements and public bits, it stores results directly in the output array.
+When exporting, `--target` decomposes the logical circuit into gates supported by the target. To keep synthesized CX steps separated during subsequent optimization, the Kingston profile places a barrier on just the control and target of each synthesized CX. Other wires can be scheduled independently. Explicit barriers keep their original operands. The `--consumer ibm-composer-v1` option uses ordinary bit arrays. For a static circuit with a one-to-one mapping between measurements and public bits, it stores results directly in the output array.
 
 Use `check-isa` to check physical wires such as `$0` against device constraints. The `llvqm_isa` version 1 JSON format describes each entry in `instructions` using `name`, `arity`, `parameters`, `operands`, and `bounds`. For a simple logical placement check, you can also use a description such as `{"qubits":2,"gates":{"h":"*","cx":[[0,1]],"measure":"*"}}`.
 

@@ -184,6 +184,21 @@ class Targets(unittest.TestCase):
                 for seed in range(5):
                     self.assertEqual(l.run(ir,seed=seed)["bits"],l.run(restored,seed=seed)["bits"])
 
+    def test_kingston_barrier_scope(self):
+        from llvqm.metrics import metrics
+
+        explicit = op("barrier", 3, 2, 0)
+        ir = flow(4, [block([explicit, op("cswap", 2, 0, 1), op("cx", 3, 1)])], 0)
+        lowered = l.kernel(ir, "kingston")["blocks"][0]["ops"]
+        self.assertEqual(lowered[0], explicit)
+        self.assertEqual(lowered[-1], op("cx", 3, 1))
+        for prev, curr in zip(lowered, lowered[1:]):
+            if prev["name"] == "cx":
+                self.assertEqual(curr, op("barrier", *prev["wires"]))
+        # A long independent chain should overlap the complete CP decomposition.
+        ir = flow(3, [block([op("x", 2)] * 8 + [op("cp", 0, 1, angles=["pi/3"])])], 0)
+        self.assertEqual(metrics(l.kernel(ir, "kingston"))["path_depth_bound"], 8)
+
     def test_controlled_angle_reduction(self):
         ir = flow(2,[block([op("cp",0,1,angles=["18014398509481985*pi/8"])])],0)
         q = l.export(ir,"qasm",target=TARGET,version="3.1")
