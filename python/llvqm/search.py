@@ -27,7 +27,7 @@ MAX_BUDGET = 64
 
 
 def options(objective, budget, seed):
-    if objective not in OBJECTIVES:
+    if not isinstance(objective, str) or objective not in OBJECTIVES:
         raise Error(f"unknown optimization objective {objective!r}")
     if type(budget) is not int or not 1 <= budget <= MAX_BUDGET:
         raise Error(f"search budget must be between 1 and {MAX_BUDGET}")
@@ -158,10 +158,13 @@ class Selection:
     receipt: Verified | None = None
 
 
-def _prepare(ir, plan, cache, timings):
+def _prepare(ir, plan, cache, timings, index):
     order = tuple(plan["passes"])
     if order not in cache:
-        optimized, history = trace(ir, order, timings=timings)
+        stages = [] if timings is not None else None
+        optimized, history = trace(ir, order, timings=stages)
+        if stages is not None:
+            timings.extend(dict(candidate=index, **row) for row in stages)
         compare(optimized, replay(ir, history))
         cache[order] = optimized, history
     return cache[order]
@@ -211,7 +214,7 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
         trials.append(row)
         stage = "optimization"
         try:
-            optimized, records = _prepare(ir, plan, cache, timings)
+            optimized, records = _prepare(ir, plan, cache, timings, i)
             stage = "native"
             result = _check(ir, data, bindings, plan, optimized, lines)
             result["trace"] = records

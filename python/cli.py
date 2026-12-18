@@ -7,10 +7,80 @@ from llvqm import load, run, export, trace, replay
 from llvqm.core import PASSES, run_shots
 
 
+def build_command(argv):
+    from llvqm.build import build, describe, devices
+    from llvqm.search import DEFAULT_BUDGET, MAX_BUDGET, OBJECTIVES
+
+    p = argparse.ArgumentParser(prog="llvqm build",
+                                description="Check, optimize and compile device files offline.")
+    p.add_argument("input")
+    p.add_argument("--from", dest="fmt")
+    p.add_argument("--entry")
+    p.add_argument("-I", "--include", action="append", default=[])
+    p.add_argument("-o", "--output", default="llvqm-build", help="parent of the new run directory")
+    p.add_argument("--target", action="append", help="kingston, forte, h2 or all (default)")
+    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
+    p.add_argument("--objective", choices=list(OBJECTIVES), default="two-qubit")
+    p.add_argument("--budget", type=int, default=DEFAULT_BUDGET, help=f"1 through {MAX_BUDGET}")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--simulate", action="store_true")
+    p.add_argument("--samples", help="comma-separated draws, implies --simulate")
+    p.add_argument("--jit", action="store_true", help="also compare with the local LLVM JIT")
+    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        names = devices(a.target)
+        draws = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
+    except ValueError as exc:
+        p.error(str(exc))
+    if draws is not None and any(not 0 <= v < 1 for v in draws):
+        p.error("samples must be in [0,1)")
+    if not 1 <= a.budget <= MAX_BUDGET or a.seed < 0 or a.max_qubits < 0:
+        p.error("invalid budget, seed or qubit limit")
+    pairs = [value.split("=", 1) for value in a.bind]
+    if any(len(item) != 2 or not all(item) for item in pairs):
+        p.error("expected --bind NAME=ANGLE")
+    result = build(a.input, targets=names, output_dir=a.output, entry=a.entry, fmt=a.fmt,
+                   paths=a.include, bindings=pairs, objective=a.objective, budget=a.budget,
+                   seed=a.seed, simulate=a.simulate, samples=draws, jit=a.jit, max_qubits=a.max_qubits)
+    print(json.dumps(result, allow_nan=False) if a.json else describe(result))
+    return result["status"]
+
+
+def recheck_command(argv):
+    from llvqm.artifacts import strict_json
+    from llvqm.build import recheck_build
+    p = argparse.ArgumentParser(prog="llvqm verify-build",
+                                description="Recheck the selected files in a saved build result.")
+    p.add_argument("manifest", help="JSON from llvqm build --json")
+    p.add_argument("--directory", help="override the recorded run directory")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    from llvqm.profiles import UnknownCapability
+    try:
+        data = sys.stdin.buffer.read() if a.manifest == "-" else Path(a.manifest).read_bytes()
+        result = recheck_build(strict_json(data), a.directory)
+    except (ValueError, OSError, ImportError) as exc:
+        status = 3 if isinstance(exc, (UnknownCapability, ImportError)) else 1
+        result = dict(status=status, error=str(exc))
+    if a.json:
+        print(json.dumps(result, allow_nan=False))
+    elif "error" in result:
+        print(result["error"], file=sys.stderr)
+    else:
+        print(f"Rechecked {result['rechecked']} files")
+    return result["status"]
+
+
 def main():
+    if sys.argv[1:2] == ["build"]:
+        return build_command(sys.argv[2:])
+    if sys.argv[1:2] == ["verify-build"]:
+        return recheck_command(sys.argv[2:])
     p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm 1.0.0")
-    p.add_argument("command", choices="compile verify inspect opt run export replay check-isa".split())
+    p.add_argument("command", choices="build verify-build compile verify inspect opt run export replay check-isa".split())
     p.add_argument("input", type=str)
     p.add_argument("--from", dest="src")
     p.add_argument("--to", dest="dst")
