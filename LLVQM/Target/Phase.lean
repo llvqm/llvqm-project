@@ -44,7 +44,7 @@ def debt (device : Family) (op : Op) : Result Angle := do
   | "t" => return if device == .h2 then zero else pi (1/8)
   | "tdg" => return if device == .h2 then zero else pi (-1/8)
   | "sx" => return if device == .forte then pi (1/4) else zero
-  | "h" => return if device == .kingston then pi (1/4) else zero
+  | "h" => return zero
   | "cz" | "cx" => return if device == .forte then pi (-1/4) else zero
   | "swap" => return if device == .forte then pi (-3/4) else zero
   | "id" | "x" | "y" | "z" | "rx" | "ry" | "rz" | "barrier" | "measure" | "reset" =>

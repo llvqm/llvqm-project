@@ -1,0 +1,160 @@
+import LLVQM.Target.Verify
+import LLVQM.Routing
+
+/-! Checked lowering from routed, closed circuits. Backends propose native
+templates. Proposals have no authority to change the source circuit. -/
+namespace LLVQM.Target.Native
+open IR Phase
+
+structure Backend where
+  family : Family
+  expand : Op → Result (List Op)
+  scalar : Nat → Angle → Result (List Op)
+
+/-- A level of d provides one-wire multiples of π/d. -/
+def units (d : Nat) (a : Angle) : Result Nat := do
+  let (r,k) ← coefficients [] a
+  let x := k * d
+  unless r = 0 ∧ x = (x.floor : Rat) do throw "no exact one-wire scalar for this phase"
+  return (x.floor % (2 * d : Int)).toNat
+
+structure Data where
+  ops : List Op
+  sizes : List Nat
+  amount : Angle
+
+def raw (backend : Backend) (n : Nat) : List Op → Result Data
+  | [] => .ok ⟨[],[],zero⟩
+  | op :: ops => do
+    if fence op then throw "measurement, reset or barrier inside a coherent run"
+    let emitted ← backend.expand op
+    let offset ← debt backend.family op
+    Exact.verify n op emitted offset
+    let tail ← raw backend n ops
+    return ⟨emitted ++ tail.ops, emitted.length :: tail.sizes,
+      OpenQASM.addAngle offset tail.amount⟩
+
+def scalar (backend : Backend) (n q : Nat) (a : Angle) : Result (List Op) := do
+  unless q < n do throw "invalid phase carrier"
+  let ops ← backend.scalar q a
+  let actual ← Exact.evalOne q ops
+  unless Exact.equal (Exact.ident.scale (Exact.wave a)) actual do
+    throw "incorrect data-only phase correction"
+  return ops
+
+inductive Group where
+  | event (op : Op)
+  | run (ops : List Op)
+
+def groups (xs : List Op) : List Group :=
+  xs.foldr (fun u acc =>
+    if fence u then .event u :: acc
+    else match acc with
+      | .run ops :: rest => .run (u :: ops) :: rest
+      | _ => .run [u] :: acc) []
+
+def Group.inputs : Group → List Op
+  | .event op => [op]
+  | .run ops => ops
+
+structure Segment where
+  group : Group
+  data : Data
+  extra : List Op
+
+def Segment.emit (s : Segment) := s.data.ops ++ s.extra
+
+structure Context where
+  backend : Backend
+  n : Nat
+  labels : List Nat
+  aux : Option Nat
+
+def fixup (c : Context) (a : Angle) : Result (List Op) :=
+  match c.aux with
+  | some q => correction c.backend.family q a
+  | none => scalar c.backend c.n (c.labels.headD 0) a
+
+def lower (c : Context) : Group → Result Segment
+  | .event op => do
+    unless fence op do throw "invalid fence"
+    return ⟨.event op,⟨[op],[1],zero⟩,[]⟩
+  | .run xs => do
+    let data ← raw c.backend c.n xs
+    let extra ← fixup c data.amount
+    return ⟨.run xs, data, extra⟩
+
+structure Trace where
+  input : Block
+  segments : List Segment
+
+def Trace.emit (t : Trace) := {t.input with ops := t.segments.flatMap Segment.emit}
+
+/-- Every emitted pulse retains the origin of its input gate. An end-of-run
+correction belongs to the last gate contributing to this coherent run. -/
+def Trace.origins (t : Trace) (sources : List Origin) : List Origin := Id.run do
+  let mut rest := sources
+  let mut out := #[]
+  let mut last : Origin := ⟨0,0⟩
+  for seg in t.segments do
+    for size in seg.data.sizes do
+      last := rest.headD last
+      rest := rest.drop 1
+      out := out ++ (List.replicate size last).toArray
+    out := out ++ (List.replicate seg.extra.length last).toArray
+  return out.toList
+
+def lowerBlock (c : Context) (b : Block) : Result Trace := do
+  let segments ← (groups b.ops).mapM (lower c)
+  unless segments.flatMap (·.group.inputs) = b.ops do throw "native segmentation mismatch"
+  return ⟨b,segments⟩
+
+structure Output where
+  source : Program
+  ctx : Context
+  traces : Array Trace
+  plan : Allocation
+
+def Output.program (o : Output) : Program :=
+  let qubits := match o.plan.wire with
+    | some q => max o.source.flow.qubits (q+1)
+    | none => o.source.flow.qubits
+  {o.source with
+    ancilla := o.plan.wire
+    flow := {o.source.flow with qubits, blocks := o.traces.map Trace.emit}
+    origins := o.traces.mapIdx fun i t => t.origins (o.source.origins[i]?.getD [])}
+
+def translate (backend : Backend) (capacity : Nat) (initialZero : Bool) (p : Program) :
+    Result Output := do
+  let debts ← amounts backend.family p.flow
+  let plan ← allocate backend.family p.placement capacity initialZero true debts
+  unless plan.wire.all (fun q => q < capacity && !p.placement.contains q &&
+      p.flow.blocks.all (fun b => b.ops.all fun op => !op.wires.contains q)) do
+    throw "phase wire overlaps data or exceeds device capacity"
+  let c : Context := ⟨backend,p.flow.qubits,p.placement,plan.wire⟩
+  let traces ← p.flow.blocks.mapM (lowerBlock c)
+  return ⟨p,c,traces,plan⟩
+
+structure Candidate where
+  expanded : Checked
+  routed : Routing.Routed
+  native : Output
+
+def Candidate.json (r : Candidate) : Lean.Json :=
+  Lean.Json.mkObj [("program", Lean.toJson r.native.program),
+    ("allocation", Lean.toJson r.native.plan),
+    ("parts", Lean.toJson r.routed.parts),
+    ("expanded", Lean.toJson r.expanded.flow)]
+
+/-- Reconstruct the route on the bound input even when all proposals came
+from an external search. None of the proposed operations are trusted. -/
+def compile (p : Checked) (bindings : Bindings) (b : Backend) (device revision : String)
+    (labels : List Nat) (g : Routing.Graph) (initialZero : Bool)
+    (hints : Array (List Routing.Hint)) : Result Candidate := do
+  unless (← family device) = b.family do throw "inconsistent native backend"
+  let expanded ← OpenQASM.kingston p bindings
+  let routed ← Routing.route expanded device revision labels g hints
+  let native ← translate b g.capacity initialZero routed.program
+  return ⟨expanded,routed,native⟩
+
+end LLVQM.Target.Native
