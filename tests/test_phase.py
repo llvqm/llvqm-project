@@ -1,0 +1,68 @@
+import unittest
+
+from llvqm.core import Error, block, flow, instruction as op, kernel
+
+
+def u3(t):
+    return op("u3", 0, angles=[t, "0", "0"])
+
+
+def plan(*ops, device="forte", n=1, capacity=2, initial=True, labels=None):
+    circuit = flow(n, [block([*ops, op("measure", 0)], [0])], 1)
+    return kernel(circuit, "phasePlan", device=device, capacity=capacity, initialZero=initial,
+                  placement=labels)
+
+
+class Phase(unittest.TestCase):
+    def test_allocation(self):
+        self.assertIsNone(plan(op("x", 0), initial=False, capacity=1)["allocation"]["wire"])
+        cancelled = plan(u3("pi/2"), u3("-pi/2"), initial=False, capacity=1)
+        self.assertEqual(cancelled["residuals"], ["0"])
+        self.assertIsNone(cancelled["allocation"]["wire"])
+        quarter = plan(u3("pi/2"))
+        self.assertEqual(quarter["allocation"]["wire"], 1)
+        self.assertEqual(quarter["requiresAuxiliary"], [True])
+        self.assertEqual(quarter["residuals"], ["-pi/4"])
+        self.assertEqual(quarter["corrections"], [[op("gpi", 1, angles=["0"]),
+                                                   op("gpi", 1, angles=["pi/4"])]])
+        # A third data wire changes the determinant bound. Failure to
+        # synthesize a permitted scalar must not trigger a fourth wire.
+        wide = plan(u3("pi/2"), n=3, capacity=3)
+        self.assertIsNone(wide["allocation"]["wire"])
+        self.assertEqual(wide["requiresAuxiliary"], [False])
+
+    def test_reuse(self):
+        case = plan(u3("pi/2"), op("barrier", 0), u3("1/7"), labels=[1])
+        self.assertEqual(case["allocation"]["wire"], 0)
+        self.assertEqual(case["requiresAuxiliary"], [True, True])
+        self.assertEqual([p["wires"] for run in case["corrections"] for p in run], [[0]]*4)
+        with self.assertRaisesRegex(Error, "spare wire"):
+            plan(u3("pi/2"), capacity=1)
+        with self.assertRaisesRegex(Error, "initialization"):
+            plan(u3("pi/2"), initial=False)
+        with self.assertRaisesRegex(Error, "duplicate"):
+            plan(u3("pi/2"), n=2, labels=[1, 1])
+
+    def test_exact_thresholds(self):
+        for device in ["kingston", "h2"]:
+            self.assertIsNone(plan(u3("pi/2"), device=device)["allocation"]["wire"])
+            exact = plan(op("p", 0, angles=["pi/2+1/1000000000000000000000"]), device=device)
+            self.assertEqual(exact["allocation"]["wire"], 1)
+            self.assertEqual(exact["corrections"][0][0]["name"], "rz")
+
+    def test_controlled_superposition(self):
+        import numpy as np
+        # Independent matrix test using the two axes from the generated plan.
+        pulses, = plan(u3("pi/2"))["corrections"]
+        aux = np.eye(2, dtype=complex)
+        for pulse in pulses:
+            axis = {"0": 0, "pi/4": np.pi/4}[pulse["angles"][0]]
+            aux = np.array([[0, np.exp(-1j*axis)], [np.exp(1j*axis), 0]]) @ aux
+        ry = np.array([[1, -1], [1, 1]]) / np.sqrt(2)
+        logical = np.exp(-1j*np.pi/4) * ry
+        J = np.kron(np.eye(2), [[1], [0]])
+        np.testing.assert_allclose(np.kron(ry, aux) @ J, J @ logical, atol=1e-15)
+        state = np.array([1, -1j, 1j, -1])/2
+        expected = np.concatenate([state[:2], logical @ state[2:]])
+        embedded = np.concatenate([J @ state[:2], np.kron(ry, aux) @ J @ state[2:]])
+        np.testing.assert_allclose(embedded, np.kron(np.eye(2), J) @ expected, atol=1e-15)

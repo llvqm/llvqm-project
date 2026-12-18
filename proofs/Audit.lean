@@ -19,7 +19,10 @@ run_cmd do
     ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves,
     ``Placement.successful, ``Placement.isometry, ``Placement.embedding, ``Placement.wire,
     ``Placement.exchange, ``Placement.phase, ``Placement.measurement, ``Placement.reset_outcome,
-    ``Placement.preserves_walk]
+    ``Placement.preserves_walk,
+    ``Target.Phase.isometry, ``Target.Phase.correct, ``Target.Phase.relative, ``Target.Phase.reuse,
+    ``Target.Phase.join, ``Target.Phase.determinant_obstruction, ``Target.Phase.native_product,
+    ``Target.Phase.allocation_sound, ``Target.Phase.read_correction]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   for thm in targets do
     let axioms ← Lean.collectAxioms thm
