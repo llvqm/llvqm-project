@@ -1,0 +1,181 @@
+"""Typed Lean source -> checked portable flow. No Python evaluation of DSL expressions."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
+BUILD = ROOT / ".lake/build"
+KERNEL = BUILD / "bin/llvqm"
+PASSES = ("x", "cx", "ccx", "merge-rz")
+
+
+class Error(ValueError):
+    pass
+
+
+def invoke(args, text="", env=None):
+    p = subprocess.run(args, input=text, text=True, capture_output=True, env=env)
+    if p.returncode:
+        raise Error((p.stderr + p.stdout).strip() or f"{args[0]} failed ({p.returncode})")
+    return p.stdout
+
+
+def kernel(flow, action="check", **options):
+    options = {"passes": list(PASSES), "samples": [], "bindings": [], "maxQubits": 20, **options}
+    request = json.dumps(dict(flow=flow, action=action, **options), allow_nan=False)
+    return json.loads(invoke([KERNEL, "--kernel"], request))
+
+
+def compile_source(source, entry=None, filename="input.llq", paths=()):
+    first, _, rest = source.partition("\n")
+    if first.strip() != "llq 1":
+        raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL)")
+    # Keep source line numbers intact. Use Lean's parser for imports and terms.
+    body = "import LLVQM\n" + rest
+    env = os.environ.copy()
+    env["ELAN_TOOLCHAIN"] = (ROOT / "lean-toolchain").read_text().strip()
+    search = [str(BUILD / "lib/lean"), *map(str, paths)]
+    if env.get("LEAN_PATH"):
+        search.append(env["LEAN_PATH"])
+    env["LEAN_PATH"] = os.pathsep.join(search)
+    env.pop("LLVQM_OVERRIDE", None)
+    if entry is not None:
+        env["LLVQM_OVERRIDE"] = "1"
+        body += f"\n#eval LLVQM.emitEntry ({entry})\n"
+    with tempfile.TemporaryDirectory() as d:
+        target = Path(d) / "circuit.json"
+        env["LLVQM_OUTPUT"] = str(target)
+        try:
+            invoke([KERNEL, "--check-imports", str(filename)], body, env)
+            invoke(["lean", "--stdin"], body, env)
+        except Error as e:
+            raise Error(str(e).replace("<stdin>", str(filename)).replace("stdin:", str(filename)+":")) from e
+        if not target.is_file():
+            raise Error(f"{filename}: missing #run or --entry")
+        return kernel(json.loads(target.read_text()))
+
+
+def instruction(name, *wires, angles=(), slot=0):
+    return dict(name=name, wires=list(wires), angles=list(angles), slot=slot)
+
+
+def block(ops, output=(), test=-1, one=0, zero=0):
+    return dict(ops=list(ops), test=test, one=one, zero=zero, output=list(output))
+
+
+def flow(qubits, blocks, width, registers=None, params=()):
+    return dict(format="llvqm.ir/1", qubits=qubits, blocks=blocks, params=list(params),
+                registers=[dict(name="out", width=width)] if registers is None else registers,
+                coefficients=dict(name=None, features=[], symbols=[], equations=[], hadamard=["h"]))
+
+
+def width(ir):
+    return sum(r["width"] for r in ir["registers"])
+
+
+def digest(ir):
+    return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def optimize(ir, passes=PASSES):
+    return kernel(ir, "opt", passes=list(passes))
+
+
+def trace(ir, pipeline):
+    records = []
+    for name in pipeline:
+        result = optimize(ir, (name,))
+        changes = []
+        for index, (before, after) in enumerate(zip(ir["blocks"], result["blocks"], strict=True)):
+            a, b = before["ops"], after["ops"]
+            if a == b:
+                continue
+            start = 0
+            while start < min(len(a), len(b)) and a[start] == b[start]:
+                start += 1
+            end = 0
+            while end < min(len(a), len(b))-start and a[-1-end] == b[-1-end]:
+                end += 1
+            changes.append(dict(block=index, start=start, original=a[start:len(a)-end],
+                                replacement=b[start:len(b)-end]))
+        records.append({"pass": name, "before": digest(ir), "after": digest(result), "changes": changes})
+        ir = result
+    return ir, records
+
+
+def replay(ir, records):
+    for row in records:
+        if digest(ir) != row["before"]:
+            raise Error("rewrite input mismatch")
+        ir, expected = trace(ir, (row["pass"],))
+        if row != expected[0]:
+            raise Error("rewrite result mismatch")
+    return ir
+
+
+def samples_for(ir, samples=None, seed=None):
+    if samples is not None:
+        samples = list(samples)
+        if not all(0 <= s < 1 for s in samples):
+            raise Error("samples must be in [0,1)")
+        return samples
+    rng = random.Random(seed)
+    return [rng.random() for b in ir["blocks"] for op in b["ops"]
+            if op["name"] in ("measure", "reset")]
+
+
+def run(ir, samples=None, *, bindings=(), seed=None, jit=False, max_qubits=20):
+    draws = samples_for(ir, samples, seed)
+    if jit:
+        from .qir import execute
+        return execute(kernel(ir, "lower", bindings=bindings), draws, max_qubits)
+    return kernel(ir, "run", samples=draws, bindings=bindings, maxQubits=max_qubits)
+
+
+def load(path, entry=None, fmt=None, paths=()):
+    import sys
+    fmt = fmt or ("llq" if str(path) == "-" else Path(path).suffix[1:])
+    data = sys.stdin.buffer.read() if str(path) == "-" else Path(path).read_bytes()
+    if fmt == "llq":
+        return compile_source(data.decode(), entry, path, paths)
+    if entry is not None:
+        raise Error("--entry requires Lean DSL input")
+    if fmt in ("llqir", "json", "ir"):
+        return kernel(json.loads(data))
+    if fmt in ("ll", "qir"):
+        from .qir import parse
+        return kernel(parse(data.decode()))
+    if fmt in ("qasm", "qpy"):
+        from .qiskit_io import read
+        return kernel(read(data, fmt))
+    raise Error(f"unknown input format {fmt!r}")
+
+
+def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None):
+    if fmt != "qasm" and (target or consumer or version != "3.0"):
+        raise Error("target, consumer and version require OpenQASM output")
+    if target is not None:
+        if target != "ibm-kingston-composer-v1":
+            raise Error("unknown target")
+        ir = kernel(ir, "kingston", bindings=bindings)
+        bindings = ()
+        consumer = consumer or "ibm-composer-v1"
+    ir = kernel(ir)
+    if fmt in ("llqir", "ir", "json"):
+        return (json.dumps(ir, ensure_ascii=False, indent=2) + "\n").encode()
+    if fmt == "llq":
+        from .source import render
+        return render(ir).encode()
+    if fmt in ("ll", "qir"):
+        from .qir import render
+        return render(kernel(ir, "lower", bindings=bindings)).encode()
+    if fmt in ("qasm", "qpy"):
+        from .qiskit_io import write
+        return write(ir, fmt, bindings, version, consumer or "standard")
+    raise Error(f"unknown output format {fmt!r}")

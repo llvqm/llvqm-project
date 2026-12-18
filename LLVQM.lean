@@ -1,0 +1,32 @@
+import LLVQM.QJIT
+import LLVQM.Optimize
+import Lean.Elab.BuiltinCommand
+
+namespace LLVQM
+
+def saveEntry (value : Result Checked) : IO Unit := do
+  let checked ← IO.ofExcept value
+  if let some dst ← IO.getEnv "LLVQM_OUTPUT" then
+    if ← System.FilePath.pathExists dst then throw (IO.userError "multiple entry points")
+    IO.FS.writeFile dst checked.render
+  else
+    IO.println checked.render
+
+def emitEntry {α} [Readout α] (c : Circuit α) (config : Config := {}) : IO Unit :=
+  saveEntry (compile c config)
+
+end LLVQM
+
+export LLVQM (Circuit Qubit Readout qubit reset barrier measure measureAll applyGate gate cx)
+
+open Lean Elab Command in
+elab "#run " value:term : command => do
+  if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
+    elabCommand (← `(#eval LLVQM.emitEntry $value))
+
+open Lean Elab Command in
+elab "#circuit " value:term " with " cfg:term : command => do
+  if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
+    elabCommand (← `(#eval LLVQM.emitEntry $value $cfg))
+
+export LLVQM.Gate (h x y z s t sx sdg tdg)

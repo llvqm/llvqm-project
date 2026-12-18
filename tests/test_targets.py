@@ -1,0 +1,106 @@
+import io
+import unittest
+
+import llvqm as l
+from llvqm.core import block, flow, instruction as op
+from llvqm.physical import check_physical
+from llvqm.qir import parse, verify_generated
+from llvqm.qiskit_io import read
+
+TARGET = "ibm-kingston-composer-v1"
+
+
+def all_gates():
+    ops = []
+    for name in "id x y z h s sdg t tdg sx rx ry rz p U u3 gphase cx cy cz ch swap crx cry crz cp cu ccx cswap".split():
+        n = 0 if name=="gphase" else 3 if name in ("ccx","cswap") else 2 if name[0]=="c" or name=="swap" else 1
+        k = 4 if name=="cu" else 3 if name in ("U","u3") else int(name in "rx ry rz p gphase crx cry crz cp".split())
+        ops.append(op(name,*range(n),angles=["pi/3"]*k))
+    ops.extend(op("measure",i,slot=i) for i in range(3))
+    return flow(3,[block(ops,[0,1,2])],3,[dict(name="flag",width=1),dict(name="value",width=2)])
+
+
+class Targets(unittest.TestCase):
+    def test_isa_exact(self):
+        src = "OPENQASM 3.0;\nrzz(-pi/4) $1, $2;"
+        result = check_physical(src,TARGET)
+        self.assertEqual(result["violations"],1)
+        self.assertEqual(result["findings"][0]["line"],2)
+        self.assertEqual(check_physical(src.replace("-pi","pi"),TARGET)["status"],3)
+        isa = dict(llvqm_isa=1,name="test",qubits=3,instructions=[
+            dict(name="rzz",arity=2,parameters=1,bounds=[["0","pi/2"]],operands=[[1,2]])])
+        self.assertEqual(check_physical(src.replace("-pi/4","pi/2"),isa)["status"],0)
+        self.assertEqual(check_physical(src.replace("-pi/4","1.570796326794896619231"),isa)["status"],3)
+        self.assertEqual(check_physical(src.replace("-pi/4","1.57079632679489661924"),isa)["status"],1)
+
+    def test_all_gates(self):
+        ir = all_gates()
+        for fmt,target in [("qpy",None),("qasm",None),("qasm",TARGET)]:
+            with self.subTest(fmt=fmt,target=target):
+                restored = l.kernel(read(l.export(ir,fmt,target=target),fmt))
+                self.assertEqual(restored["registers"],ir["registers"])
+                for seed in range(5):
+                    self.assertEqual(l.run(ir,seed=seed)["bits"],l.run(restored,seed=seed)["bits"])
+
+    def test_controlled_angle_reduction(self):
+        ir = flow(2,[block([op("cp",0,1,angles=["18014398509481985*pi/8"])])],0)
+        q = l.export(ir,"qasm",target=TARGET,version="3.1")
+        self.assertEqual(q.count(b"barrier"),2)
+        self.assertIn(b"pi/16",q)
+        self.assertNotIn(b"180143",q)
+
+    def test_static(self):
+        src = b"""OPENQASM 3.0;
+        include "stdgates.inc";
+        const int n = 3;
+        gate flip a { x a; }
+        qubit[n] q;
+        for int i in [0:n-2] { inv @ flip q[i]; }
+        ctrl(2) @ x q[0],q[1],q[2];
+        pow(2) @ x q[1];
+        negctrl @ x q[2],q[0];
+        bit[n] data = measure q;
+        output bit[2] value;
+        value[0] = data[2];
+        value[1] = data[0];"""
+        ir = l.kernel(read(src,"qasm"))
+        self.assertEqual(l.run(ir,seed=2)["bits"],[True,True])
+        self.assertEqual(ir["registers"],[dict(name="value",width=2)])
+
+    def test_qpy_missing_metadata(self):
+        from qiskit import qpy
+        qc, = qpy.load(io.BytesIO(l.export(all_gates(),"qpy")))
+        qc.metadata = {}
+        buf = io.BytesIO()
+        qpy.dump(qc,buf)
+        rebuilt = l.kernel(read(buf.getvalue(),"qpy"))
+        self.assertEqual(l.run(rebuilt,seed=4)["bits"],l.run(all_gates(),seed=4)["bits"])
+
+    def test_qasm_arithmetic(self):
+        ir = read(b"qubit q; rx(1/2*pi) q; rz(1.0/2*tau) q;","qasm")
+        self.assertEqual([op["angles"] for op in ir["blocks"][0]["ops"]],[["0"],["pi"]])
+
+
+class Backend(unittest.TestCase):
+    def test_orc(self):
+        ir = all_gates()
+        self.assertEqual(l.run(ir,seed=3)["bits"],l.run(ir,seed=3,jit=True)["bits"])
+
+    def test_reject_changed(self):
+        ir = flow(1,[block([op("x",0),op("measure",0)],[0])],1)
+        source = l.export(ir,"ll").decode()
+        verify_generated(ir,source)
+        with self.assertRaises(l.Error):
+            verify_generated(ir,source.replace("x__body","z__body"))
+        for changed in [source.replace("base_profile","bad_profile"),
+                        source.replace("label %measurements","label %missing"),
+                        source.replace("i64 @main()","i64 @main(i1 %x)")]:
+            with self.assertRaises(l.Error):
+                parse(changed)
+
+    def test_join(self):
+        ir = flow(2,[block([op("measure",1,slot=1)],[1,0]),block([op("x",1)],test=-2),
+                     block([op("z",1)],test=-2),block([op("h",0),op("measure",0)],test=0,one=2,zero=1)],2)
+        for samples,bits in [([.25,.2],[False,True]),([.75,.2],[True,False])]:
+            self.assertEqual(l.run(ir,samples,jit=True)["bits"],bits)
+            self.assertEqual(l.run(ir,samples)["bits"],bits)

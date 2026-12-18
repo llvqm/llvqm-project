@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+import argparse
+import json
+from pathlib import Path
+import sys
+from llvqm import load, run, export, trace, replay
+from llvqm.core import PASSES
+
+
+def main():
+    p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
+    p.add_argument("--version", action="version", version="llvqm 1.0.0")
+    p.add_argument("command", choices="compile verify inspect opt run export replay check-isa".split())
+    p.add_argument("input", type=str)
+    p.add_argument("--from", dest="src")
+    p.add_argument("--to", dest="dst")
+    p.add_argument("-o", "--output")
+    p.add_argument("--entry", help="Lean expression instead of the file's #run")
+    p.add_argument("-I", "--include", action="append", default=[], help="directory of built Lean modules")
+    p.add_argument("--bind", action="append", default=[], metavar="ANGLE=EXPR")
+    p.add_argument("--passes", default=",".join(PASSES))
+    p.add_argument("--trace", type=Path)
+    p.add_argument("--isa", type=Path)
+    p.add_argument("--target", choices=["ibm-kingston-composer-v1"])
+    p.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
+    p.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
+    p.add_argument("--seed", type=int)
+    p.add_argument("--samples", help="comma-separated reproducible samples")
+    p.add_argument("--shots", type=int, default=1)
+    p.add_argument("--jit", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--max-qubits", type=int, default=20)
+    a = p.parse_args()
+    bindings = [x.split("=", 1) for x in a.bind]
+    if any(len(b) != 2 for b in bindings):
+        p.error("expected --bind NAME=ANGLE")
+    if a.command == "check-isa":
+        isa = json.loads(a.isa.read_text()) if a.isa else a.target
+        if isa is None:
+            p.error("provide --isa or --target")
+        if a.target or "llvqm_isa" in isa:
+            from llvqm.physical import check_physical
+            source = sys.stdin.read() if a.input == "-" else Path(a.input).read_text()
+            result = check_physical(source, isa)
+            print(json.dumps(result))
+            return result["status"]
+    ir = load(a.input, a.entry, a.src, a.include)
+    if a.command == "verify":
+        return 0
+    if a.command == "check-isa":
+        from llvqm.metrics import check_isa
+        result = check_isa(ir, isa)
+        print(json.dumps(result))
+        return result["status"]
+    if a.command == "run":
+        if a.shots < 1:
+            p.error("--shots must be positive")
+        samples = list(map(float, a.samples.split(","))) if a.samples else None
+        rows = []
+        for i in range(a.shots):
+            seed = None if a.seed is None else a.seed + i
+            result = run(ir, samples, bindings=bindings, seed=seed, jit=a.jit, max_qubits=a.max_qubits)
+            rows.append(json.dumps(result) if a.json else "".join("1" if b else "0" for b in result["bits"]))
+        data = ("\n".join(rows) + "\n").encode()
+    elif a.command == "inspect":
+        from llvqm.metrics import metrics
+        data = (json.dumps(metrics(ir), indent=2) + "\n").encode()
+    else:
+        if a.command == "opt":
+            ir, history = trace(ir, a.passes.split(","))
+            if a.trace:
+                a.trace.write_text(json.dumps(history, indent=2) + "\n")
+        if a.command == "replay":
+            if not a.trace:
+                p.error("replay requires --trace")
+            ir = replay(ir, json.loads(a.trace.read_text()))
+        fmt = a.dst or (Path(a.output).suffix[1:] if a.output else None) or "llqir"
+        data = export(ir, fmt, bindings, target=a.target, version=a.qasm_version, consumer=a.consumer)
+    if a.output and a.output != "-":
+        Path(a.output).write_bytes(data)
+    else:
+        sys.stdout.buffer.write(data)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeError) as e:
+        print(f"llvqm: {e}", file=sys.stderr)
+        sys.exit(1)

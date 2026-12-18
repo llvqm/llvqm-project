@@ -1,0 +1,206 @@
+from copy import deepcopy
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import llvqm as l
+from llvqm.core import ROOT, block, flow, instruction as op
+from llvqm.metrics import check_isa
+from llvqm.corpus import mine, replay_all, rewrite, validate_rule
+
+EX = ROOT / "examples"
+CASES = [([.25,.25,.25],"000"), ([.75,.75,.25],"000"),
+         ([.75,.25,.75,.25],"100"), ([.25,.75,.25,.75],"111"),
+         ([.25,.75,.75,.75],"100"), ([.75,.25,.25,.25],"111")]
+
+
+def word(result):
+    return "".join("1" if x else "0" for x in result["bits"])
+
+
+def roundtrip(ir, fmt):
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / ("test." + fmt)
+        path.write_bytes(l.export(ir, fmt))
+        return l.load(path)
+
+
+class Core(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ir = l.load(EX / "adaptive.llq")
+        cls.rot = l.load(EX / "rotations.llq")
+        cls.bell = l.load(EX / "bell.llq")
+
+    def test_readout(self):
+        for samples, expected in CASES:
+            shot = l.run(self.ir, samples)
+            self.assertEqual(word(shot), expected)
+            self.assertEqual(len(shot["measurements"]), len(samples))
+        with self.assertRaises(l.Error):
+            l.run(self.ir, [.25,.75])
+
+    def test_ir_and_dsl(self):
+        for fmt in ("llqir", "llq"):
+            restored = roundtrip(self.ir, fmt)
+            for samples, expected in CASES:
+                self.assertEqual(word(l.run(restored, samples)), expected)
+        wide = roundtrip(l.load(EX / "wide.llq"), "llq")
+        self.assertEqual(len(wide["blocks"]), 1)
+        self.assertEqual(wide["blocks"][0]["output"], list(range(32)))
+
+    def test_generic_entry(self):
+        self.assertEqual(word(l.run(l.load(EX / "dependent.llq"), [.25])), "0")
+        self.assertEqual(word(l.run(l.load(EX / "choose.llq", "choose id"), [.25,.75])), "10")
+        with self.assertRaises(l.Error):
+            l.load(EX / "choose.llq", "choose 3")
+
+    def test_bad_source(self):
+        cases = ("llq 1\nqubit a\nmeasure a", "llq 2\n", "llq 3\n", "llq 1\n#run (pure 5 : Circuit Nat)",
+                 "llq 1\n#run", "llq 1\n#run qubit", "llq 1\nimport Mathlib\n#run qubit",
+                 "llq 1\n#run (pure true : Circuit Bool)\n#run (pure false : Circuit Bool)")
+        for text in cases:
+            with self.subTest(text=text), self.assertRaises(l.Error):
+                l.compile_source(text)
+
+    def test_import_chain(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, LEAN_PATH=d, ELAN_TOOLCHAIN=(ROOT/"lean-toolchain").read_text().strip())
+            for name, source in (("Helpers", "def pick : Bool := true"), ("Mathlib", "def secret := 1"),
+                                 ("Via", "import Mathlib\ndef value := secret")):
+                Path(d, name+".lean").write_text(source+"\n")
+                subprocess.run(["lean", "-o", name+".olean",name+".lean"], cwd=d, env=env, check=True)
+            ir = l.compile_source("llq 1\nimport Helpers\n#run (pure pick : Circuit Bool)", paths=[d])
+            self.assertEqual(word(l.run(ir)), "1")
+            with self.assertRaisesRegex(l.Error, "Via → Mathlib"):
+                l.compile_source("llq 1\nimport Via\n#run (pure true : Circuit Bool)", paths=[d])
+
+    def test_bad_graph(self):
+        bad = [dict(self.ir, format="junk"), dict(self.ir, registers=[]),
+               flow(1,[block([op("cx",0,0)])],0), flow(1,[block([op("x",1)])],0),
+               flow(1,[block([],[1])],1), flow(1,[block([],test=-2)],0),
+               flow(1,[block([op("measure",0),op("measure",0)])],0),
+               flow(1,[block([],[1]),block([op("measure",0,slot=1)],test=-2),
+                       block([],test=-2),block([op("measure",0)],test=0,one=1,zero=2)],1)]
+        for case in bad:
+            with self.assertRaises(l.Error):
+                l.kernel(case)
+
+    def test_exact(self):
+        with self.assertRaisesRegex(l.Error, "unbound angle"):
+            l.run(self.rot, [.4])
+        merged = l.optimize(self.rot)
+        self.assertEqual(merged["blocks"][0]["ops"][1]["angles"], ["theta"])
+        self.assertEqual(word(l.run(merged, [.7],bindings=[["theta","pi"]])), "1")
+        bad = deepcopy(self.rot)
+        bad["coefficients"]["features"] = ["hadamard"]
+        with self.assertRaises(l.Error):
+            l.kernel(bad)
+        with self.assertRaises(l.Error):
+            l.run(self.rot, [.2],bindings=[["theta","1/0"]])
+
+    def test_fences(self):
+        x = op("x",0)
+        ops = [x, x, x, op("measure",0), x, op("barrier",0), x, op("reset",0), x]
+        ir = flow(1,[block([x,x],[0]), block([x],[0]),block(ops,test=0,one=1)],1)
+        b = l.optimize(ir)["blocks"]
+        self.assertEqual([a["ops"] for a in b], [[],[x],ops[2:]])
+
+    def test_replay(self):
+        circuits = [self.ir, self.rot]
+        record = rewrite(circuits)
+        self.assertEqual(replay_all(circuits, record), list(map(l.optimize, circuits)))
+        self.assertTrue(any(x["registered"]=="merge-rz" for x in mine(circuits)))
+        record["items"][1]["trace"][-1]["changes"][0]["start"] += 1
+        with self.assertRaises(l.Error):
+            replay_all(circuits, record)
+
+    def test_rule_schema(self):
+        rule = dict(name="xx",schema_version=1,angles=[],wires=["q"],requires=[],
+                    angle_equalities=[],lhs=[dict(gate="x",wires=["q"],angles=[])]*2,rhs=[])
+        self.assertEqual(validate_rule(rule),rule)
+        with self.assertRaises(l.Error):
+            validate_rule(dict(rule, certified=True))
+
+    def test_isa(self):
+        target = {"qubits":2,"gates":{"h":"*","measure":"*","cx":[[0,1]]}}
+        self.assertEqual(check_isa(self.bell,target)["status"],0)
+        target["gates"]["cx"] = None
+        self.assertEqual(check_isa(self.bell,target)["status"],3)
+        target["gates"]["cx"] = [[1,0]]
+        self.assertEqual(check_isa(self.bell,target)["status"],1)
+        self.assertEqual(check_isa(self.ir,target)["status"],1)
+
+    def test_cli(self):
+        p = subprocess.run([ROOT/"bin/llvqm","run","-","--samples",".25,.75","--json"],
+                           input=(EX/"bell.llq").read_bytes(),capture_output=True,check=True)
+        self.assertEqual(word(json.loads(p.stdout)), "11")
+
+
+class Interop(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ir = l.load(EX/"adaptive.llq")
+        cls.bell = l.load(EX/"bell.llq")
+
+    def test_all_formats(self):
+        for fmt in ("ll","qasm","qpy"):
+            for ir, cases in ((self.ir, CASES),(self.bell,[([.25,.75],"11"),([.75,.25],"00")])):
+                with self.subTest(fmt=fmt,width=ir["qubits"]):
+                    restored = roundtrip(ir,fmt)
+                    for samples, expected in cases:
+                        shot = l.run(restored,samples)
+                        self.assertEqual(word(shot),expected)
+                        self.assertEqual([v for _,v in shot["measurements"]],
+                                         [v for _,v in l.run(ir,samples)["measurements"]])
+
+    def test_qiskit(self):
+        from qiskit import qpy
+        from qiskit_aer import AerSimulator
+        qc, = qpy.load(io.BytesIO(l.export(self.ir,"qpy")))
+        counts = AerSimulator().run(qc,shots=120,seed_simulator=330).result().get_counts()
+        self.assertEqual({x.split()[0][::-1] for x in counts}, {"000","100","111"})
+
+    def test_seeded_env(self):
+        from llvqm.env import PassOrderEnv
+        env = PassOrderEnv([self.ir, self.bell])
+        def trial():
+            obs, info = env.reset(seed=38)
+            self.assertTrue(env.observation_space.contains(obs))
+            while True:
+                obs, reward, stop, done, info = env.step(env.action_space.sample())
+                if stop or done:
+                    return info
+        self.assertEqual(trial(),trial())
+
+
+class Native(unittest.TestCase):
+    def compare(self, ir, samples):
+        a = l.run(ir, samples)
+        b = l.run(ir, samples, jit=True)
+        for k in ("bits","draws","measurements"):
+            self.assertEqual(a[k],b[k])
+        return word(a)
+
+    def test_adaptive(self):
+        ir = l.load(EX/"adaptive.llq")
+        self.assertIn(b"adaptive_profile", l.export(ir,"ll"))
+        for samples, expected in CASES:
+            self.assertEqual(self.compare(ir,samples),expected)
+
+    def test_static(self):
+        bell = l.load(EX/"bell.llq")
+        self.assertIn(b"base_profile",l.export(bell,"ll"))
+        self.assertEqual(self.compare(bell,[.25,.75]),"11")
+
+    def test_order_and_reset(self):
+        ops = [op("h",0),op("h",1),op("measure",0),op("measure",1,slot=1)]
+        ir = flow(2,[block(ops,[0,1,1])],3)
+        self.assertEqual(self.compare(ir,[.25,.75]),"100")
+        ops.extend([op("barrier",0,1),op("reset",0),op("measure",0,slot=2)])
+        ir = flow(2,[block(ops,[2,1,0])],3)
+        self.assertEqual(self.compare(ir,[.25,.75,.2,.3]),"001")

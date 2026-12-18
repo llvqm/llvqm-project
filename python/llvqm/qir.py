@@ -1,0 +1,376 @@
+"""QIR for the finite LLVQM control-flow graph. Only regenerated IR reaches ORC."""
+import json
+import os
+import re
+import shutil
+import struct
+import tempfile
+from pathlib import Path
+
+from .core import ROOT, Error, block, flow, instruction, invoke, width
+
+QIS = "__quantum__qis__"
+RT = "__quantum__rt__"
+ALIASES = {"cx": "cnot", "sdg": "s__adj", "tdg": "t__adj", "measure": "mz", "U": "u"}
+
+
+def qis(name):
+    key = ALIASES.get(name, name)
+    return QIS + key + ("" if key.endswith("__adj") else "__body")
+
+
+def handle(i):
+    return "ptr null" if not i else f"ptr inttoptr (i64 {i} to ptr)"
+
+
+def slots(ir):
+    return 1 + max((op["slot"] for b in ir["blocks"] for op in b["ops"]
+                    if op["name"] == "measure"), default=-1)
+
+
+def render(ir):
+    decl = {}
+    count = width(ir)
+    blocks = ir["blocks"]
+    base = len(blocks) == 1 and all(i >= 0 for i in blocks[0]["output"])
+    seen = False
+    for op in blocks[0]["ops"]:
+        if op["name"] == "reset" or (seen and op["name"] != "measure"):
+            base = False
+        seen |= op["name"] == "measure"
+    lines = ["; llvqm.registers " + json.dumps(ir["registers"])]
+    for label in ["out"] + [f"out{i}" for i in range(count)]:
+        lines.append(f'@{label} = internal constant [{len(label)+1} x i8] c"{label}\\00"')
+    lines += ["", "define i64 @main() #0 {", "entry:"]
+
+    def call(key, args, dest=None):
+        irreversible = key in (qis("measure"), qis("reset"))
+        result = "i1" if dest else "void"
+        signature = ", ".join(x.split()[0] for x in args)
+        decl[key] = f"declare {result} @{key}({signature})" + (" #1" if irreversible else "")
+        start = dest + " = " if dest else ""
+        lines.append(f"  {start}call {result} @{key}({', '.join(args)})")
+
+    call(RT + "initialize", ["ptr null"])
+    lines.append(f"  br label %b{len(blocks)-1}")
+    for i in reversed(range(len(blocks))):
+        b = blocks[i]
+        lines.append(f"b{i}:")
+        split = False
+        for op in b["ops"]:
+            key = op["name"]
+            args = ["double " + format(float(a), ".17e") for a in op["angles"]]
+            args += [handle(w) for w in op["wires"]]
+            if key == "barrier":
+                key += "_" + str(len(args))
+            if key == "measure":
+                if base and not split:
+                    lines += ["  br label %measurements", "measurements:"]
+                    split = True
+                args.append(handle(op["slot"]))
+            call(qis(key), args)
+        if b["test"] == -2:
+            lines.append(f'  br label %b{b["one"]}')
+        elif b["test"] >= 0:
+            call(RT+"read_result", [handle(b["test"])], f"%m{i}")
+            lines.append(f'  br i1 %m{i}, label %b{b["one"]}, label %b{b["zero"]}')
+        else:
+            if base:
+                if not split:
+                    lines += ["  br label %measurements", "measurements:"]
+                lines += ["  br label %output", "output:"]
+            call(RT+"array_record_output", [f"i64 {count}", "ptr @out"])
+            for j, x in enumerate(b["output"]):
+                if x >= 0:
+                    call(RT+"result_record_output", [handle(x), f"ptr @out{j}"])
+                else:
+                    call(RT+"bool_record_output", [f"i1 {int(x == -2)}", f"ptr @out{j}"])
+            lines.append("  ret i64 0" if base else "  br label %exit")
+    if not base:
+        lines += ["exit:", "  ret i64 0"]
+    profile = "base" if base else "adaptive"
+    lines += ["}", "", *decl.values(), "",
+              f'attributes #0 = {{ "entry_point" "qir_profiles"="{profile}_profile" '
+              f'"output_labeling_schema"="llvqm" "required_num_qubits"="{ir["qubits"]}" '
+              f'"required_num_results"="{slots(ir)}" }}', 'attributes #1 = { "irreversible" }',
+              '!llvm.module.flags = !{!0, !1, !2, !3' + ("" if base else ", !4, !5") + '}',
+              '!0 = !{i32 1, !"qir_major_version", i32 2}',
+              '!1 = !{i32 7, !"qir_minor_version", i32 0}',
+              '!2 = !{i32 1, !"dynamic_qubit_management", i1 false}',
+              '!3 = !{i32 1, !"dynamic_result_management", i1 false}']
+    if not base:
+        lines.extend(['!4 = !{i32 1, !"backwards_branching", i2 0}',
+                      '!5 = !{i32 1, !"multiple_return_points", i1 false}'])
+    return "\n".join(lines) + "\n"
+
+
+def pointer(arg):
+    if arg == "ptr null":
+        return 0
+    m = re.fullmatch(r"ptr inttoptr \(i64 (\d+) to ptr\)", arg)
+    if not m:
+        raise Error(f"expected constant QIR pointer: {arg}")
+    return int(m[1])
+
+
+def parse(text):
+    def resource(name):
+        m = re.search(r'"required_num_' + name + r'"="(\d+)"', text)
+        if not m:
+            raise Error("missing QIR resource count: " + name)
+        return int(m[1])
+
+    qubits, nresults = resource("qubits"), resource("results")
+    profile = re.findall(r'"qir_profiles"="([^"]+)"', text)
+    if profile not in (["base_profile"], ["adaptive_profile"]):
+        raise Error("unsupported QIR profile")
+    if not re.search(r'!"qir_major_version", i32 2\b', text):
+        raise Error("expected QIR 2")
+    if not re.search(r'^define (?:i64|void) @[\w.]+\(\) #\d+ \{', text, re.M):
+        raise Error("unsupported QIR entry signature")
+    metadata = re.search(r"^; llvqm.registers (.+)$", text, re.M)
+    registers = json.loads(metadata[1]) if metadata else None
+    parts = re.findall(r"^define\b[^{]*\{(.*?)^\}", text, re.S | re.M)
+    if len(parts) != 1:
+        raise Error("expected one QIR entry")
+    table = {}
+    label = None
+    for line in parts[0].splitlines():
+        line = line.split(";", 1)[0].strip()
+        if line.endswith(":"):
+            label = line[:-1]
+            if label in table:
+                raise Error("duplicate QIR label")
+            table[label] = []
+        elif line:
+            if label is None:
+                raise Error("expected QIR label")
+            table[label].append(line)
+    if not table:
+        raise Error("empty QIR")
+    blocks, seen, reachable = [], {}, set()
+    aliases = {v: k for k, v in ALIASES.items()}
+    from collections import Counter
+    incoming = Counter(re.findall(r"label %([\w.]+)", parts[0]))
+
+    def build(start, active):
+        if start in seen:
+            return seen[start]
+        ops, out, reads = [], [], {}
+        label, test, yes, no, declared = start, -1, 0, 0, None
+        while True:
+            if label not in table or label in active:
+                raise Error(f"missing or cyclic QIR label {label}")
+            active = active | {label}
+            reachable.add(label)
+            chunk = table[label]
+            if not chunk:
+                raise Error("empty QIR block")
+            for line in chunk[:-1]:
+                call = re.fullmatch(r"(?:(%[\w.]+) = )?call (?:void|i1) @(\w+)\((.*)\)(?: #\d+)?", line)
+                if not call:
+                    raise Error("unsupported QIR instruction: " + line)
+                dest, name, raw = call.groups()
+                args = [x.strip() for x in raw.split(",") if x]
+                if (name == RT+"read_result") != ("call i1 " in line and dest is not None):
+                    raise Error("invalid QIR return signature")
+                if name != RT+"read_result" and (dest or "call void " not in line):
+                    raise Error("unexpected QIR call result")
+                if name.startswith(RT):
+                    arity = 1 if name in (RT+"initialize", RT+"read_result") else 2
+                    if len(args) != arity or (arity == 2 and not args[1].startswith("ptr ")):
+                        raise Error("invalid QIR runtime arguments")
+                if name == RT+"initialize":
+                    if args != ["ptr null"]:
+                        raise Error("unexpected initialization argument")
+                    continue
+                if name == RT+"read_result":
+                    if dest in reads or pointer(args[0]) >= nresults or profile == ["base_profile"]:
+                        raise Error("invalid QIR result read")
+                    reads[dest] = pointer(args[0])
+                elif name == RT+"array_record_output":
+                    if declared is not None or not re.fullmatch(r"i64 [0-9]+", args[0]):
+                        raise Error("invalid QIR output array")
+                    declared = int(args[0].split()[-1])
+                elif name == RT+"result_record_output":
+                    if pointer(args[0]) >= nresults:
+                        raise Error("output exceeds QIR allocation")
+                    out.append(pointer(args[0]))
+                elif name == RT+"bool_record_output":
+                    if args[0] not in ("i1 false", "i1 true", "i1 0", "i1 1"):
+                        raise Error("expected constant bool output")
+                    out.append(-2 if args[0] in ("i1 true", "i1 1") else -1)
+                elif name.startswith(QIS):
+                    if not name.endswith(("__body", "__adj")):
+                        raise Error("unsupported QIR gate specialization")
+                    key = name[len(QIS):].removesuffix("__body")
+                    key = aliases.get(key, key)
+                    if key.startswith("barrier_"):
+                        key = "barrier"
+                    wires, angles = [], []
+                    for arg in args:
+                        if arg.startswith("double "):
+                            if wires:
+                                raise Error("angle follows wire in QIR call")
+                            x = arg[7:]
+                            angles.append(repr(struct.unpack(">d", bytes.fromhex(x[2:]))[0]) if x.startswith("0x") else x)
+                        else:
+                            wires.append(pointer(arg))
+                    if key == "measure" and len(wires) != 2:
+                        raise Error("invalid QIR measurement signature")
+                    if key == "barrier" and name != qis(f"barrier_{len(wires)}"):
+                        raise Error("invalid QIR barrier signature")
+                    slot = wires.pop() if key == "measure" else 0
+                    if key == "measure" and slot >= nresults:
+                        raise Error("result exceeds QIR allocation")
+                    ops.append(instruction(key, *wires, angles=angles, slot=slot))
+                else:
+                    raise Error("unsupported QIR call: " + name)
+            term = chunk[-1]
+            if term.startswith("br label %"):
+                dest = term[10:]
+                if incoming[dest] > 1 and table.get(dest) not in (["ret i64 0"], ["ret void"]):
+                    test = -2
+                    yes = no = build(dest, active)
+                    break
+                label = dest
+                continue
+            m = re.fullmatch(r"br i1 (%[\w.]+), label %([\w.]+), label %([\w.]+)", term)
+            if m:
+                if m[1] not in reads or out:
+                    raise Error("expected measured branch condition")
+                test = reads[m[1]]
+                yes, no = build(m[2], active), build(m[3], active)
+            elif term not in ("ret i64 0", "ret void"):
+                raise Error("unexpected QIR terminator: " + term)
+            break
+        if declared is not None and declared != len(out):
+            raise Error("QIR output count mismatch")
+        idx = len(blocks)
+        blocks.append(block(ops, out, test, yes, no))
+        seen[start] = idx
+        return idx
+
+    build(next(iter(table)), set())
+    if reachable != table.keys():
+        raise Error("unreachable QIR block")
+    writes = [o["slot"] for b in blocks for o in b["ops"] if o["name"] == "measure"]
+    if len(writes) != len(set(writes)):
+        blocks = rename_writes(blocks)
+    if profile == ["base_profile"]:
+        if len(blocks) != 1 or any(i < 0 for i in blocks[0]["output"]):
+            raise Error("invalid Base Profile control flow")
+        measured = False
+        for op in blocks[0]["ops"]:
+            if op["name"] == "reset" or (measured and op["name"] != "measure"):
+                raise Error("non-terminal measurement or reset in Base Profile")
+            measured |= op["name"] == "measure"
+    return flow(qubits, blocks, len(blocks[0]["output"]), registers=registers)
+
+
+def rename_writes(blocks):
+    """External QIR may reuse result addresses. Keep the latest write on each path."""
+    result, memo = [], {}
+    next_slot = 0
+
+    def visit(i, values):
+        nonlocal next_slot
+        key = (i, tuple(sorted(values.items())))
+        if key in memo:
+            return memo[key]
+        if len(result) > 200000:
+            raise Error("QIR expansion limit exceeded")
+        b = blocks[i]
+        env = values.copy()
+        ops = []
+        for op in b["ops"]:
+            if op["name"] == "measure":
+                env[op["slot"]] = next_slot
+                op = dict(op, slot=next_slot)
+                next_slot += 1
+            ops.append(op)
+        test = b["test"]
+        if test == -1:
+            node = block(ops, [env[v] if v >= 0 else v for v in b["output"]])
+        else:
+            test = env[test] if test >= 0 else test
+            node = block(ops, test=test, one=visit(b["one"], env), zero=visit(b["zero"], env))
+        memo[key] = len(result)
+        result.append(node)
+        return memo[key]
+
+    visit(len(blocks)-1, {})
+    return result
+
+
+def llvm(tool):
+    homes = [os.environ["LLVM_BIN"]] if os.getenv("LLVM_BIN") else []
+    for home in [*homes, "/opt/homebrew/opt/llvm/bin", "/usr/lib/llvm-23/bin", None]:
+        found = shutil.which(tool, path=home)
+        if found:
+            return found
+    raise Error(f"LLVM tool {tool} not found, set LLVM_BIN")
+
+
+def llvm_run(args, text=""):
+    # Lake adds its own LLVM shared libraries to the loader path. Only expose
+    # the LLVM installation selected above to the native tools.
+    env = os.environ.copy()
+    root = env.get("LEAN_SYSROOT")
+    if root:
+        for key in ("DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+            if key in env:
+                env[key] = os.pathsep.join(x for x in env[key].split(os.pathsep)
+                                           if x and not x.startswith(root + os.sep))
+    return invoke(args, text, env)
+
+
+def verify_generated(ir, text):
+    if render(ir) != text:
+        raise Error("QIR changed after generation")
+    result = parse(text)
+
+    def structure(graph):
+        # Ignore labels and linear jumps. Preserve operation order, wire order,
+        # measurement IDs, conditional edges and the ordered public output.
+        nodes = []
+        for b in graph["blocks"]:
+            ops = tuple((op["name"], tuple(op["wires"]), op["slot"], tuple(map(float, op["angles"])))
+                        for op in b["ops"])
+            if b["test"] == -2:
+                suffix, tail = nodes[b["one"]]
+                nodes.append((ops + suffix, tail))
+            elif b["test"] == -1:
+                nodes.append((ops, ("return", tuple(b["output"]))))
+            else:
+                nodes.append((ops, (b["test"], nodes[b["one"]], nodes[b["zero"]])))
+        return nodes[-1]
+    if (result["qubits"] != ir["qubits"] or result["registers"] != ir["registers"]
+            or structure(result) != structure(ir)):
+        raise Error("QIR check failed")
+
+
+def execute(ir, draws, max_qubits):
+    if ir["qubits"] > min(24, max_qubits) or slots(ir) > 1000000:
+        raise Error("qJIT capacity exceeded")
+    # User LLVM text is never executed: re-emit from the validated flow.
+    qir = render(ir)
+    verify_generated(ir, qir)
+    with tempfile.TemporaryDirectory() as d:
+        module = Path(d) / "run.ll"
+        module.write_text(qir)
+        lib = Path(d) / "runtime.so"
+        runtime = Path(d) / "runtime.c"
+        code = (ROOT / "native/runtime.c").read_text()
+        for n in {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}:
+            params = ", ".join(f"Handle a{j}" for j in range(n))
+            code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
+        runtime.write_text(code)
+        llvm_run([llvm("clang"), "-std=c11", "-O2", "-fPIC", "-shared", runtime, "-lm", "-o", lib])
+        llvm_run([llvm("llvm-as"), module, "-o", Path(d) / "run.bc"])
+        stdin = f'{ir["qubits"]} {slots(ir)}\n' + " ".join(map(str, draws)) + "\n"
+        output = llvm_run([llvm("lli"), "--jit-kind=orc", f"--dlopen={lib}", module], stdin)
+        result = json.loads(output)
+        if len(result["bits"]) != width(ir):
+            raise Error("qJIT result width mismatch")
+        return result
