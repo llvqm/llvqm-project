@@ -46,11 +46,18 @@ def Checked.optimize (p : Checked) (passes := ["x","cx","ccx","merge-rz"]) : Res
     unless ["x","cx","ccx","merge-rz"].contains x do throw s!"unknown pass {x}"
   let blocks ← p.flow.blocks.mapM fun b => do
     let mut ops := b.ops
+    -- A single stack sees pairs exposed by cancellations of other gate types.
+    -- Flush at merge-rz so an explicit pipeline still controls when Rz runs.
+    let mut pending := []
     for pass in passes do
       if pass == "merge-rz" then
+        if !pending.isEmpty then
+          ops := simplify pending ops
+          pending := []
         ops := (← ops.foldlM (mergeZ p.flow.params) []).reverse
       else
-        ops := simplify [pass] ops
+        pending := pass :: pending
+    if !pending.isEmpty then ops := simplify pending ops
     return {b with ops}
   Flow.validate {p.flow with blocks}
 

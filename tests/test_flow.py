@@ -9,7 +9,7 @@ import unittest
 
 import llvqm as l
 from llvqm.core import ROOT, block, flow, instruction as op
-from llvqm.metrics import check_isa
+from llvqm.metrics import check_isa, metrics
 from llvqm.corpus import mine, replay_all, rewrite, validate_rule
 
 EX = ROOT / "examples"
@@ -141,6 +141,32 @@ class Core(unittest.TestCase):
             self.assertEqual(Fraction(angle), Fraction.from_float(float(angle)))
         self.assertEqual(l.kernel(lowered, "lower"), lowered)
 
+    def test_nested_cancellation(self):
+        x, cx, ccx = op("x", 0), op("cx", 0, 1), op("ccx", 0, 1, 2)
+        layer = [x, cx, ccx] * 5
+        ir = flow(3, [block(layer + layer[::-1])], 0)
+        self.assertEqual(l.optimize(ir), flow(3, [block([])], 0))
+        self.assertEqual(l.optimize(ir, ["x", "cx"]), ir)
+        for pipeline in [["ccx", "cx", "x"], ["x", "cx", "ccx", "merge-rz"]]:
+            result, rows = l.trace(ir, pipeline)
+            self.assertEqual(result, l.optimize(ir))
+            self.assertEqual(l.replay(ir, rows), result)
+            self.assertEqual(replay_all([ir], rewrite([ir], pipeline)), [result])
+        rz = op("rz", 0, angles=["pi/4"])
+        ir = flow(2, [block([rz, x, cx, cx, x, rz])], 0)
+        for pipeline, size in [(["merge-rz", "x", "cx"], 2), (["x", "cx", "merge-rz"], 1)]:
+            result, rows = l.trace(ir, pipeline)
+            self.assertEqual(len(result["blocks"][0]["ops"]), size)
+            self.assertEqual(result, l.optimize(ir, pipeline))
+            self.assertEqual(l.replay(ir, rows), result)
+
+    def test_multi_qubit_cost(self):
+        ops = [op("x", 0), op("cx", 0, 1), op("ccx", 0, 1, 2), op("cswap", 0, 1, 2),
+               op("barrier", 0, 1, 2), op("reset", 0), op("measure", 0)]
+        m = metrics(flow(3, [block(ops, [0])], 1))
+        self.assertEqual((m["two_qubit"], m["multi_qubit"], m["gates"]), (1, 3, 4))
+        self.assertEqual(m["cost"], 4 + 2*3 + 6)
+
     def test_fences(self):
         x = op("x",0)
         ops = [x, x, x, op("measure",0), x, op("barrier",0), x, op("reset",0), x]
@@ -202,6 +228,14 @@ class Interop(unittest.TestCase):
         qc, = qpy.load(io.BytesIO(l.export(self.ir,"qpy")))
         counts = AerSimulator().run(qc,shots=120,seed_simulator=330).result().get_counts()
         self.assertEqual({x.split()[0][::-1] for x in counts}, {"000","100","111"})
+
+    def test_ccx_reward(self):
+        from llvqm.env import PassOrderEnv
+        ir = flow(3, [block([op("ccx", 0, 1, 2)] * 2)], 0)
+        env = PassOrderEnv([ir])
+        env.reset()
+        _, reward, _, _, _ = env.step(env.actions.index("ccx"))
+        self.assertEqual(reward, 8)
 
     def test_seeded_env(self):
         from llvqm.env import PassOrderEnv
