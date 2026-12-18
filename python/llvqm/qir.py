@@ -153,7 +153,7 @@ class _ResultRead:
     address: int
 
 
-def parse(text):
+def parse(text, *, locations=None, filename="<QIR>"):
     def resource(name):
         m = re.search(r'"required_num_' + name + r'"="(\d+)"', text)
         if not m:
@@ -170,29 +170,32 @@ def parse(text):
         raise Error("unsupported QIR entry signature")
     metadata = re.search(r"^; llvqm.registers (.+)$", text, re.M)
     registers = json.loads(metadata[1]) if metadata else None
-    parts = re.findall(r"^define\b[^{]*\{(.*?)^\}", text, re.S | re.M)
+    parts = list(re.finditer(r"^define\b[^{]*\{(.*?)^\}", text, re.S | re.M))
     if len(parts) != 1:
         raise Error("expected one QIR entry")
-    table = {}
+    body = parts[0][1]
+    start_line = text.count("\n", 0, parts[0].start(1)) + 1
+    table, numbers = {}, {}
     label = None
-    for line in parts[0].splitlines():
+    for n, line in enumerate(body.splitlines(), start_line):
         line = line.split(";", 1)[0].strip()
         if line.endswith(":"):
             label = line[:-1]
             if label in table:
                 raise Error("duplicate QIR label")
-            table[label] = []
+            table[label], numbers[label] = [], []
         elif line:
             if label is None:
                 raise Error("expected QIR label")
             table[label].append(line)
+            numbers[label].append(n)
     if not table:
         raise Error("empty QIR")
     blocks, seen, reachable = [], {}, set()
     writes = []
     aliases = {v: k for k, v in ALIASES.items()}
     from collections import Counter
-    incoming = Counter(re.findall(r"label %([\w.]+)", parts[0]))
+    incoming = Counter(re.findall(r"label %([\w.]+)", body))
 
     def build(start, active):
         if start in seen:
@@ -214,7 +217,7 @@ def parse(text):
             chunk = table[label]
             if not chunk:
                 raise Error("empty QIR block")
-            for line in chunk[:-1]:
+            for n, line in enumerate(chunk[:-1]):
                 call = re.fullmatch(r"(?:(%[\w.]+) = )?call (?:void|i1) @(\w+)\((.*)\)(?: #\d+)?", line)
                 if not call:
                     raise Error("unsupported QIR instruction: " + line)
@@ -274,7 +277,10 @@ def parse(text):
                         if slot >= nresults:
                             raise Error("result exceeds QIR allocation")
                         writes.append(slot)
-                    ops.append(instruction(key, *wires, angles=angles, slot=slot))
+                    op = instruction(key, *wires, angles=angles, slot=slot)
+                    if locations is not None:
+                        op["_line"] = numbers[label][n]
+                    ops.append(op)
                 else:
                     raise Error("unsupported QIR call: " + name)
             term = chunk[-1]
@@ -298,7 +304,10 @@ def parse(text):
         if declared is not None and declared != len(out):
             raise Error("QIR output count mismatch")
         idx = len(blocks)
-        blocks.append(block(ops, out, test, yes, no))
+        node = block(ops, out, test, yes, no)
+        if locations is not None:
+            node["_line"] = numbers[label][-1]
+        blocks.append(node)
         seen[start] = idx
         return idx
 
@@ -314,6 +323,15 @@ def parse(text):
             if op["name"] == "reset" or (measured and op["name"] != "measure"):
                 raise Error("non-terminal measurement or reset in Base Profile")
             measured |= op["name"] == "measure"
+    if locations is not None:
+        locations.clear()
+        source = text.splitlines()
+        for i, b in enumerate(blocks):
+            for j, row in enumerate([*b["ops"], b]):
+                line = row.pop("_line")
+                raw = source[line-1]
+                locations[i, j] = dict(line=line, column=len(raw)-len(raw.lstrip())+1,
+                                       file=filename, text=raw)
     return flow(qubits, blocks, len(blocks[0]["output"]), registers=registers)
 
 
@@ -347,13 +365,16 @@ def _resolve_results(blocks, *, rename):
                     op = dict(op, slot=next_slot)
                     next_slot += 1
                 env[address] = op["slot"]
-            ops.append(op)
+            # Result reuse can split a shared block into several copies.
+            ops.append(op.copy() if "_line" in op else op)
         test = b["test"]
         if test == -1:
             node = block(ops, [captured[v] if v >= 0 else v for v in b["output"]])
         else:
             test = captured[test] if test >= 0 else test
             node = block(ops, test=test, one=visit(b["one"], env), zero=visit(b["zero"], env))
+        if "_line" in b:
+            node["_line"] = b["_line"]
         memo[key] = len(result)
         result.append(node)
         return memo[key]

@@ -73,14 +73,53 @@ def recheck_command(argv):
     return result["status"]
 
 
+def debug_command(argv):
+    from llvqm.debug import Debugger, KINDS, describe
+    p = argparse.ArgumentParser(prog="llvqm debug",
+                                description="Replay a local circuit and inspect a pre-instruction state.")
+    p.add_argument("input")
+    p.add_argument("--from", dest="fmt")
+    p.add_argument("--entry")
+    p.add_argument("-I", "--include", action="append", default=[])
+    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
+    p.add_argument("--samples", help="comma-separated replay draws including resets")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--step", type=int, default=0, help="starting event index, zero based")
+    p.add_argument("--break", choices=KINDS, dest="kind")
+    p.add_argument("--occurrence", type=int, default=1, help="nth matching event starting at --step")
+    p.add_argument("--wire", type=int)
+    p.add_argument("--line", type=int)
+    p.add_argument("--back", type=int, default=0, help="move backward after the breakpoint")
+    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--max-amplitudes", type=int, default=256)
+    p.add_argument("--offset", type=int, default=0, help="first amplitude index")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    samples = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
+    session = Debugger(a.input, samples, fmt=a.fmt, entry=a.entry, paths=a.include,
+                       bindings=[v.split("=", 1) for v in a.bind], seed=a.seed,
+                       max_qubits=a.max_qubits, max_amplitudes=a.max_amplitudes, offset=a.offset)
+    if a.step:
+        session.seek(a.step)
+    if any(v is not None for v in (a.kind, a.wire, a.line)) or a.occurrence != 1:
+        session.until(a.kind, wire=a.wire, line=a.line, occurrence=a.occurrence, include_current=True)
+    if a.back:
+        session.back(a.back)
+    data = session.record()
+    print(json.dumps(data, allow_nan=False) if a.json else describe(data))
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["debug"]:
+        return debug_command(sys.argv[2:])
     if sys.argv[1:2] == ["build"]:
         return build_command(sys.argv[2:])
     if sys.argv[1:2] == ["verify-build"]:
         return recheck_command(sys.argv[2:])
     p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm 1.0.0")
-    p.add_argument("command", choices="build verify-build compile verify inspect opt run export replay check-isa".split())
+    p.add_argument("command", choices="build verify-build debug compile verify inspect opt run export replay check-isa".split())
     p.add_argument("input", type=str)
     p.add_argument("--from", dest="src")
     p.add_argument("--to", dest="dst")

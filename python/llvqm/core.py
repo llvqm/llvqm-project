@@ -6,6 +6,7 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 import tempfile
 from decimal import Decimal
@@ -43,7 +44,32 @@ def kernel(flow, action="check", **options):
     return json.loads(invoke([KERNEL, "--kernel"], request))
 
 
-def compile_source(source, entry=None, filename="input.llq", paths=()):
+def _source_sites(ir, source, filename, sites):
+    """Resolve Lean's one-based Unicode positions without opening imported files."""
+    lines = source.splitlines()
+    result = {}
+    for i, (block, rows) in enumerate(zip(ir["blocks"], sites, strict=True)):
+        for j, (op, (file, (line, column))) in enumerate(zip(block["ops"], rows, strict=True)):
+            if not file or line < 1 or column < 1:
+                continue
+            point = dict(file=file, line=line, column=column)
+            if file in ("<stdin>", "stdin", str(filename)):
+                if line > len(lines) or column > len(lines[line-1]):
+                    continue
+                text = lines[line-1]
+                point.update(file=str(filename), text=text)
+                # A display hint only. Wire identity always comes from validated IR.
+                name = re.match(r"(?:measure|reset)\s+([^\W\d]\w*'*)(?=[\s),;]|$)", text[column-1:])
+                if op["name"] in ("measure", "reset") and name:
+                    point["wireName"] = name[1]
+            result[i, j] = point
+        if block["test"] >= 0 and (i, len(rows)-1) in result:
+            # A DSL feedback edge is created by the final measurement.
+            result[i, len(rows)] = dict(result[i, len(rows)-1], origin="measurement")
+    return result
+
+
+def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None):
     first, _, rest = source.partition("\n")
     if first.strip() != "llq 1":
         raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL)")
@@ -56,12 +82,16 @@ def compile_source(source, entry=None, filename="input.llq", paths=()):
         search.append(env["LEAN_PATH"])
     env["LEAN_PATH"] = os.pathsep.join(search)
     env.pop("LLVQM_OVERRIDE", None)
+    env.pop("LLVQM_SOURCE_MAP", None)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
         body += f"\n#eval LLVQM.emitEntry ({entry})\n"
     with tempfile.TemporaryDirectory() as d:
         target = Path(d) / "circuit.json"
         env["LLVQM_OUTPUT"] = str(target)
+        map_path = Path(d) / "sites.json"
+        if locations is not None:
+            env["LLVQM_SOURCE_MAP"] = str(map_path)
         try:
             invoke([KERNEL, "--check-imports", str(filename)], body, env)
             invoke(["lean", "--stdin"], body, env)
@@ -69,7 +99,12 @@ def compile_source(source, entry=None, filename="input.llq", paths=()):
             raise Error(str(e).replace("<stdin>", str(filename)).replace("stdin:", str(filename)+":")) from e
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
-        return kernel(json.loads(target.read_text()))
+        ir = kernel(json.loads(target.read_text()))
+        if locations is not None:
+            locations.clear()
+            if map_path.is_file():
+                locations.update(_source_sites(ir, source, filename, json.loads(map_path.read_text())))
+        return ir
 
 
 def instruction(name, *wires, angles=(), slot=0):
@@ -191,19 +226,21 @@ def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
             yield from kernel(ir, "runMany", shots=rows, bindings=bindings, maxQubits=max_qubits)
 
 
-def load(path, entry=None, fmt=None, paths=()):
+def load(path, entry=None, fmt=None, paths=(), *, locations=None):
     import sys
+    if locations is not None:
+        locations.clear()
     fmt = fmt or ("llq" if str(path) == "-" else Path(path).suffix[1:])
     data = sys.stdin.buffer.read() if str(path) == "-" else Path(path).read_bytes()
     if fmt == "llq":
-        return compile_source(data.decode(), entry, path, paths)
+        return compile_source(data.decode(), entry, path, paths, locations=locations)
     if entry is not None:
         raise Error("--entry requires Lean DSL input")
     if fmt in ("llqir", "json", "ir"):
         return kernel(json.loads(data))
     if fmt in ("ll", "qir"):
         from .qir import parse
-        return kernel(parse(data.decode()))
+        return kernel(parse(data.decode(), locations=locations, filename=str(path)))
     if fmt in ("qasm", "qpy"):
         from .qiskit_io import read
         return kernel(read(data, fmt))

@@ -41,6 +41,24 @@ def require_checked(report):
     return report
 
 
+def _expanded_lines(ir, expanded, lines):
+    """Preserve feedback locations even if optimization changes instruction counts."""
+    if not lines:
+        return None
+    result = {}
+    for i, (before, after) in enumerate(zip(ir["blocks"], expanded["blocks"], strict=True)):
+        a, b = before["ops"], after["ops"]
+        if (i, len(a)) in lines and before["test"] == after["test"]:
+            result[i, len(b)] = lines[i, len(a)]
+        measurements = {op["slot"]: j for j, op in enumerate(a) if op["name"] == "measure"}
+        unchanged = a == b
+        for j, op in enumerate(b):
+            k = j if unchanged else measurements.get(op["slot"]) if op["name"] == "measure" else None
+            if k is not None and (i, k) in lines:
+                result[i, j] = lines[i, k]
+    return result
+
+
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None, passes=(), optimized=None):
     data = profile(device) if isinstance(device, str) else require(device)
@@ -52,6 +70,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
     expanded = kernel(optimized, "kingston", bindings=bindings)
+    lines = _expanded_lines(ir, expanded, lines)
     view = check_control(expanded, data, lines)
     if hints is None:
         hints = propose(expanded, labels, topology, retain=retain, reverse=reverse, lines=lines)
