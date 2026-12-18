@@ -28,37 +28,71 @@ def Angle.render (a : Angle) : String := String.intercalate "+" (a.map Piece.ren
 
 end IR
 
-/-- Rz addition is exact, including the global phase. Both operands were
-    checked against the same theory and declared parameter list. -/
-private def mergeZ (params : List String) (stack : List Op) (op : Op) : Result (List Op) := do
-  if let prev :: rest := stack then
-    if prev.name == "rz" && op.name == "rz" && prev.wires == op.wires then
-      let a ← parseAngle params prev.angles.head!
-      let b ← parseAngle params op.angles.head!
-      let sum := OpenQASM.addAngle a b
-      let arg := IR.Angle.render sum
-      unless (← parseAngle params arg) == sum do throw "angle serialization mismatch"
-      return {op with angles := [arg]} :: rest
-  return op :: stack
+namespace Optimize
 
-def Checked.optimize (p : Checked) (passes := ["x","cx","ccx","merge-rz"]) : Result Checked := do
-  for x in passes do
-    unless ["x","cx","ccx","merge-rz"].contains x do throw s!"unknown pass {x}"
-  let blocks ← p.flow.blocks.mapM fun b => do
-    let mut ops := b.ops
-    -- A single stack sees pairs exposed by cancellations of other gate types.
-    -- Flush at merge-rz so an explicit pipeline still controls when Rz runs.
-    let mut pending := []
-    for pass in passes do
-      if pass == "merge-rz" then
-        if !pending.isEmpty then
-          ops := simplify pending ops
-          pending := []
-        ops := (← ops.foldlM (mergeZ p.flow.params) []).reverse
-      else
-        pending := pass :: pending
-    if !pending.isEmpty then ops := simplify pending ops
-    return {b with ops}
+/-- A call read from the actual IR, including its exact angle. -/
+def IsRz (params : List String) (op : Op) (q : Nat) (a : IR.Angle) : Prop :=
+  op.name = "rz" ∧ op.asCall params = .ok ⟨.rz, [a], [q]⟩
+
+def readRz (params : List String) (op : Op) :
+    Result { t : Nat × IR.Angle // IsRz params op t.1 t.2 } :=
+  if h : op.name = "rz" then
+    match e : op.asCall params with
+    | .ok ⟨.rz, [a], [q]⟩ => .ok ⟨(q,a), h, e⟩
+    | _ => .error "invalid Rz operands"
+  else .error "expected Rz"
+
+def Joined (ps : List String) (x y z : Op) : Prop :=
+  ∃ q a b, IsRz ps x q a ∧ IsRz ps y q b ∧ IsRz ps z q (OpenQASM.addAngle a b)
+
+/-- Check the wire and reparse the rendered sum before accepting a fusion. -/
+def fuse (ps : List String) (x y : Op) : Result {z : Op // Joined ps x y z} := do
+  let a ← readRz ps x
+  let b ← readRz ps y
+  let sum := OpenQASM.addAngle a.val.2 b.val.2
+  let z : Op := ⟨"rz", [a.val.1], [IR.Angle.render sum], 0⟩
+  let c ← readRz ps z
+  if eq : a.val.1 = b.val.1 ∧ c.val = (a.val.1, sum) then
+    return ⟨z, a.val.1, a.val.2, b.val.2, a.property,
+      by rw [eq.1]; exact b.property, by
+        have hc := c.property
+        rw [eq.2] at hc
+        exact hc⟩
+  throw "angle serialization mismatch"
+
+def mergeZ (ps : List String) (stack : List Op) (op : Op) : Result (List Op) :=
+  match stack with
+  | [] => .ok [op]
+  | prev :: rest =>
+    if prev.name == "rz" && op.name == "rz" && prev.wires == op.wires then do
+      let z ← fuse ps prev op
+      return z.val :: rest
+    else .ok (op :: stack)
+
+def flush (passes : List String) (ops : List Op) :=
+  if passes.isEmpty then ops else simplify passes ops
+
+/-- Pending cancellations share a stack, flushed before each rotation pass. -/
+def pipeline (ps : List String) : List String → List String → List Op → Result (List Op)
+  | [], pending, ops => .ok (flush pending ops)
+  | pass :: rest, pending, ops =>
+    if pass == "merge-rz" then do
+      let stack ← (flush pending ops).foldlM (mergeZ ps) []
+      pipeline ps rest [] stack.reverse
+    else pipeline ps rest (pass :: pending) ops
+
+def block (ps passes : List String) (b : Block) : Result Block := do
+  let ops ← pipeline ps passes [] b.ops
+  return {b with ops}
+
+def registered := ["x", "cx", "ccx", "merge-rz"]
+
+end Optimize
+
+def Checked.optimize (p : Checked) (passes := Optimize.registered) : Result Checked := do
+  if let some x := passes.find? (!Optimize.registered.contains ·) then
+    throw s!"unknown pass {x}"
+  let blocks ← p.flow.blocks.mapM (Optimize.block p.flow.params passes)
   Flow.validate {p.flow with blocks}
 
 section
@@ -84,5 +118,119 @@ theorem simplify_preserves (ops : List Op) (s : σ) :
       · simp [pushOp, h, List.foldl_append, inv prev op h]
       · simp [pushOp, h, List.foldl_append]
 end
+
+namespace Optimize
+variable {σ : Type} (eval : σ → Op → σ) (ps : List String)
+variable (undo : ∀ (passes : List String) (x y : Op), cancellable passes x y = true →
+  ∀ s, eval (eval s x) y = s)
+variable (join : ∀ (x y z : Op), Joined ps x y z → ∀ s, eval (eval s x) y = eval s z)
+
+include join in
+theorem merge_preserves (ops stack result : List Op)
+    (ok : ops.foldlM (mergeZ ps) stack = .ok result) (s : σ) :
+    result.reverse.foldl eval s = ops.foldl eval (stack.reverse.foldl eval s) := by
+  induction ops generalizing stack with
+  | nil => cases ok; rfl
+  | cons op ops ih =>
+    rw [List.foldlM_cons] at ok
+    cases h : mergeZ ps stack op with
+    | error e => rw [h] at ok; contradiction
+    | ok st =>
+      rw [h] at ok
+      rw [ih st ok, List.foldl_cons]
+      congr 1
+      cases stack with
+      | nil => cases h; rfl
+      | cons prev rest =>
+        simp only [mergeZ] at h
+        split at h
+        · cases e : fuse ps prev op with
+          | error msg => rw [e] at h; contradiction
+          | ok z =>
+            rw [e] at h
+            cases h
+            simp [List.foldl_append, join _ _ _ z.property]
+        · cases h
+          simp only [List.reverse_cons, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+include undo in
+theorem flush_preserves (pending : List String) (ops : List Op) (s : σ) :
+    (flush pending ops).foldl eval s = ops.foldl eval s := by
+  unfold flush
+  split
+  · rfl
+  · exact simplify_preserves eval pending (undo pending) ops s
+
+include undo join in
+theorem pipeline_preserves (passes pending : List String) (ops result : List Op)
+    (ok : pipeline ps passes pending ops = .ok result) (s : σ) :
+    result.foldl eval s = (flush pending ops).foldl eval s := by
+  have same (a b : List String) (xs : List Op) :
+      (flush a xs).foldl eval s = (flush b xs).foldl eval s := by
+    rw [flush_preserves eval undo, flush_preserves eval undo]
+  induction passes generalizing pending ops with
+  | nil => cases ok; rfl
+  | cons pass rest ih =>
+    rw [pipeline] at ok
+    split at ok
+    · cases h : (flush pending ops).foldlM (mergeZ ps) [] with
+      | error e => rw [h] at ok; contradiction
+      | ok st =>
+        rw [h] at ok
+        rw [ih [] st.reverse ok, flush_preserves eval undo]
+        exact merge_preserves eval ps join _ _ _ h s
+    · exact (ih _ _ ok).trans (same _ _ _)
+
+/-- Reusable correspondence for computations over blocks, including empty flows. -/
+theorem array_mapM_spec {α β : Type} (f : α → Result β) (xs : Array α) (ys : Array β)
+    (ok : xs.mapM f = .ok ys) :
+    ys.size = xs.size ∧ ∀ i : Nat, Option.mapM f xs[i]? = .ok ys[i]? := by
+  have h : xs.toList.mapM f = .ok ys.toList := by rw [← Array.toList_mapM, ok]; rfl
+  suffices aux : ∀ (a : List α) (b : List β), a.mapM f = .ok b →
+      b.length = a.length ∧ ∀ i : Nat, Option.mapM f a[i]? = .ok b[i]? by
+    simpa using aux _ _ h
+  intro a
+  induction a with
+  | nil =>
+    intro b hb
+    cases hb
+    exact ⟨rfl, fun i => by simp; rfl⟩
+  | cons x xs ih =>
+    intro b hb
+    rw [List.mapM_cons] at hb
+    cases hx : f x with
+    | error e => rw [hx] at hb; contradiction
+    | ok y =>
+      cases ht : xs.mapM f with
+      | error e => rw [hx, ht] at hb; contradiction
+      | ok ys =>
+        rw [hx, ht] at hb
+        cases hb
+        obtain ⟨length, pointwise⟩ := ih ys ht
+        refine ⟨by simp [length], ?_⟩
+        intro i
+        cases i with
+        | zero => simp only [List.getElem?_cons_zero, Option.mapM, hx]; rfl
+        | succ i => exact pointwise i
+
+theorem successful (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) :
+    q.flow.qubits = p.flow.qubits ∧ q.flow.registers = p.flow.registers ∧
+    q.flow.blocks.size = p.flow.blocks.size ∧ q.flow.params = p.flow.params ∧
+    q.flow.coefficients = p.flow.coefficients ∧
+    ∀ i : Nat, Option.mapM (block p.flow.params passes) p.flow.blocks[i]? = .ok q.flow.blocks[i]? := by
+  unfold Checked.optimize at ok
+  split at ok
+  · contradiction
+  cases h : p.flow.blocks.mapM (block p.flow.params passes) with
+  | error e => rw [h] at ok; contradiction
+  | ok bs =>
+    rw [h] at ok
+    have eq := (Flow.validate_sound ok).1
+    obtain ⟨len, rows⟩ := array_mapM_spec _ _ _ h
+    rw [eq]
+    exact ⟨rfl, rfl, len, rfl, rfl, rows⟩
+
+end Optimize
 
 end LLVQM
