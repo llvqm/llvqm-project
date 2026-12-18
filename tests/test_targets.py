@@ -21,6 +21,57 @@ def all_gates():
 
 
 class Targets(unittest.TestCase):
+    def test_qasm_parameter_names_with_direct_measurement(self):
+        from qiskit import qasm3
+
+        params = ["q", "q_1", "llvqm_out", "llvqm_out_1"]
+        ops = [op("rx", 0, angles=["+".join(params)]), op("measure", 0)]
+        ir = flow(1, [block(ops, [0])], 1, params=params)
+        source = l.export(ir, "qasm", consumer="ibm-composer-v1")
+        circuit = qasm3.loads(source.decode())
+        self.assertEqual({p.name for p in circuit.parameters}, set(params))
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["params"], params)
+        self.assertEqual(restored["blocks"], ir["blocks"])
+
+    def test_qasm_parameter_names_with_feedback(self):
+        import openqasm3
+        from openqasm3 import ast
+
+        params = ["q", "q_1", "llvqm_internal", "llvqm_internal_1", "llvqm_out", "llvqm_out_1"]
+        ir = flow(2, [
+            block([op("cx", 0, 1), op("measure", 1, slot=1)], [0, 1]),
+            block([op("reset", 1), op("measure", 1, slot=2)], [0, 2]),
+            block([op("rx", 0, angles=["+".join(params)]), op("barrier", 0, 1),
+                   op("measure", 0)], test=0, one=0, zero=1),
+        ], 2, params=params)
+        for consumer in ("standard", "ibm-composer-v1"):
+            with self.subTest(consumer=consumer):
+                source = l.export(ir, "qasm", consumer=consumer)
+                names = []
+                for stmt in openqasm3.parse(source.decode()).statements:
+                    if isinstance(stmt, ast.QubitDeclaration):
+                        names.append(stmt.qubit.name)
+                    elif isinstance(stmt, (ast.ClassicalDeclaration, ast.IODeclaration)):
+                        names.append(stmt.identifier.name)
+                self.assertEqual(len(set(names)), len(params) + 3)
+                restored = l.kernel(read(source, "qasm"))
+                self.assertEqual(restored["params"], params)
+                self.assertEqual(restored["blocks"], ir["blocks"])
+                self.assertEqual(restored["registers"], ir["registers"])
+                stripped = b"\n".join(line for line in source.splitlines() if not line.startswith(b"//"))
+                self.assertEqual(l.kernel(read(stripped, "qasm"))["blocks"], ir["blocks"])
+
+    def test_qasm_unrelated_suffixed_register_is_public(self):
+        source = b"""OPENQASM 3.0;
+        input float[64] llvqm_internal;
+        qubit q;
+        bit[1] llvqm_internal_1;
+        rx(llvqm_internal) q;
+        llvqm_internal_1[0] = measure q;"""
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["registers"], [dict(name="llvqm_internal_1", width=1)])
+
     def test_isa_exact(self):
         src = "OPENQASM 3.0;\nrzz(-pi/4) $1, $2;"
         result = check_physical(src,TARGET)

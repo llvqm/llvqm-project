@@ -12,6 +12,22 @@ TEMP = "llvqm_internal"
 OUT = "llvqm_out"
 
 
+def _qasm_register_names(params):
+    """Keep input symbols unchanged and allocate distinct storage names."""
+    used = set(params)
+
+    def fresh(base):
+        name = base
+        suffix = 0
+        while name in used:
+            suffix += 1
+            name = f"{base}_{suffix}"
+        used.add(name)
+        return name
+
+    return fresh("q"), fresh(TEMP), fresh(OUT)
+
+
 def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     if version not in ("3.0","3.1") or consumer not in ("standard","ibm-composer-v1"):
         raise Error("unsupported OpenQASM destination")
@@ -21,29 +37,30 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         ir = kernel(ir, "lower", bindings=bindings)
     if ir["coefficients"]["name"] is not None:
         kernel(ir, "lower", bindings=[(k, "0") for k in ir["params"]])
+    qreg, memory, out = _qasm_register_names(ir["params"])
     lines = [f"OPENQASM {version};", 'include "stdgates.inc";']
     lines.append("// llvqm.registers " + json.dumps(ir["registers"]))
     lines += [f"input float[64] {k};" for k in ir["params"]]
     if ir["qubits"]:
-        lines.append(f'qubit[{ir["qubits"]}] q;')
+        lines.append(f'qubit[{ir["qubits"]}] {qreg};')
     direct = (consumer == "ibm-composer-v1" and len(ir["blocks"]) == 1 and
               sorted(ir["blocks"][0]["output"]) == list(range(slots(ir))))
     addresses = {v: i for i,v in enumerate(ir["blocks"][0]["output"])} if direct else {}
     if slots(ir) and not direct:
-        lines.append(f"bit[{slots(ir)}] {TEMP};")
+        lines.append(f"bit[{slots(ir)}] {memory};")
     if width(ir):
         prefix = "output " if consumer == "standard" else ""
-        lines.append(f"{prefix}bit[{width(ir)}] {OUT};")
+        lines.append(f"{prefix}bit[{width(ir)}] {out};")
 
     def emit(i, pad):
         if len(lines) > 1000000:
             raise Error("QASM expansion limit exceeded")
         b = ir["blocks"][i]
         for op in b["ops"]:
-            wires = ", ".join(f"q[{j}]" for j in op["wires"])
+            wires = ", ".join(f"{qreg}[{j}]" for j in op["wires"])
             name, args = op["name"], op["angles"]
             if name == "measure":
-                addr = f'{OUT}[{addresses[op["slot"]]}]' if direct else f'{TEMP}[{op["slot"]}]'
+                addr = f'{out}[{addresses[op["slot"]]}]' if direct else f'{memory}[{op["slot"]}]'
                 stmt = f"{addr} = measure {wires}"
             elif name in ("reset", "barrier"):
                 stmt = name + " " + wires
@@ -63,15 +80,15 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         if b["test"] == -2:
             emit(b["one"], pad)
         elif b["test"] >= 0:
-            lines.append(pad + f'if ({TEMP}[{b["test"]}]) {{')
+            lines.append(pad + f'if ({memory}[{b["test"]}]) {{')
             emit(b["one"], pad + "  ")
             lines.append(pad + "} else {")
             emit(b["zero"], pad + "  ")
             lines.append(pad + "}")
         else:
             for k, x in enumerate([] if direct else b["output"]):
-                expr = {-1: "false", -2: "true"}.get(x, f"{TEMP}[{x}]")
-                lines.append(pad + f"{OUT}[{k}] = {expr};")
+                expr = {-1: "false", -2: "true"}.get(x, f"{memory}[{x}]")
+                lines.append(pad + f"{out}[{k}] = {expr};")
 
     emit(len(ir["blocks"]) - 1, "")
     return ("\n".join(lines) + "\n").encode()
@@ -220,7 +237,13 @@ def read(data, fmt):
             raise Error(f"read before write: {addr}")
         return values[addr]
 
-    names = outputs or [name for name in cs if name != TEMP]
+    # Composer uses plain bit arrays. Recognize the generated pair even when
+    # a tool strips LLVQM's register metadata. A suffixed name on its own
+    # can be a public array in an unrelated program.
+    _, memory, out = _qasm_register_names(params)
+    if registers is None and out not in cs:
+        memory = TEMP
+    names = outputs or [name for name in cs if name != memory]
     public = [key for name in names for key in cs[name]]
     if registers is None:
         registers = [dict(name=name, width=len(cs[name])) for name in names]
