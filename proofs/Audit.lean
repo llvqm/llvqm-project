@@ -16,7 +16,10 @@ run_cmd do
     ``Dynamic.optimize_preserves_walk,
     ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
     ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,
-    ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves]
+    ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves,
+    ``Placement.successful, ``Placement.isometry, ``Placement.embedding, ``Placement.wire,
+    ``Placement.exchange, ``Placement.phase, ``Placement.measurement, ``Placement.reset_outcome,
+    ``Placement.preserves_walk]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   for thm in targets do
     let axioms ← Lean.collectAxioms thm

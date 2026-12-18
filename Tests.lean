@@ -1,4 +1,5 @@
 import LLVQM
+import LLVQM.Placement
 
 open LLVQM
 
@@ -42,6 +43,33 @@ private def projected : Circuit (Vector Bool 4) := do
   gate h b
   measureWith #v[a, b] fun bits => #v[bits[1], .fixed true, bits[0], bits[1]]
 
+private def testPlacement : IO Unit := do
+  let c : Circuit (Vector Bool 2) := do
+    let a ← qubit
+    let b ← qubit
+    gate x a
+    cx a b
+    gate x a
+    measureAll #v[a,b]
+  let p ← IO.ofExcept (compile c)
+  let q ← IO.ofExcept (Placement.place p "reverse-cx" "1" [1,0] 2)
+  requireTest (q.flow.blocks[0]!.ops[1]!.wires == [1,0]) "reverse CX placement"
+  let placed ← IO.ofExcept q.flow.validate
+  requireTest ((← IO.ofExcept (placed.simulate fun _ => 0.5)).bits == [false,true])
+    "placement changed logical output"
+  requireTest (!(Placement.place p "reverse-cx" "1" [0,0] 2).isOk) "duplicate placement"
+  requireTest (!(Placement.place p "reverse-cx" "1" [0,2] 2).isOk) "placement out of bounds"
+  let a ← IO.ofExcept (compile adaptive)
+  let layout := [4,2,1,3]
+  let table := List.replicate a.flow.blocks.size layout
+  requireTest (!(Placement.place a "sparse" "1" layout 5 (some (table.set 0 [1,2,3,4]))).isOk)
+    "inconsistent join"
+  let b ← IO.ofExcept (Placement.place a "sparse" "1" layout 5 (some table))
+  let pp ← IO.ofExcept b.flow.validate
+  let aa ← IO.ofExcept (a.simulate fun _ => 0.25)
+  let bb ← IO.ofExcept (pp.simulate fun _ => 0.25)
+  requireTest (aa.bits == bb.bits && aa.state.draws == bb.state.draws) "sparse adaptive layout"
+
 private def testPath (samples : Array Float) (expected : Option Bool × Bool) : IO Unit := do
   let draw := fun i => samples[i]?.getD (0.0 / 0.0)
   let p ← IO.ofExcept (compile adaptive)
@@ -53,6 +81,7 @@ private def testPath (samples : Array Float) (expected : Option Bool × Bool) : 
   requireTest (typed == expected) "typed readout"
 
 def main : IO Unit := do
+  testPlacement
   testPath #[0.25,0.25,0.25] (none, false)
   testPath #[0.75,0.75,0.25] (none, false)
   testPath #[0.75,0.25,0.75,0.25] (some false, false)
