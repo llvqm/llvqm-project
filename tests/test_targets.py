@@ -247,6 +247,41 @@ no:
         with self.assertRaisesRegex(l.Error, "uninitialized QIR result 0"):
             parse(source)
 
+    def test_qir_shared_successors(self):
+        # Count comparisons at the shared leaf instead of timing the verifier.
+        class Slot(int):
+            comparisons = 0
+            __hash__ = int.__hash__
+
+            def __eq__(self, other):
+                self.comparisons += 1
+                return super().__eq__(other)
+
+        slot = Slot(0)
+        blocks = [block([], [slot])]
+        for i in range(12):
+            blocks.append(block([], test=0, one=i, zero=i))
+        blocks[-1]["ops"] = [op("measure", 0)]
+        ir = flow(1, blocks, 1)
+        verify_generated(ir, l.export(ir, "ll").decode())
+        self.assertLessEqual(slot.comparisons, len(blocks))
+
+    def test_qir_reject_changed_successors(self):
+        from unittest.mock import patch
+
+        ir = flow(1, [block([op("x", 0)], [-2]), block([], [-1]),
+                      block([op("measure", 0)], test=0, one=0, zero=1)], 1)
+        source = l.export(ir, "ll").decode()
+        swapped = parse(source)
+        entry = swapped["blocks"][-1]
+        entry["one"], entry["zero"] = entry["zero"], entry["one"]
+        altered = parse(source.replace("x__body", "z__body"))
+        # Simulate a translation error while keeping the original text intact.
+        for changed in (swapped, altered):
+            with patch("llvqm.qir.parse", return_value=changed):
+                with self.assertRaisesRegex(l.Error, "QIR check failed"):
+                    verify_generated(ir, source)
+
     def test_orc(self):
         ir = all_gates()
         self.assertEqual(l.run(ir,seed=3)["bits"],l.run(ir,seed=3,jit=True)["bits"])

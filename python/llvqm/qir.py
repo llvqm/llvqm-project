@@ -357,21 +357,30 @@ def verify_generated(ir, text):
         raise Error("QIR changed after generation")
     result = parse(text)
 
+    # Share IDs across both graphs. Keys contain only immediate successor IDs,
+    # so hashing and comparing them never walks a shared suffix again.
+    ids = {}
+
+    def intern(key):
+        return ids.setdefault(key, len(ids))
+
     def structure(graph):
-        # Ignore labels and linear jumps. Preserve operation order, wire order,
-        # measurement IDs, conditional edges and the ordered public output.
+        # Successors precede their parents. A jump just continues the same
+        # instruction sequence, even when parsing changed the block boundaries.
         nodes = []
         for b in graph["blocks"]:
-            ops = tuple((op["name"], tuple(op["wires"]), op["slot"], tuple(map(float, op["angles"])))
-                        for op in b["ops"])
             if b["test"] == -2:
-                suffix, tail = nodes[b["one"]]
-                nodes.append((ops + suffix, tail))
+                node = nodes[b["one"]]
             elif b["test"] == -1:
-                nodes.append((ops, ("return", tuple(b["output"]))))
+                node = intern(("return", tuple(b["output"])))
             else:
-                nodes.append((ops, (b["test"], nodes[b["one"]], nodes[b["zero"]])))
+                node = intern(("branch", b["test"], nodes[b["one"]], nodes[b["zero"]]))
+            for op in reversed(b["ops"]):
+                node = intern(("op", op["name"], tuple(op["wires"]), op["slot"],
+                               tuple(map(float, op["angles"])), node))
+            nodes.append(node)
         return nodes[-1]
+
     if (result["qubits"] != ir["qubits"] or result["registers"] != ir["registers"]
             or structure(result) != structure(ir)):
         raise Error("QIR check failed")
