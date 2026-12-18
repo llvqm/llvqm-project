@@ -47,3 +47,25 @@ The compilation theorem relates that execution to the routed circuit and
 its logical decoding to the bound source. It covers exact angles in the
 target representation. Device observations, numerical rounding and file
 readback remain outside this theorem.
+
+## Physical OpenQASM 3.0
+
+The Kingston codec writes physical operands such as `$3`, bound binary64
+radians and private bit addresses. If every exit returns the same permutation
+of the measured bits, it measures directly into `llvqm_out` in public order.
+For duplicates, constants or differing returns it keeps the measurements
+in `llvqm_mem` and writes each exit's projection as explicit bit assignments.
+Use `kingston.logical_bits(program, raw)` to apply this projection to raw
+measurements in ascending classical address order. IBM's [classical control
+documentation](https://quantum.cloud.ibm.com/docs/en/qiskit/classical-feedforward-and-control-flow)
+describes the limits of classical stores. The decoding rule uses the measured
+register, without assuming that temporary stores appear in device results.
+
+The writer can factor a shared suffix. The reader parses actual OpenQASM
+statements using the OpenQASM 3 AST, distributes continuations over both
+arms and compares them to the unfactored tree returned by Lean. The ISA
+checker sees the actual nesting in the file before expansion. Editing a
+condition, measurement destination, operand, angle, assignment or gate
+fails verification. The [pinned profile](../profiles/README.md) records
+the physical constraints covered. This path does not test job limits,
+live calibration or the availability of an IBM account.
