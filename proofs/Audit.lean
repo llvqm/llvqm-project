@@ -24,7 +24,11 @@ run_cmd do
     ``Target.Phase.join, ``Target.Phase.determinant_obstruction, ``Target.Phase.native_product,
     ``Target.Phase.allocation_sound, ``Target.Phase.read_correction,
     ``Routing.exchange, ``Routing.edge_agrees, ``Routing.lower_sound, ``Routing.successful,
-    ``Routing.specialize_preserves, ``Routing.preserves_walk]
+    ``Routing.specialize_preserves, ``Routing.preserves_walk,
+    ``Target.Exact.equal_sound, ``Target.Exact.Pair.same_sound, ``Target.Exact.verify_sound,
+    ``Target.Native.raw_sound, ``Target.Native.scalar_sound, ``Target.Native.lower_sound,
+    ``Target.Native.block_sound, ``Target.Native.successful, ``Target.Native.execute_sound,
+    ``Target.Native.compile_sound]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   for thm in targets do
     let axioms ← Lean.collectAxioms thm

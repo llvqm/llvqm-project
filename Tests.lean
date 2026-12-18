@@ -1,6 +1,7 @@
 import LLVQM
 import LLVQM.Placement
 import LLVQM.Target.Phase
+import LLVQM.Target.Kingston
 
 open LLVQM
 
@@ -81,7 +82,23 @@ private def testPath (samples : Array Float) (expected : Option Bool × Bool) : 
   let typed ← IO.ofExcept (runTyped adaptive draw)
   requireTest (typed == expected) "typed readout"
 
+private def testPhysical : IO Unit := do
+  let check := Target.Exact.verify 2
+  let h : Op := ⟨"h",[0],[],0⟩
+  let cx : Op := ⟨"cx",[1,0],[],0⟩
+  let ops := Target.Kingston.h 0
+  discard <| IO.ofExcept (check h ops (Target.Phase.pi (1/4)))
+  requireTest (!(check h ops Target.Phase.zero).isOk) "relative phase changed"
+  requireTest (!(check h (Target.Kingston.exactH 1) Target.Phase.zero).isOk) "foreign wire"
+  requireTest (!(check cx (Target.Kingston.cx false 0 1) Target.Phase.zero).isOk) "reversed CX"
+  for alt in [true,false] do
+    let b := Target.Kingston.backend alt
+    discard <| IO.ofExcept (Target.Native.raw b 2 [h,cx,⟨"swap",[0,1],[],0⟩])
+    for i in [:8] do
+      discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 4)))
+
 def main : IO Unit := do
+  testPhysical
   testPlacement
   let failed := Target.Phase.allocate .forte [0] 2 true false [Target.Phase.pi (-1/4)]
   requireTest (!failed.isOk) "unproved auxiliary restoration"

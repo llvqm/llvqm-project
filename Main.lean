@@ -6,6 +6,7 @@ import LLVQM.Target.Model
 import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Routing
+import LLVQM.Target.Kingston
 import Lean
 
 open LLVQM Lean
@@ -50,6 +51,7 @@ private structure Request where
   entries : Option (List (List Nat)) := none
   initialZero : Option Bool := none
   graph : Option Routing.Graph := none
+  alternate : Option Bool := none
   hints : Option (Array (List Routing.Hint)) := none
   deriving FromJson
 
@@ -59,6 +61,19 @@ private def kernel (input : String) : LLVQM.Result String := do
   match r.action with
   | "check" => return p.render
   | "structure" => return (toJson (← Routing.structured p)).compress
+  | "native" =>
+    let some labels := r.placement | throw "missing placement"
+    let some graph := r.graph | throw "missing routing graph"
+    let some hints := r.hints | throw "missing routing proposal"
+    let some device := r.device | throw "missing device"
+    let some revision := r.revision | throw "missing revision"
+    let alternate := r.alternate.getD false
+    let backend ← match device with
+      | "kingston" => pure (Target.Kingston.backend alternate)
+      | _ => throw s!"no physical backend for {device}"
+    let result ← Target.Native.compile p r.bindings backend device revision labels graph
+      (r.initialZero.getD false) hints
+    return result.json.compress
   | "route" =>
     let some labels := r.placement | throw "missing placement"
     let some graph := r.graph | throw "missing routing graph"
