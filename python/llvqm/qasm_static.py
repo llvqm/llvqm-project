@@ -157,7 +157,9 @@ def controlled(outer,g,q,args):
 def normalize(name,q,args,from_qpy):
     g = {"u":"U","cnot":"cx","CX":"cx","phase":"p","u1":"p","cphase":"cp"}.get(name,name)
     if g == "u2":
-        g,args = "u3",[pi(F(1,2)),*args]
+        # Qiskit's U2 is U(pi/2, phi, lambda) with no additional phase.
+        g = "U" if from_qpy else "u3"
+        args = [pi(F(1,2)), *args]
     if g in ("U","u3") and len(args)==3 and not from_qpy:
         # QASM U carries exp(i θ/2), stdgates u3 cancels the φ and λ phases.
         off = scale(F(1,2),args[0]) if g=="U" else scale(F(-1,2),add(args[1],args[2]))

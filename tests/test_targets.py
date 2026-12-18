@@ -152,6 +152,24 @@ class Targets(unittest.TestCase):
         self.assertEqual(l.run(ir,seed=2)["bits"],[True,True])
         self.assertEqual(ir["registers"],[dict(name="value",width=2)])
 
+    def test_qpy_u2_phase(self):
+        import numpy as np
+        from qiskit import QuantumCircuit, qpy
+        from qiskit.circuit.library import U2Gate
+        from qiskit.quantum_info import Operator
+
+        for phi, lam in [(0, 0), (.25, -.5)]:
+            with self.subTest(phi=phi, lam=lam):
+                circuit = QuantumCircuit(1)
+                circuit.append(U2Gate(phi, lam), [0])
+                buf = io.BytesIO()
+                qpy.dump(circuit, buf)
+                ir = l.kernel(read(buf.getvalue(), "qpy"))
+                restored, = qpy.load(io.BytesIO(l.export(ir, "qpy")))
+                # Operator.equiv would ignore a spurious global phase.
+                np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data,
+                                           atol=1e-12, rtol=0)
+
     def test_qpy_missing_metadata(self):
         from qiskit import qpy
         qc, = qpy.load(io.BytesIO(l.export(all_gates(),"qpy")))
