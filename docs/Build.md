@@ -1,0 +1,60 @@
+# Build and recheck device files
+
+From a built LLVQM checkout, choose all three offline profiles or repeat
+`--target` for a subset. Install the adapters for those devices first.
+Kingston needs OpenQASM 3 from `python/requirements.txt`, Forte uses the
+standard library and H2 needs LLVM and `python/requirements-h2.txt`.
+Set `LLVM_BIN` to the directory containing the matching LLVM tools.
+
+```sh
+bin/llvqm build examples/bell.llq --target all --json > bell.json
+bin/llvqm verify-build bell.json
+bin/llvqm build examples/rotations.llq --target forte --bind theta=pi/3 --simulate
+bin/llvqm build examples/adaptive.llq --target h2 --jit --samples .25,.75,.25,.75
+```
+
+```python
+import llvqm
+
+result = llvqm.build("examples/bell.llq", targets="all", output_dir="runs")
+print(result["directory"], result["files"])
+for name, device in result["devices"].items():
+    print(name, device["verdict"], device["diagnostics"])
+print(llvqm.recheck_build(result))
+```
+
+A build validates the source, optimizes it, replays the rewrite record,
+then runs [verified search](Metrics.md) for every requested device.
+Choose `--objective two-qubit`, `depth` or `total`, set `--budget` (1–64)
+and set `--seed` to reproduce the search. Bind exact angles with a Python
+mapping such as `bindings={"theta": "pi/3"}`. Use `--simulate` for a single
+local comparison, `--samples` for explicit draws or `--jit` to compare
+with LLVM too. This numerical check is separate from the Lean proof.
+
+Each invocation creates a fresh directory below `-o` (default
+`llvqm-build`). The JSON document's `directory` and `files` are the
+authoritative list for this run. Only the selected, already checked files
+are moved into place. Earlier runs remain in their own directories. The
+result includes the checked source, profile revisions and sources, trials,
+selected transformations, angle rounding bounds, [receipts](Artifacts.md)
+and hashes. Keep this JSON with the files. It can contain the complete
+circuit and parameter values.
+
+An independent `verify-build` reconstructs each winning proposal from
+the recorded IR and checks the existing bytes, without regenerating
+the files or executing the original DSL. Use `--directory` or the
+`directory` argument if the files have moved. Rechecking a partial result
+keeps its original failure status. It does not retest rejected candidates.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every selected device passed, including requested local checks |
+| 1 | A violation, execution mismatch or processing error occurred |
+| 2 | The CLI arguments were invalid |
+| 3 | A required capability could not be verified and no definite failure occurred |
+
+With all profiles selected, `adaptive.llq` demonstrates partial success.
+The pinned Kingston subset forbids measurement within a conditional.
+Forte accepts terminal readout without feedback. H2 can keep this circuit's
+branches. The run writes only `h2.bc`, reports both diagnostics and exits
+with status 1. No build command submits a job.

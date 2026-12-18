@@ -1,0 +1,267 @@
+"""A common, per-invocation build for the CLI and Python callers."""
+from pathlib import Path
+import tempfile
+
+from .artifacts import Artifacts, Verified, compare, recheck
+from .core import Error, PASSES, digest, kernel, load, replay, run, samples_for, trace
+from .metrics import Compilation, metrics
+from .native import lower
+from .profiles import DEVICES, profile
+from .search import CODECS, DEFAULT_BUDGET, diagnostic, evidence, options, proposals, rank, search
+
+
+def devices(targets):
+    if targets is None or targets == "all":
+        return list(DEVICES)
+    names = [targets] if isinstance(targets, str) else list(targets)
+    if names == ["all"]:
+        return list(DEVICES)
+    if not names or len(set(names)) != len(names) or any(name not in DEVICES for name in names):
+        raise Error("specify all or distinct devices from kingston, forte, h2")
+    return names
+
+
+def aggregate(states):
+    """Definite failure takes precedence over an unverified capability."""
+    states = list(states)
+    if not states or any(type(s) is not int or s not in (0, 1, 3) for s in states):
+        raise Error("incomplete device verdicts")
+    return 1 if 1 in states else 3 if 3 in states else 0
+
+
+def _input(source, entry, fmt, paths):
+    if isinstance(source, dict):
+        if entry is not None or fmt is not None:
+            raise Error("entry and input format require a source file")
+        ir = kernel(source)
+        return dict(name="<IR>", ir=ir, hash=digest(ir))
+    ir = load(source, entry, fmt, paths)
+    return dict(name=str(source), ir=ir, hash=digest(ir))
+
+
+def _optimize(ir, timings):
+    optimized, records = trace(ir, PASSES, timings=timings)
+    compare(optimized, replay(ir, records))
+    return dict(before=metrics(ir), after=metrics(optimized), passes=list(PASSES), trace=records,
+                replay="checked", result=digest(optimized)), optimized
+
+
+def _execute(ir, optimized, bindings, seed, samples, jit, max_qubits):
+    draws = samples_for(ir, samples, seed)
+    arguments = dict(samples=draws, bindings=bindings, max_qubits=max_qubits)
+    source = run(ir, **arguments)
+    actual = run(optimized, **arguments)
+    data = dict(samples=draws, original=source, optimized=actual, matches=source == actual)
+    if jit:
+        data["jit"] = run(optimized, jit=True, **arguments)
+        data["matches"] &= all(data["jit"][k] == actual[k] for k in ("bits", "measurements", "draws"))
+    return data
+
+
+def _failure(exc, stage):
+    diag = diagnostic(exc, stage)
+    if stage in {"input", "output"} and isinstance(exc, OSError):
+        diag.update(severity="error", suggestion="Check the file path and permissions.")
+    elif stage == "simulation":
+        diag.update(suggestion="Check the draws, simulation width, bindings and local LLVM tools.")
+    elif not isinstance(exc, (Error, ImportError, FileNotFoundError)):
+        diag.update(severity="error")
+    return dict(status=3 if diag["severity"] == "unverified" else 1,
+                verdict=diag["severity"], diagnostics=[diag])
+
+
+def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
+    data = profile(name)
+    local = []
+    try:
+        selection = search(ir, data, store, bindings=bindings, seed=seed, budget=budget,
+                           objective=objective, timings=local, lines=lines)
+    finally:
+        timings.extend(dict(device=name, **row) for row in local)
+    report = selection.report
+    result = dict(device=name, backend=data["backend"], revision=data["revision"],
+                  profileHash=digest(data), sources=data["sources"], search=report,
+                  status=report["status"], verdict=report["verdict"], diagnostics=[])
+    if report["status"]:
+        seen = set()
+        for row in report["candidates"]:
+            diag = row["diagnostic"]
+            key = digest(diag)
+            if key not in seen:
+                result["diagnostics"].append(diag)
+                seen.add(key)
+        return result
+    winner = rank(report["candidates"], objective)[0]
+    if winner["id"] != report["selected"] or selection.result is None or selection.receipt is None:
+        raise Error("missing selected candidate")
+    candidate, receipt = selection.result, selection.receipt
+    compare(winner["evidence"], evidence(ir, bindings, data, winner["plan"], candidate, receipt))
+    result["transformation"] = candidate
+    result["artifact"] = store.publish(receipt, name+CODECS[name].suffix)
+    return result
+
+
+_ERRORS = (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeError, ArithmeticError)
+
+
+def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=None, paths=(),
+          bindings=(), objective="two-qubit", budget=DEFAULT_BUDGET, seed=0, samples=None,
+          simulate=False, jit=False, max_qubits=20):
+    """Check each selected device and keep only accepted files in a fresh directory."""
+    names = devices(targets)
+    options(objective, budget, seed)
+    if type(max_qubits) is not int or max_qubits < 0:
+        raise Error("nonnegative qubit limit required")
+    bindings = [list(item) for item in (bindings.items() if isinstance(bindings, dict) else bindings)]
+    if any(len(item) != 2 or any(not isinstance(v, str) for v in item) for item in bindings):
+        raise Error("expected parameter and exact angle string pairs")
+    result = dict(schema="llvqm.build/1", targets=names, bindings=bindings, devices={},
+                  files=[], diagnostics=[], directory=None)
+    with Compilation() as observations:
+        stage = "input"
+        statuses = []
+        try:
+            src = _input(source, entry, fmt, paths)
+            result["input"] = src
+            ir = src["ir"]
+            stage = "optimization"
+            result["optimization"], optimized = _optimize(ir, observations.passes)
+            if samples is not None or simulate or jit:
+                try:
+                    execution = _execute(ir, optimized, bindings, seed, samples, jit, max_qubits)
+                    result["execution"] = execution
+                    if not execution["matches"]:
+                        raise Error("sampled execution differs, compare the measurement traces")
+                except _ERRORS as exc:
+                    failure = _failure(exc, "simulation")
+                    result["diagnostics"].extend(failure["diagnostics"])
+                    statuses.append(failure["status"])
+            stage = "output"
+            root = Path(output_dir)
+            root.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(dir=root, prefix="run-")).resolve()
+            result["directory"] = str(folder)
+            with Artifacts(folder) as store:
+                for name in names:
+                    try:
+                        item = _device(ir, name, store, bindings, seed, budget, objective,
+                                       observations.passes, None)
+                    except Exception as exc:
+                        # A device adapter can raise its own exception type. Always
+                        # finish the remaining devices, including on adapter failures.
+                        item = dict(device=name, **_failure(exc, "device"))
+                    result["devices"][name] = item
+                    statuses.append(item["status"])
+                    if not item["status"]:
+                        result["files"].append(item["artifact"]["file"])
+        except _ERRORS as exc:
+            failure = _failure(exc, stage)
+            result["diagnostics"].extend(failure["diagnostics"])
+            statuses.append(failure["status"])
+        result["status"] = aggregate(statuses)
+        result["verdict"] = {0: "checked", 1: "failed", 3: "unverified"}[result["status"]]
+    result["performance"] = observations.report()
+    return result
+
+
+def describe(result):
+    title = f"LLVQM {result['verdict']}  {len(result['files'])}/{len(result['targets'])} devices"
+    lines = [title]
+    if "optimization" in result:
+        opt = result["optimization"]
+        a, b = opt["before"], opt["after"]
+        lines.append(f"  Gates {a['gates']} → {b['gates']}   Depth bound "
+                     f"{a['path_depth_bound']} → {b['path_depth_bound']}   Replay {opt['replay']}")
+    if "execution" in result:
+        shot = result["execution"]
+        bits = "".join("1" if v else "0" for v in shot["optimized"]["bits"])
+        sources = "Lean and LLVM JIT" if "jit" in shot else "Lean"
+        label = "matched" if shot["matches"] else "differed"
+        lines.append(f"  Local {sources}  {bits}  {shot['optimized']['draws']} draws  {label}")
+    for name, item in result["devices"].items():
+        if item["status"] == 0:
+            report = item["search"]
+            best = report["candidates"][report["selected"]]
+            lines.append(f"  {name}  checked  {item['artifact']['file']}  "
+                         f"max 2Q {best['metrics']['path_two_qubit_max']}  "
+                         f"depth ≤ {best['metrics']['path_depth_bound']}  "
+                         f"phase wires {best['ancillas']}  "
+                         f"candidate #{best['id']}  {report['eligible']}/{report['tried']} eligible")
+        else:
+            lines.append(f"  {name}  {item['verdict']}")
+        for issue in item["diagnostics"]:
+            lines.append(f"    {issue['message']}  {issue['suggestion']}")
+    for issue in result["diagnostics"]:
+        lines.append(f"  {issue['message']}  {issue['suggestion']}")
+    if result["files"]:
+        lines.append(f"  Output  {result['directory']}")
+    return "\n".join(lines)
+
+
+def _recheck_device(ir, bindings, item, folder):
+    name = item["device"]
+    data = profile(name)
+    report = item["search"]
+    if (item["profileHash"] != digest(data) or report["revision"] != data["revision"]
+            or item["revision"] != data["revision"] or item["backend"] != data["backend"]
+            or item["sources"] != data["sources"] or report["device"] != name
+            or item["verdict"] != "checked" or report["status"] != 0):
+        raise Error("stale or inconsistent hardware profile")
+    options(report["objective"], report["budget"], report["seed"])
+    plans = list(proposals(ir, data, report["budget"], report["seed"]))
+    trials = report["candidates"]
+    compare(plans, [r["plan"] for r in trials])
+    compare(list(range(len(plans))), [r["id"] for r in trials])
+    ordered = rank(trials, report["objective"])
+    compare(report["tried"], len(plans))
+    compare(report["eligible"], len(ordered))
+    if not ordered or ordered[0]["id"] != report["selected"]:
+        raise Error("unverified or inconsistent winner")
+    winner = ordered[0]
+    plan = winner["plan"]
+    candidate = item["transformation"]
+    optimized, history = trace(ir, plan["passes"])
+    rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
+                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
+                    optimized=optimized)
+    rebuilt["trace"] = history
+    compare(rebuilt, candidate)
+    compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
+    compare(rebuilt["allocation"], winner["allocation"])
+    compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
+    compare(rebuilt["theorem"], winner["theorem"])
+    codec = CODECS[name]
+    path = folder/(name+codec.suffix)
+    info = recheck(rebuilt["program"], codec, path, item["artifact"])
+    compare(dict(proof="checked", constraints="checked", **info["checks"]), winner["checks"])
+    compare(evidence(ir, bindings, data, plan, rebuilt, Verified(path, **info)), winner["evidence"])
+    return path.name
+
+
+def recheck_build(result, directory=None):
+    """Reconstruct selected candidates and inspect their original bytes without writing."""
+    try:
+        if result["schema"] != "llvqm.build/1":
+            raise Error("invalid build schema")
+        ir = kernel(result["input"]["ir"])
+        compare(digest(ir), result["input"]["hash"])
+        compare(_optimize(ir, None)[0], result["optimization"])
+        names = devices(result["targets"])
+        if set(names) != set(result["devices"]):
+            raise Error("incomplete device set")
+        folder = Path(directory if directory is not None else result["directory"])
+        files, states = [], []
+        for name in names:
+            item = result["devices"][name]
+            if item["device"] != name or (item["status"] == 0) != ("artifact" in item):
+                raise Error("inconsistent device status or artifact")
+            if not item["status"]:
+                files.append(_recheck_device(ir, result["bindings"], item, folder))
+            states.append(item["status"])
+        states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
+        compare(files, result["files"])
+        compare(aggregate(states), result["status"])
+        compare({0: "checked", 1: "failed", 3: "unverified"}[result["status"]], result["verdict"])
+        return dict(status=result["status"], files=files, rechecked=len(files))
+    except (LookupError, TypeError, AttributeError) as exc:
+        raise Error(f"incomplete build evidence: {exc}") from exc
