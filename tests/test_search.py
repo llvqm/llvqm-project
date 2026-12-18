@@ -84,6 +84,16 @@ class Ranking(unittest.TestCase):
         with self.assertRaises(Error):
             lower(ir, "h2", hints=[[]])
 
+    def test_empty_pipeline_normalizes_input(self):
+        original = flow(1, [block([op("x", 0)])], 0)
+        ir = copy.deepcopy(original)
+        ir["comment"] = "source metadata outside the Flow schema"
+        ir["blocks"][0]["ops"][0]["wires"] = (0,)
+        ir["blocks"][0]["ops"][0]["line"] = 12
+        direct = lower(ir, "h2")
+        self.assertEqual(direct["optimized"], original)
+        self.assertEqual(direct["program"], lower(original, "h2")["program"])
+
     def test_forte_repeatable(self):
         ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)
         with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:

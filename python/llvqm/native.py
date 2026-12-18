@@ -48,7 +48,9 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     topology = graph(data)
     passes = list(passes)
     if optimized is None:
-        optimized = kernel(ir, "opt", passes=passes) if passes else ir
+        # Normalize optional or ignored input metadata through the same
+        # decoder used by the reconstructed pipeline, even for an empty pass list.
+        optimized = kernel(ir, "opt", passes=passes)
     expanded = kernel(optimized, "kingston", bindings=bindings)
     view = check_control(expanded, data, lines)
     if hints is None:
