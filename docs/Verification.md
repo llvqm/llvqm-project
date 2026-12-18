@@ -41,7 +41,11 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | LLVM | LLVQM imports a subset of QIR with constant resource handles and runs regenerated code through ORC. Tests check that branches and recorded outputs retain the value read before a result address is overwritten. They also check that the importer rejects reads before the first measurement. `test_qir_shared_successors` counts comparisons at a shared return block. `test_qir_reject_changed_successors` checks that verification catches swapped branches and changed gates. The legacy `bell.ll` and `feedback.ll` examples ran successfully. |
 | Pass ordering and rule discovery | The Gymnasium environment supports seeded runs. The corpus tools count adjacent instruction pairs and record input hashes and instruction changes for replay. Small seeded runs were tested. A user-supplied rule still needs an operator proof after structural validation. |
 
-## Local verification results
+## Continuous integration and local verification
+
+The [GitHub Actions workflow](../.github/workflows/check.yml) runs the core, proofs, Python, interoperability, and native suites on Ubuntu 24.04 with Python 3.12. The native job installs Clang and LLVM 18 and sets `LLVM_BIN=/usr/lib/llvm-18/bin`. [All five jobs passed on main at ff6697d](https://github.com/llvqm/llvqm-project/actions/runs/50236861403).
+
+### Local baseline
 
 The full `ci/check.sh all` run used macOS arm64, Lean 4.36.0, Python 3.12, LLVM 23, Qiskit 2.6.3, and Aer 0.18.4. The root Lake project has no external packages.
 
@@ -62,4 +66,4 @@ A second run used the source archive extracted into a separate directory. Both t
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
 - **Formal guarantees.** The proofs apply to the definitions in Lean. They do not establish end-to-end correctness for external parsers, file conversion, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
-- **Distribution.** The distribution is a source archive. The Linux jobs on GitHub Actions, a fresh setup that downloads every dependency, and Linux binary distributions have not been verified.
+- **Distribution.** The distribution is a source archive. The separate archive test reused cached dependencies. Linux binary distributions remain untested.

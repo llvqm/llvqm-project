@@ -11,6 +11,37 @@ from .qir import slots
 TEMP = "llvqm_internal"
 OUT = "llvqm_out"
 
+# OpenQASM 3 keywords, built-ins and the global names from stdgates.inc.
+# Export works without installing the optional OpenQASM parser or Qiskit.
+_RESERVED = frozenset("""
+    OPENQASM include defcalgrammar def cal defcal gate extern box let break continue
+    if else end return for while in switch case default nop pragma input output
+    const readonly mutable qreg qubit creg bool bit int uint float angle complex
+    array void duration stretch gphase inv pow ctrl negctrl durationof delay
+    reset measure barrier true false im pi π tau τ euler ℇ U
+    p x y z h s sdg t tdg sx rx ry rz cx cy cz cp crx cry crz ch swap ccx cswap
+    cu CX phase cphase id u1 u2 u3
+""".split())
+
+
+def _parameter_aliases(params):
+    used = set(params)
+    aliases = {}
+    index = 0
+    for name in params:
+        if name in _RESERVED or not name.isidentifier():
+            while f"llvqm_param_{index}" in used:
+                index += 1
+            aliases[name] = f"llvqm_param_{index}"
+            index += 1
+    return aliases
+
+
+def _rename_symbols(expr, names):
+    # Replace whole generators of checked affine terms, including -x and 2*x/3.
+    return re.sub(r"(^|[+*-])([^+*/-]+)(?=[+/]|$)",
+                  lambda m: m[1] + names.get(m[2], m[2]), expr)
+
 
 def _qasm_register_names(params):
     """Keep input symbols unchanged and allocate distinct storage names."""
@@ -28,9 +59,8 @@ def _qasm_register_names(params):
     return fresh("q"), fresh(TEMP), fresh(OUT)
 
 
-def _qasm_angle(expr):
-    # Match a whole symbol in the checked IR grammar, including -π and 2*π/3.
-    expr = re.sub(r"(^|[+*-])π(?=[+/]|$)", r"\1pi", expr)
+def _qasm_angle(expr, names):
+    expr = _rename_symbols(expr, names)
     # Integer / integer has integer semantics in OpenQASM.
     expr = re.sub(r"(^|[+-])(\d+)/", r"\1\2.0/", expr)
     return expr.replace("+-", "-")
@@ -54,10 +84,15 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         ir = kernel(ir, "lower", bindings=bindings)
     if ir["coefficients"]["name"] is not None:
         kernel(ir, "lower", bindings=[(k, "0") for k in ir["params"]])
-    qreg, memory, out = _qasm_register_names(ir["params"])
+    aliases = _parameter_aliases(ir["params"])
+    params = [aliases.get(k, k) for k in ir["params"]]
+    symbols = {**aliases, "π": "pi"}
+    qreg, memory, out = _qasm_register_names(params)
     lines = [f"OPENQASM {version};", 'include "stdgates.inc";']
     lines.append("// llvqm.registers " + json.dumps(ir["registers"]))
-    lines += [f"input float[64] {k};" for k in ir["params"]]
+    if aliases:
+        lines.append("// llvqm.params " + json.dumps({v: k for k, v in aliases.items()}))
+    lines += [f"input float[64] {k};" for k in params]
     if ir["qubits"]:
         lines.append(f'qubit[{ir["qubits"]}] {qreg};')
     direct = (consumer == "ibm-composer-v1" and len(ir["blocks"]) == 1 and
@@ -83,7 +118,7 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
             elif name in ("reset", "barrier"):
                 stmt = name + " " + wires
             else:
-                args = [_qasm_angle(a) for a in args]
+                args = [_qasm_angle(a, symbols) for a in args]
                 if name in ("U", "u3", "cu"):
                     if name == "u3":
                         # Rz(x) = exp(-ix/2) P(x). The last pair supplies the
@@ -179,6 +214,7 @@ def read(data, fmt):
     import openqasm3
     from openqasm3 import ast as a
     registers = None
+    originals = {}
     if fmt == "qpy":
         from .qpy import decode
         text, registers = decode(data, TEMP, OUT)
@@ -187,6 +223,12 @@ def read(data, fmt):
         header = re.search(r"^// llvqm.registers (.+)$", text, re.M)
         if header:
             registers = json.loads(header[1])
+        headers = re.findall(r"^// llvqm\.params (.+)$", text, re.M)
+        if headers:
+            originals = json.loads(headers[0])
+            if (len(headers) != 1 or not isinstance(originals, dict)
+                    or not all(isinstance(v, str) for v in originals.values())):
+                raise Error("invalid parameter metadata")
     from .qasm_static import Expander, integer
     exp = Expander(text,fmt=="qpy")
     try:
@@ -328,4 +370,13 @@ def read(data, fmt):
         return len(blocks)-1
 
     build(exp.expand(code,qs,refs), {})
+    if originals:
+        params = [originals.get(k, k) for k in params]
+        expected = {v: k for k, v in _parameter_aliases(params).items()}
+        if (originals != expected or len(set(params)) != len(params)
+                or any(k in ("", "pi", "π") or re.search(r"[+*/-]", k) for k in params)):
+            raise Error("inconsistent parameter metadata")
+        for b in blocks:
+            for op in b["ops"]:
+                op["angles"] = [_rename_symbols(a, originals) for a in op["angles"]]
     return flow(nq, blocks, len(public), registers, params)

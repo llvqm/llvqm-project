@@ -6,7 +6,7 @@ The new `.llq` format is a Lean DSL. Each file starts with `llq 1`. The compiler
 
 ## Build and run your first circuit
 
-Use Lean 4.36.0 and Lake. The root Lake project has no external package dependencies. The CLI has been tested with Python 3.12.
+Use Lean 4.36.0 and Lake. The root Lake project has no external package dependencies. [GitHub Actions](.github/workflows/check.yml) runs all five suites on Ubuntu 24.04 with Python 3.12.
 
 Run these commands from the repository root.
 
@@ -92,7 +92,7 @@ bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.qpy
 bin/llvqm run /tmp/adaptive.qpy --samples 0.25,0.75,0.25,0.75
 ```
 
-qJIT requires `clang`, `llvm-as`, and `lli` from the same LLVM distribution, plus the C library development headers and tools. The native backend has been tested with LLVM 23 on macOS arm64. Set `LLVM_BIN` to the directory containing the LLVM executables if needed.
+qJIT requires `clang`, `llvm-as`, and `lli` from the same LLVM distribution, plus the C library development headers and tools. The native suite runs with LLVM 18 on Ubuntu 24.04 in CI. The backend has also been tested with LLVM 23 on macOS arm64. Set `LLVM_BIN` to the directory containing the LLVM executables if needed.
 
 ```sh
 bin/llvqm run /tmp/adaptive.ll --samples 0.25,0.75,0.25,0.75 --jit

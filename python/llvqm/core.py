@@ -9,6 +9,7 @@ import random
 import subprocess
 import tempfile
 from decimal import Decimal
+from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
@@ -96,10 +97,20 @@ def optimize(ir, passes=PASSES):
     return kernel(ir, "opt", passes=list(passes))
 
 
+def _stages(pipeline):
+    # Mirror Checked.optimize. Adjacent cancellations share one stack.
+    for merge, names in groupby(pipeline, lambda name: name == "merge-rz"):
+        if merge:
+            for name in names:
+                yield [name]
+        else:
+            yield list(names)
+
+
 def trace(ir, pipeline):
     records = []
-    for name in pipeline:
-        result = optimize(ir, (name,))
+    for stage in _stages(pipeline):
+        result = optimize(ir, stage)
         changes = []
         for index, (before, after) in enumerate(zip(ir["blocks"], result["blocks"], strict=True)):
             a, b = before["ops"], after["ops"]
@@ -113,7 +124,8 @@ def trace(ir, pipeline):
                 end += 1
             changes.append(dict(block=index, start=start, original=a[start:len(a)-end],
                                 replacement=b[start:len(b)-end]))
-        records.append({"pass": name, "before": digest(ir), "after": digest(result), "changes": changes})
+        records.append({"pass": stage[0] if len(stage) == 1 else stage,
+                        "before": digest(ir), "after": digest(result), "changes": changes})
         ir = result
     return ir, records
 
@@ -122,8 +134,9 @@ def replay(ir, records):
     for row in records:
         if digest(ir) != row["before"]:
             raise Error("rewrite input mismatch")
-        ir, expected = trace(ir, (row["pass"],))
-        if row != expected[0]:
+        stage = row["pass"]
+        ir, expected = trace(ir, stage if isinstance(stage, list) else [stage])
+        if expected != [row]:
             raise Error("rewrite result mismatch")
     return ir
 

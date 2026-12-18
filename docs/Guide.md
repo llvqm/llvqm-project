@@ -103,7 +103,7 @@ Run `bin/llvqm COMMAND INPUT` from the project root. LLVQM infers the input form
 | `inspect` | Report block, gate, and measurement counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, or `qpy`. |
-| `opt` | Apply the passes in `--passes x,cx,ccx,merge-rz` in order. Save the trace with `--trace PATH`. |
+| `opt` | Apply `--passes x,cx,ccx,merge-rz` in order. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -123,7 +123,9 @@ Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable rel
 
 ### OpenQASM and device checks
 
-OpenQASM export preserves symbolic angle parameter names. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct parameters.
+OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
+
+In LLVQM IR, `U(θ,φ,λ) = P(φ) Ry(θ) P(λ)` and `u3(θ,φ,λ) = exp(−i(θ+φ+λ)/2) U(θ,φ,λ)`. LLVQM retains this phase for compatibility with existing circuits. For example, `u3(π,0,0) = −i U(π,0,0)`. The extra factor leaves standalone measurement probabilities unchanged and becomes a relative phase under control. Use `U` for the Qiskit `UGate` matrix. These conventions describe LLVQM operations. The importer interprets OpenQASM gates according to their source definitions.
 
 LLVQM exports `U`, `u3`, and `cu` as sequences of rotations and phase gates. For `u3`, the Z rotations include the phase contributions from φ and λ. A final `rz(θ)` followed by `p(-θ)` supplies the global phase exp(−iθ/2). This keeps the three angles separate even when a reader combines global phase instructions.
 
@@ -166,9 +168,11 @@ obs, info = env.reset(seed=38)
 obs, reward, stopped, truncated, info = env.step(env.actions.index("merge-rz"))
 ```
 
-The cost is the total gate count across all blocks, plus twice the number of two-qubit gates, plus an upper bound on the depth of the longest path. Within each block, LLVQM tracks time per wire. Barriers synchronize the affected wires. At a branch, the depth calculation uses the larger of the two successor depths.
+The cost is the total gate count across all blocks, plus twice the number of gates acting on at least two qubits (`multi_qubit`), plus an upper bound on the depth of the longest path. The `two_qubit` field still counts exactly two wires. Within each block, LLVQM tracks time per wire. Barriers synchronize the affected wires. At a branch, the depth calculation uses the larger of the two successor depths.
 
 The reward is the drop in cost for that step. The `stop` action ends the episode. Exhausting the budget truncates it.
+
+Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. Cancellation never reorders wires or moves gates past another instruction.
 
 ### Mine and replay rewrites across a corpus
 
