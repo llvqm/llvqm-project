@@ -85,5 +85,17 @@ def check_physical(source, target):
     if any(isinstance(s, a.QubitDeclaration) for s in statements):
         kernel(read(source.encode(), "qasm"))
         return _unplaced(target)
+    # The native writer may materialize ordered output bits at a return.
+    # Parse the complete classical subset before treating those stores as
+    # non-quantum instructions. Keep other physical dialects unchanged.
+    def stores(body):
+        return any(isinstance(s, a.ClassicalAssignment)
+                   or (isinstance(s, a.BranchingStatement)
+                       and (stores(s.if_block) or stores(s.else_block))) for s in body)
+
+    if stores(statements) and any(isinstance(s, a.ClassicalDeclaration)
+                                  and s.identifier.name == "llvqm_out" for s in statements):
+        from .kingston import decode_rows
+        return _inspect(target, decode_rows(source.encode()))
     visit(statements)
     return _inspect(target, rows)
