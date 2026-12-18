@@ -22,7 +22,9 @@ run_cmd do
     ``Placement.preserves_walk,
     ``Target.Phase.isometry, ``Target.Phase.correct, ``Target.Phase.relative, ``Target.Phase.reuse,
     ``Target.Phase.join, ``Target.Phase.determinant_obstruction, ``Target.Phase.native_product,
-    ``Target.Phase.allocation_sound, ``Target.Phase.read_correction]
+    ``Target.Phase.allocation_sound, ``Target.Phase.read_correction,
+    ``Routing.exchange, ``Routing.edge_agrees, ``Routing.lower_sound, ``Routing.successful,
+    ``Routing.specialize_preserves, ``Routing.preserves_walk]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   for thm in targets do
     let axioms ← Lean.collectAxioms thm

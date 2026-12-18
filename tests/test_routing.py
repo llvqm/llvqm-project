@@ -1,0 +1,85 @@
+import unittest
+
+from llvqm.core import ROOT, Error, block, flow, instruction as op, kernel, load, run
+from llvqm.profiles import UnknownCapability, profile
+from llvqm.routing import RouteError, check_control, graph, propose, route, schedule
+
+LINE = dict(device="test-line", revision="1", qubits=3,
+            coupling=[[0, 1], [1, 0], [1, 2], [2, 1]])
+LABELS = [0, 1, 2]
+
+
+def line_circuit():
+    return flow(3, [block([
+        op("x", 0), op("cx", 0, 2), op("barrier", 0, 2),
+        op("measure", 0), op("measure", 1, slot=1), op("measure", 2, slot=2)
+    ], [0, 1, 2])], 3)
+
+
+class Routing(unittest.TestCase):
+    def test_restored_and_retained(self):
+        original = line_circuit()
+        for keep in (False, True):
+            for reverse in (False, True):
+                with self.subTest(keep=keep, reverse=reverse):
+                    routed = route(original, LINE, LABELS, retain=keep, reverse=reverse)
+                    ir = routed["program"]["flow"]
+                    ops = ir["blocks"][0]["ops"]
+                    self.assertEqual(sum(u["name"] == "swap" for u in ops), 1 if keep else 2)
+                    self.assertEqual(sum(u["name"] == "barrier" for u in ops), 1)
+                    self.assertEqual(routed["parts"][0]["exit"] == LABELS, not keep)
+                    self.assertEqual(run(ir, [0.5]*3)["bits"], [True, False, True])
+                    self.assertEqual(len(ops), len(routed["program"]["origins"][0]))
+                    for u in ops:
+                        if u["name"] in ("cx", "swap"):
+                            self.assertIn(u["wires"], LINE["coupling"])
+
+    def test_missing_direction_or_path(self):
+        for edges, reason in [([], "disconnected"), ([[2, 0]], "direction")]:
+            with self.assertRaises(RouteError) as caught:
+                route(line_circuit(), dict(LINE, coupling=edges), LABELS, lines={(0, 1): 17})
+            self.assertEqual(caught.exception.code, reason)
+            self.assertEqual(caught.exception.line, 17)
+        with self.assertRaises(UnknownCapability):
+            route(line_circuit(), dict(LINE, coupling=None), LABELS)
+
+    def test_reject_bad_proposal(self):
+        ir = line_circuit()
+        topology = graph(LINE)
+        hints = propose(ir, LABELS, topology)
+        hints[0][1]["moves"] = [dict(a=0, b=2)]
+        with self.assertRaisesRegex(Error, "direction"):
+            kernel(ir, "route", graph=topology, placement=LABELS,
+                   hints=hints, device="test", revision="1")
+        ir = flow(3, [block([], []), block([op("cx", 0, 2)], test=-2)], 0)
+        hints = propose(ir, LABELS, topology)
+        hints[1][0]["keep"] = True
+        with self.assertRaisesRegex(Error, "join"):
+            kernel(ir, "route", graph=topology, placement=LABELS,
+                   hints=hints, device="test", revision="1")
+
+    def test_same_condition_and_join(self):
+        ir = flow(2, [block([op("measure", 1, slot=1)], [1]),
+                      block([op("x", 1)], test=-2),
+                      block([], test=0, one=1, zero=0),
+                      block([op("measure", 0)], test=0, one=2, zero=0)], 1)
+        view = schedule(ir)
+        self.assertEqual(view, [dict(block=3),
+            dict(slot=0, one=[dict(block=2), dict(block=1)], zero=[]), dict(block=0)])
+        self.assertEqual(check_control(ir, profile("kingston")), view)
+        with self.assertRaisesRegex(RouteError, "conditional execution"):
+            check_control(ir, profile("forte"))
+
+    def test_adaptive_history(self):
+        ir = load(ROOT / "examples/adaptive.llq")
+        for device in ("kingston", "forte"):
+            with self.assertRaises(RouteError):
+                check_control(ir, profile(device))
+        routed = route(ir, profile("h2"), [1, 2, 3, 0])
+        out = routed["program"]["flow"]
+        self.assertIsNone(check_control(out, profile("h2")))
+        for draws in ([0.25]*3, [0.75]*3, [0.25, 0.75, 0.25, 0.75]):
+            a, b = run(ir, draws), run(out, draws)
+            self.assertEqual(a["bits"], b["bits"])
+            self.assertEqual(a["measurements"], b["measurements"])
+            self.assertEqual(len(b["measurements"]), len(draws))

@@ -25,7 +25,7 @@ case "$suite" in
   all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement ;;
 esac
 case "$suite" in
-  all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase ;;
+  all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing ;;
 esac
 case "$suite" in
   all|native)
