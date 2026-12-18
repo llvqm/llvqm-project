@@ -100,7 +100,8 @@ def gate (v : Array Amplitude) (g : Gate) (args : List Float) (qs : List Nat) :=
       else if i.testBit target then m.c * v[i - mask]! + m.d * z
       else m.a * z + m.b * v[i + mask]!
 
-def measure (sample : Nat → Float) (s : State) (q : Nat) : State × Bool := Id.run do
+def measureWithWeights (sample : Nat → Float) (s : State) (q : Nat) :
+    State × Bool × Float × Float := Id.run do
   -- Sum both outcomes independently to avoid cancellation when p(1) ≈ 1.
   let mut p0 := 0.0
   let mut p1 := 0.0
@@ -110,7 +111,11 @@ def measure (sample : Nat → Float) (s : State) (q : Nat) : State × Bool := Id
   let norm := 1 / Float.sqrt (if one then p1 else p0)
   let collapsed := s.amplitudes.mapIdx fun i z =>
     if i.testBit q == one then scale norm z else real 0
-  return (⟨collapsed, s.draws + 1⟩, one)
+  return (⟨collapsed, s.draws + 1⟩, one, p0, p1)
+
+def measure (sample : Nat → Float) (s : State) (q : Nat) : State × Bool :=
+  let (post, bit, _, _) := measureWithWeights sample s q
+  (post, bit)
 
 def initial (n : Nat) : State := ⟨(Array.replicate (2^n) (real 0)).set! 0 (real 1), 0⟩
 end LLVQM.StateVector

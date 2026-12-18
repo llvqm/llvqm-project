@@ -12,8 +12,11 @@ def saveEntry (value : Result Checked) : IO Unit := do
   else
     IO.println checked.render
 
-def emitEntry {α} [Readout α] (c : Circuit α) (config : Config := {}) : IO Unit :=
-  saveEntry (compile c config)
+def emitEntry {α} [Readout α] (c : Circuit α) (config : Config := {}) : IO Unit := do
+  let (p, sites) ← IO.ofExcept (compileWithSites c config)
+  saveEntry (.ok p)
+  if let some dst ← IO.getEnv "LLVQM_SOURCE_MAP" then
+    IO.FS.writeFile dst (Lean.toJson sites).compress
 
 end LLVQM
 

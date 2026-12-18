@@ -34,9 +34,11 @@ def _input(source, entry, fmt, paths):
         if entry is not None or fmt is not None:
             raise Error("entry and input format require a source file")
         ir = kernel(source)
-        return dict(name="<IR>", ir=ir, hash=digest(ir))
-    ir = load(source, entry, fmt, paths)
-    return dict(name=str(source), ir=ir, hash=digest(ir))
+        return dict(name="<IR>", ir=ir, hash=digest(ir), locations=[])
+    sites = {}
+    ir = load(source, entry, fmt, paths, locations=sites)
+    return dict(name=str(source), ir=ir, hash=digest(ir),
+                locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
 
 
 def _optimize(ir, timings):
@@ -124,6 +126,8 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
             src = _input(source, entry, fmt, paths)
             result["input"] = src
             ir = src["ir"]
+            lines = {(p["block"], p["instruction"]): p["line"] for p in src["locations"]
+                     if p["file"] == src["name"]}
             stage = "optimization"
             result["optimization"], optimized = _optimize(ir, observations.passes)
             if samples is not None or simulate or jit:
@@ -145,7 +149,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
                 for name in names:
                     try:
                         item = _device(ir, name, store, bindings, seed, budget, objective,
-                                       observations.passes, None)
+                                       observations.passes, lines)
                     except Exception as exc:
                         # A device adapter can raise its own exception type. Always
                         # finish the remaining devices, including on adapter failures.

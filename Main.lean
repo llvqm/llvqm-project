@@ -44,6 +44,9 @@ private structure Request where
   shots : Option (Array (Array Float)) := none
   bindings : IR.Bindings := []
   maxQubits : Nat := 20
+  cursor : Option Nat := none
+  maxAmplitudes : Option Nat := none
+  amplitudeOffset : Option Nat := none
   device : Option String := none
   revision : Option String := none
   placement : Option (List Nat) := none
@@ -104,6 +107,10 @@ private def kernel (input : String) : LLVQM.Result String := do
   | "runMany" =>
     let some shots := r.shots | throw "missing shots"
     return (Json.arr (← p.simulateMany shots r.bindings r.maxQubits)).compress
+  | "observe" =>
+    let result ← p.observe r.samples.toArray r.bindings r.maxQubits
+      (r.cursor.getD 0) (r.maxAmplitudes.getD 256) (r.amplitudeOffset.getD 0)
+    return result.compress
   | "run" =>
     let samples := r.samples.toArray
     let shot ← p.simulate (fun i => samples[i]?.getD (0.0 / 0.0)) r.bindings r.maxQubits

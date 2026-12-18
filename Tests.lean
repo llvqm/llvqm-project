@@ -171,6 +171,16 @@ def main : IO Unit := do
   let direct ← IO.ofExcept (runTyped projected draw)
   let bound ← IO.ofExcept (runTyped (projected >>= fun v => pure v[2]) draw)
   requireTest (direct == #v[false,true,true,false] && bound == direct[2]) "bound readout layout"
+  let (feedback, sites) ← IO.ofExcept (compileWithSites adaptive)
+  requireTest (sites.size == feedback.flow.blocks.size) "source map block count"
+  for b in feedback.flow.blocks, rows in sites do
+    requireTest (rows.length == b.ops.length && rows.all (fun row => row.2.1 > 0 && row.2.2 > 0))
+      "source map instructions"
+  let draws := #[0.25, 0.75, 0.25, 0.75]
+  let observed ← IO.ofExcept (feedback.observe draws [] 4 7 2 0)
+  let replayed ← IO.ofExcept (feedback.simulate (fun i => draws[i]!))
+  let output ← IO.ofExcept (observed.getObjVal? "result")
+  requireTest (output == replayed.json) "debugging changed measurement history"
   requireTest ((compile adaptive { maxBranches := 1 }).isOk == false) "branch budget"
   requireTest ((compile (measure ⟨0⟩)).isOk == false) "bad wire"
   for g in Gate.all do
