@@ -28,6 +28,14 @@ def _qasm_register_names(params):
     return fresh("q"), fresh(TEMP), fresh(OUT)
 
 
+def _qasm_angle(expr):
+    # Match a whole symbol in the checked IR grammar, including -π and 2*π/3.
+    expr = re.sub(r"(^|[+*-])π(?=[+/]|$)", r"\1pi", expr)
+    # Integer / integer has integer semantics in OpenQASM.
+    expr = re.sub(r"(^|[+-])(\d+)/", r"\1\2.0/", expr)
+    return expr.replace("+-", "-")
+
+
 def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     if version not in ("3.0","3.1") or consumer not in ("standard","ibm-composer-v1"):
         raise Error("unsupported OpenQASM destination")
@@ -65,8 +73,7 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
             elif name in ("reset", "barrier"):
                 stmt = name + " " + wires
             else:
-                # Integer / integer has integer semantics in OpenQASM.
-                args = [re.sub(r"(^|[+-])(\d+)/", r"\1\2.0/", a) for a in args]
+                args = [_qasm_angle(a) for a in args]
                 if name in ("U","u3"):
                     if name == "u3":
                         lines.append(pad + "gphase(-(" + "+".join(f"({x})" for x in args) + ")/2);")
@@ -74,7 +81,6 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
                     lines.extend(pad + f"{g}({val}) {wires};"
                                  for g,val in [("p",lam),("ry",theta),("p",phi)])
                     continue
-                args = [x.replace("π", "pi").replace("+-", "-") for x in args]
                 stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
             lines.append(pad + stmt + ";")
         if b["test"] == -2:

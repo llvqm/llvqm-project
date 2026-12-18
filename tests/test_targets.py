@@ -21,6 +21,33 @@ def all_gates():
 
 
 class Targets(unittest.TestCase):
+    def test_qasm_pi_in_parameter_names(self):
+        from qiskit import qasm3
+
+        params = ["πtheta", "pitheta", "thetaπ", "aπb"]
+        ops = [op("rx", 0, angles=["πtheta"]),
+               op("ry", 0, angles=["pitheta+-thetaπ+2*aπb/3+π/4"]),
+               op("rz", 0, angles=["-π+πtheta"])]
+        source = l.export(flow(1, [block(ops)], 0, params=params), "qasm")
+        circuit = qasm3.loads(source.decode())
+        self.assertEqual({p.name for p in circuit.parameters}, set(params))
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["params"], params)
+        self.assertEqual([gate["angles"] for gate in restored["blocks"][0]["ops"]],
+                         [["πtheta"], ["pitheta+-thetaπ+2*aπb/3+pi/4"], ["-pi+πtheta"]])
+
+    def test_qasm_pi_in_decomposed_gates(self):
+        for name in ("U", "u3"):
+            with self.subTest(name=name):
+                gate = op(name, 0, angles=["π+π2", "3*π/4", "-π2"])
+                ir = flow(1, [block([gate])], 0, params=["π2"])
+                source = l.export(ir, "qasm").decode()
+                self.assertIn("ry(pi+π2)", source)
+                self.assertIn("p(3*pi/4)", source)
+                self.assertIn("p(-π2)", source)
+                if name == "u3":
+                    self.assertIn("gphase(-((pi+π2)+(3*pi/4)+(-π2))/2)", source)
+
     def test_qasm_parameter_names_with_direct_measurement(self):
         from qiskit import qasm3
 

@@ -50,7 +50,7 @@ A second run used the source archive extracted into a separate directory. Both t
 | Proof project build | Passed |
 | Axiom dependencies of 18 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
 | Python core | 12 tests passed |
-| OpenQASM, Qiskit, and the optimization environment | 12 tests passed |
+| OpenQASM, Qiskit, and the optimization environment | 14 tests passed |
 | QIR and native execution | 9 tests passed |
 | Typed linking and qJIT | Returned `#v[true, true, false]` |
 
