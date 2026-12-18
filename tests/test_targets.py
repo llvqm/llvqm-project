@@ -82,6 +82,68 @@ class Targets(unittest.TestCase):
 
 
 class Backend(unittest.TestCase):
+    @staticmethod
+    def result_qir(body):
+        return """define i64 @main() #0 {
+entry:
+""" + body + """}
+declare void @__quantum__qis__x__body(ptr)
+declare void @__quantum__qis__mz__body(ptr, ptr)
+declare i1 @__quantum__rt__read_result(ptr)
+declare void @__quantum__rt__bool_record_output(i1, ptr)
+declare void @__quantum__rt__result_record_output(ptr, ptr)
+attributes #0 = { "entry_point" "qir_profiles"="adaptive_profile" "required_num_qubits"="1" "required_num_results"="1" }
+!llvm.module.flags = !{!0}
+!0 = !{i32 1, !"qir_major_version", i32 2}
+"""
+
+    def test_qir_read_survives_result_reuse(self):
+        # Both measurements write r0. The SSA values must retain opposite bits.
+        source = self.result_qir("""
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  %first = call i1 @__quantum__rt__read_result(ptr null)
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  %second = call i1 @__quantum__rt__read_result(ptr null)
+  br i1 %first, label %yes, label %no
+yes:
+  call void @__quantum__rt__bool_record_output(i1 true, ptr null)
+  ret i64 0
+no:
+  call void @__quantum__rt__bool_record_output(i1 false, ptr null)
+  ret i64 0
+""")
+        for name, expected in (("first", True), ("second", False)):
+            with self.subTest(name=name):
+                ir = l.kernel(parse(source.replace("br i1 %first", f"br i1 %{name}")))
+                for jit in (False, True):
+                    shot = l.run(ir, [.25,.75], jit=jit)
+                    self.assertEqual(shot["measurements"], [[0, True], [1, False]])
+                    self.assertEqual(shot["bits"], [expected])
+
+    def test_qir_output_survives_result_reuse(self):
+        source = self.result_qir("""
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  ret i64 0
+""")
+        ir = l.kernel(parse(source))
+        for jit in (False, True):
+            self.assertEqual(l.run(ir, [.25, .75], jit=jit)["bits"], [False, True])
+
+    def test_qir_read_before_write(self):
+        source = self.result_qir("""
+  %early = call i1 @__quantum__rt__read_result(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  ret i64 0
+""")
+        with self.assertRaisesRegex(l.Error, "uninitialized QIR result 0"):
+            parse(source)
+
     def test_orc(self):
         ir = all_gates()
         self.assertEqual(l.run(ir,seed=3)["bits"],l.run(ir,seed=3,jit=True)["bits"])

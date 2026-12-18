@@ -5,6 +5,7 @@ import re
 import shutil
 import struct
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from .core import ROOT, Error, block, flow, instruction, invoke, width
@@ -113,6 +114,12 @@ def pointer(arg):
     return int(m[1])
 
 
+@dataclass(frozen=True)
+class _ResultRead:
+    """A read in the instruction stream, consumed during result resolution."""
+    address: int
+
+
 def parse(text):
     def resource(name):
         m = re.search(r'"required_num_' + name + r'"="(\d+)"', text)
@@ -149,6 +156,7 @@ def parse(text):
     if not table:
         raise Error("empty QIR")
     blocks, seen, reachable = [], {}, set()
+    writes = []
     aliases = {v: k for k, v in ALIASES.items()}
     from collections import Counter
     incoming = Counter(re.findall(r"label %([\w.]+)", parts[0]))
@@ -158,6 +166,13 @@ def parse(text):
             return seen[start]
         ops, out, reads = [], [], {}
         label, test, yes, no, declared = start, -1, 0, 0, None
+
+        def capture(address):
+            # Refer to this particular read by its position, even when a later
+            # measurement overwrites the same QIR result address.
+            ops.append(_ResultRead(address))
+            return len(ops) - 1
+
         while True:
             if label not in table or label in active:
                 raise Error(f"missing or cyclic QIR label {label}")
@@ -185,17 +200,19 @@ def parse(text):
                         raise Error("unexpected initialization argument")
                     continue
                 if name == RT+"read_result":
-                    if dest in reads or pointer(args[0]) >= nresults or profile == ["base_profile"]:
+                    address = pointer(args[0])
+                    if dest in reads or address >= nresults or profile == ["base_profile"]:
                         raise Error("invalid QIR result read")
-                    reads[dest] = pointer(args[0])
+                    reads[dest] = capture(address)
                 elif name == RT+"array_record_output":
                     if declared is not None or not re.fullmatch(r"i64 [0-9]+", args[0]):
                         raise Error("invalid QIR output array")
                     declared = int(args[0].split()[-1])
                 elif name == RT+"result_record_output":
-                    if pointer(args[0]) >= nresults:
+                    address = pointer(args[0])
+                    if address >= nresults:
                         raise Error("output exceeds QIR allocation")
-                    out.append(pointer(args[0]))
+                    out.append(capture(address))
                 elif name == RT+"bool_record_output":
                     if args[0] not in ("i1 false", "i1 true", "i1 0", "i1 1"):
                         raise Error("expected constant bool output")
@@ -221,8 +238,10 @@ def parse(text):
                     if key == "barrier" and name != qis(f"barrier_{len(wires)}"):
                         raise Error("invalid QIR barrier signature")
                     slot = wires.pop() if key == "measure" else 0
-                    if key == "measure" and slot >= nresults:
-                        raise Error("result exceeds QIR allocation")
+                    if key == "measure":
+                        if slot >= nresults:
+                            raise Error("result exceeds QIR allocation")
+                        writes.append(slot)
                     ops.append(instruction(key, *wires, angles=angles, slot=slot))
                 else:
                     raise Error("unsupported QIR call: " + name)
@@ -254,9 +273,7 @@ def parse(text):
     build(next(iter(table)), set())
     if reachable != table.keys():
         raise Error("unreachable QIR block")
-    writes = [o["slot"] for b in blocks for o in b["ops"] if o["name"] == "measure"]
-    if len(writes) != len(set(writes)):
-        blocks = rename_writes(blocks)
+    blocks = _resolve_results(blocks, rename=len(writes) != len(set(writes)))
     if profile == ["base_profile"]:
         if len(blocks) != 1 or any(i < 0 for i in blocks[0]["output"]):
             raise Error("invalid Base Profile control flow")
@@ -268,32 +285,42 @@ def parse(text):
     return flow(qubits, blocks, len(blocks[0]["output"]), registers=registers)
 
 
-def rename_writes(blocks):
-    """External QIR may reuse result addresses. Keep the latest write on each path."""
+def _resolve_results(blocks, *, rename):
+    """Bind each read to the measurement visible at that point on its path."""
     result, memo = [], {}
     next_slot = 0
 
     def visit(i, values):
         nonlocal next_slot
-        key = (i, tuple(sorted(values.items())))
+        # With unique writes the original IDs already identify their values,
+        # so shared successors need only one copy.
+        key = (i, tuple(sorted(values.items()))) if rename else i
         if key in memo:
             return memo[key]
         if len(result) > 200000:
             raise Error("QIR expansion limit exceeded")
         b = blocks[i]
         env = values.copy()
+        captured = {}
         ops = []
-        for op in b["ops"]:
+        for pos, op in enumerate(b["ops"]):
+            if isinstance(op, _ResultRead):
+                if op.address not in env:
+                    raise Error(f"read of uninitialized QIR result {op.address}")
+                captured[pos] = env[op.address]
+                continue
             if op["name"] == "measure":
-                env[op["slot"]] = next_slot
-                op = dict(op, slot=next_slot)
-                next_slot += 1
+                address = op["slot"]
+                if rename:
+                    op = dict(op, slot=next_slot)
+                    next_slot += 1
+                env[address] = op["slot"]
             ops.append(op)
         test = b["test"]
         if test == -1:
-            node = block(ops, [env[v] if v >= 0 else v for v in b["output"]])
+            node = block(ops, [captured[v] if v >= 0 else v for v in b["output"]])
         else:
-            test = env[test] if test >= 0 else test
+            test = captured[test] if test >= 0 else test
             node = block(ops, test=test, one=visit(b["one"], env), zero=visit(b["zero"], env))
         memo[key] = len(result)
         result.append(node)
