@@ -178,6 +178,30 @@ class Core(unittest.TestCase):
                            input=(EX/"bell.llq").read_bytes(),capture_output=True,check=True)
         self.assertEqual(word(json.loads(p.stdout)), "11")
 
+    def test_cli_shots(self):
+        args = [ROOT/"bin/llvqm", "run", "-", "--from", "llqir", "--json", "--shots", "6"]
+        source = json.dumps(self.ir)
+        p = subprocess.run([*args, "--seed", "50"], input=source, text=True,
+                           capture_output=True, check=True)
+        expected = [l.run(self.ir, seed=50+i) for i in range(6)]
+        self.assertEqual(list(map(json.loads, p.stdout.splitlines())), expected)
+        for flags in ([], ["--jit"]):
+            p = subprocess.run([*args, *flags, "--samples", "0.25,0.75"], input=source,
+                               text=True, capture_output=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("--samples requires a single shot", p.stderr)
+            self.assertFalse(p.stdout)
+
+    def test_batched_kernel(self):
+        from unittest.mock import patch
+        from llvqm.core import run_shots
+
+        with patch("llvqm.core.kernel", wraps=l.kernel) as kernel:
+            shots = list(run_shots(self.rot, 1000, bindings=[["theta", "pi"]], seed=7))
+            self.assertEqual(kernel.call_count, 1)
+        self.assertEqual(len(shots), 1000)
+        self.assertEqual({word(s) for s in shots}, {"1"})
+
 
 class Interop(unittest.TestCase):
     @classmethod
@@ -217,6 +241,43 @@ class Interop(unittest.TestCase):
 
 
 class Native(unittest.TestCase):
+    def test_jit_batches(self):
+        from unittest.mock import patch
+        from llvqm.core import run_shots
+        from llvqm.qir import llvm_run
+
+        ir = l.load(EX / "adaptive.llq")
+        with patch("llvqm.qir.llvm_run", wraps=llvm_run) as invoke:
+            results = list(run_shots(ir, 1025, seed=50, jit=True))
+            commands = [Path(call.args[0][0]).name for call in invoke.call_args_list]
+            self.assertEqual(commands, ["clang", "llvm-as", "lli", "lli"])
+        expected = list(run_shots(ir, 1025, seed=50))
+        self.assertEqual(len(results), 1025)
+        self.assertEqual({s["draws"] for s in results}, {3, 4})
+        for a, b in zip(results, expected, strict=True):
+            for key in ("bits", "measurements", "draws"):
+                self.assertEqual(a[key], b[key])
+        cli = subprocess.run([ROOT/"bin/llvqm", "run", "-", "--from", "llqir", "--json",
+                              "--jit", "--shots", "6", "--seed", "50"],
+                             input=json.dumps(ir), text=True, capture_output=True, check=True)
+        self.assertEqual(list(map(json.loads, cli.stdout.splitlines())), results[:6])
+
+    def test_jit_incomplete_shot(self):
+        from llvqm.qir import execute_batches
+
+        ir = flow(1, [block([op("measure", 0), op("measure", 0, slot=1)], [1])], 1)
+        # invoke appends stdout to stderr on failure. No JSON prefix or suffix
+        # may leak, and the next row must not supply the missing second draw.
+        with self.assertRaisesRegex(l.Error, "^qJIT: invalid draw$"):
+            list(execute_batches(ir, [[[.25], [.75, .25]]], 20))
+
+    def test_jit_zero_draws(self):
+        from llvqm.core import run_shots
+
+        ir = flow(0, [block([], [-1, -2])], 2)
+        self.assertEqual(list(run_shots(ir, 2, jit=True)),
+                         [dict(bits=[False, True], draws=0, measurements=[])] * 2)
+
     def compare(self, ir, samples):
         a = l.run(ir, samples)
         b = l.run(ir, samples, jit=True)

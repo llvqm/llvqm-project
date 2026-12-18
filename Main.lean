@@ -36,6 +36,7 @@ private structure Request where
   flow : Flow
   passes : List String := ["x","cx","ccx","merge-rz"]
   samples : List Float := []
+  shots : Option (Array (Array Float)) := none
   bindings : IR.Bindings := []
   maxQubits : Nat := 20
   deriving FromJson
@@ -48,6 +49,9 @@ private def kernel (input : String) : LLVQM.Result String := do
   | "opt" => return (← p.optimize r.passes).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "lower" => return (← p.numeric r.bindings).render
+  | "runMany" =>
+    let some shots := r.shots | throw "missing shots"
+    return (Json.arr (← p.simulateMany shots r.bindings r.maxQubits)).compress
   | "run" =>
     let samples := r.samples.toArray
     let shot ← p.simulate (fun i => samples[i]?.getD (0.0 / 0.0)) r.bindings r.maxQubits

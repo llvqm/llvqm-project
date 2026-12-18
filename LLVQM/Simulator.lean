@@ -13,9 +13,8 @@ def Execution.json (r : Execution) : Lean.Json := Lean.Json.mkObj [
   ("bits", Lean.toJson r.bits), ("draws", Lean.toJson r.state.draws),
   ("measurements", Lean.toJson r.measurements), ("path", Lean.toJson r.path)]
 
-def Checked.simulate (p : Checked) (sample : Nat → Float)
-    (bindings : IR.Bindings := []) (maxQubits : Nat := 20) : Result Execution := do
-  let c := (← p.numeric bindings).flow
+private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat) :
+    Result Execution := do
   if c.qubits > maxQubits || c.qubits + 5 >= System.Platform.numBits then
     throw s!"state-vector capacity exceeded: {c.qubits} qubits"
   let mut state := StateVector.initial c.qubits
@@ -49,6 +48,18 @@ def Checked.simulate (p : Checked) (sample : Nat → Float)
       return ⟨state, bits, history, path⟩
     i := if block.test == -2 || results[block.test.toNat]! then block.one else block.zero
   throw "invalid control flow"
+
+def Checked.simulate (p : Checked) (sample : Nat → Float)
+    (bindings : IR.Bindings := []) (maxQubits : Nat := 20) : Result Execution := do
+  simulateNumeric (← p.numeric bindings).flow sample maxQubits
+
+/-- Lower once and release each state vector before starting the next shot. -/
+def Checked.simulateMany (p : Checked) (shots : Array (Array Float))
+    (bindings : IR.Bindings := []) (maxQubits : Nat := 20) : Result (Array Lean.Json) := do
+  let c := (← p.numeric bindings).flow
+  shots.mapM fun samples => do
+    let result ← simulateNumeric c (fun i => samples[i]?.getD (0.0 / 0.0)) maxQubits
+    return result.json
 
 def runTyped {α} [Readout α] (c : Circuit α) (sample : Nat → Float)
     (config : Config := {}) : Result α := do

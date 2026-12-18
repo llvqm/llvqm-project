@@ -5,13 +5,15 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef double complex Z;
 typedef void *Handle;
 static const double PI = 3.14159265358979323846;
-static size_t size, width, slots, draws, printed;
+static size_t size, width, slots, draws, available, measured, written, outputs;
 static Z *state;
-static unsigned char *results;
+static size_t *order;
+static unsigned char *results, *bits;
 
 static void fail(const char *s) { fprintf(stderr, "qJIT: %s\n", s); exit(2); }
 static size_t mask(Handle q) {
@@ -24,14 +26,11 @@ static size_t slot(Handle r) {
 }
 void __quantum__rt__initialize(Handle unused) {
     (void)unused;
-    if (scanf("%zu%zu", &width, &slots) != 2 || width > 24 || slots > 1000000)
-        fail("resource limit exceeded");
-    size = (size_t)1 << width;
-    state = calloc(size, sizeof(Z));
-    results = calloc(slots + 1, 1);
-    if (!state || !results) fail("allocation failed");
+    if (scanf("%zu", &available) != 1) fail("missing draw count");
+    draws = measured = written = outputs = 0;
+    memset(state, 0, size * sizeof(Z));
+    memset(results, 0, slots);
     state[0] = 1;
-    printf("{\"measurements\":[");
 }
 static void matrix(Handle q, size_t ctrl, Z a, Z b, Z c, Z d) {
     const size_t bit = mask(q);
@@ -94,7 +93,8 @@ void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {
 }
 static bool measure(Handle q) {
     double sample;
-    if (scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1)) fail("invalid draw");
+    if (draws >= available || scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1))
+        fail("invalid draw");
     ++draws;
     size_t bit = mask(q);
     double p[2] = {0,0};
@@ -110,7 +110,8 @@ void G(mz)(Handle q,Handle r) {
     size_t i = slot(r);
     bool b = measure(q);
     results[i] = 1+b;
-    printf("%s[%zu,%s]",printed++ ? "," : "", i, boolean(b));
+    if (measured >= slots) fail("too many measurements");
+    order[measured++] = i;
 }
 void G(reset)(Handle q) {if(measure(q)) G(x)(q);}
 bool __quantum__rt__read_result(Handle r) {
@@ -119,17 +120,55 @@ bool __quantum__rt__read_result(Handle r) {
     return value==2;
 }
 void __quantum__rt__array_record_output(int64_t n,Handle label) {
-    (void)n; (void)label;
-    printf("],\"draws\":%zu,\"bits\":[", draws);
-    printed=0;
+    (void)label;
+    if (n < 0 || bits) fail("invalid output array");
+    outputs = (size_t)n;
+    bits = malloc(outputs + 1);
+    if (!bits) fail("allocation failed");
 }
 void __quantum__rt__bool_record_output(bool value,Handle label) {
     (void)label;
-    printf("%s%s",printed++ ? "," : "",boolean(value));
+    if (written >= outputs) fail("too many output bits");
+    bits[written++] = value;
 }
 void __quantum__rt__result_record_output(Handle r,Handle label) {
     __quantum__rt__bool_record_output(__quantum__rt__read_result(r),label);
 }
-__attribute__((destructor)) static void finish(void) {
-    if (state) { puts("]}"); free(state); free(results); }
+/* Write only completed shots. Each measurement slot is unique in checked IR. */
+static void finish(void) {
+    if (!bits || written != outputs) fail("incomplete output");
+    /* Discard draws for untaken branches before reading the next shot. */
+    for (size_t i = draws; i < available; ++i) {
+        double unused;
+        if (scanf("%lf", &unused) != 1) fail("missing draw");
+    }
+    printf("{\"measurements\":[");
+    for (size_t i = 0; i < measured; ++i) {
+        size_t r = order[i];
+        printf("%s[%zu,%s]", i ? "," : "", r, boolean(results[r] == 2));
+    }
+    printf("],\"draws\":%zu,\"bits\":[", draws);
+    for (size_t i = 0; i < outputs; ++i) printf("%s%s", i ? "," : "", boolean(bits[i]));
+    puts("]}");
+    free(bits);
+    bits = NULL;
+}
+
+int32_t llvqm_run(int64_t (*shot)(void)) {
+    size_t shots;
+    if (scanf("%zu%zu%zu", &width, &slots, &shots) != 3 || width > 24 || slots > 1000000)
+        fail("resource limit exceeded");
+    size = (size_t)1 << width;
+    state = malloc(size * sizeof(Z));
+    results = malloc(slots + 1);
+    order = malloc((slots + 1) * sizeof(size_t));
+    if (!state || !results || !order) fail("allocation failed");
+    for (size_t i = 0; i < shots; ++i) {
+        if (shot() != 0) fail("shot failed");
+        finish();
+    }
+    free(order);
+    free(results);
+    free(state);
+    return 0;
 }
