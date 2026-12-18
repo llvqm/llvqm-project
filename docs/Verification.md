@@ -37,6 +37,7 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | Qiskit | The QPY reader handles nested conditions, reuse of measurement results, and classical stores. Aer produced `000`, `100`, and `111` over 120 shots. The compiler turns DSL conditions involving multiple bits into a sequence of single-bit tests. |
 | QPY and OpenQASM phases | `test_qpy_u2_phase`, `test_qasm_u3_integer_phase`, and `test_large_u_matrices` compare full matrices, including global phase, across format conversions. `test_qpy_u3_phase_overflow` checks that all three phase contributions survive export and import when two angles are each 2¹⁰²³ radians. |
 | Native gate arithmetic | `test_large_u_phases` checks that qJIT and Lean agree for `U`, `u3`, and `cu` when adding the angles in binary64 would lose a one-radian rotation. `test_u3_phase_overflow` covers two finite angles whose sum would overflow. |
+| Binary64 angles | `test_qir_double_round_trip` checks exact decimal and hexadecimal imports. `test_numeric_lowering_is_idempotent` checks repeated lowering through the largest finite and smallest positive binary64 values. The [typed qJIT regression](../tests/Native.lean) compares the native and Lean results for an Rx angle of 2⁸⁰ radians. |
 | LLVM | LLVQM imports a subset of QIR with constant resource handles and runs regenerated code through ORC. Tests check that branches and recorded outputs retain the value read before a result address is overwritten. They also check that the importer rejects reads before the first measurement. `test_qir_shared_successors` counts comparisons at a shared return block. `test_qir_reject_changed_successors` checks that verification catches swapped branches and changed gates. The legacy `bell.ll` and `feedback.ll` examples ran successfully. |
 | Pass ordering and rule discovery | The Gymnasium environment supports seeded runs. The corpus tools count adjacent instruction pairs and record input hashes and instruction changes for replay. Small seeded runs were tested. A user-supplied rule still needs an operator proof after structural validation. |
 
@@ -51,10 +52,10 @@ A second run used the source archive extracted into a separate directory. Both t
 | Lean core build and `lake test` | Passed |
 | Proof project build | Passed |
 | Axiom dependencies of 18 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
-| Python core | 14 tests passed |
+| Python core | 15 tests passed |
 | OpenQASM, Qiskit, and the optimization environment | 18 tests passed |
-| QIR and native execution | 13 tests passed |
-| Typed linking and qJIT | Returned `#v[true, true, false]` |
+| QIR and native execution | 15 tests passed |
+| Typed linking and qJIT | The large-angle regression passed and the linking example returned `#v[true, true, false]` |
 
 ## Scope and limitations
 

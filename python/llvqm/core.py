@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import random
 import subprocess
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
@@ -17,6 +19,13 @@ PASSES = ("x", "cx", "ccx", "merge-rz")
 
 class Error(ValueError):
     pass
+
+
+def binary64_angle(value: float, source: str) -> str:
+    """Write the exact value because IR angle reduction uses rational arithmetic."""
+    if not math.isfinite(value):
+        raise Error(f"nonfinite {source} angle")
+    return format(Decimal.from_float(value), "f")
 
 
 def invoke(args, text="", env=None):

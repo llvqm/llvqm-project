@@ -115,6 +115,8 @@ Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA
 
 LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circuits with terminal measurements and the Adaptive Profile for other circuits. The supported subset includes constant handles, branches, joins, result reads, and ordered output arrays.
 
+On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
+
 LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, then invokes `llvm-as` and `lli --jit-kind=orc`. Each shot builds the C runtime and starts a new ORC session.
 
 ### OpenQASM and device checks

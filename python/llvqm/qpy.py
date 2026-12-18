@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import io
-import math
-from decimal import Decimal
-from .core import Error
+from .core import Error, binary64_angle
 
 
 def decode(data, private, public):
@@ -36,12 +34,7 @@ def decode(data, private, public):
     standard = get_standard_gate_name_mapping()
 
     def number(val):
-        x = float(val)
-        if not math.isfinite(x):
-            raise Error("nonfinite QPY angle")
-        # The intermediate parser treats decimal text as an exact rational.
-        # A rounded decimal can change the phase before reduction modulo 2π.
-        return format(Decimal.from_float(x), "f")
+        return binary64_angle(float(val), "QPY")
 
     def visit(qc, qs, cs):
         if qc.global_phase:

@@ -253,6 +253,33 @@ attributes #0 = { "entry_point" "qir_profiles"="adaptive_profile" "required_num_
 !0 = !{i32 1, !"qir_major_version", i32 2}
 """
 
+    def test_qir_double_round_trip(self):
+        import struct
+        import sys
+        from fractions import Fraction
+
+        values = [float(2**80), -0.1, -float(2**80), 5e-324, sys.float_info.max]
+        ir = flow(1, [block([op("rx", 0, angles=[str(2**80)]), op("measure", 0)], [0])], 1)
+        source = l.export(ir, "ll").decode()
+        decimal = format(values[0], ".17e")
+        self.assertIn("double " + decimal, source)
+        for value in values:
+            for literal in (format(value, ".17e"), "0x" + struct.pack(">d", value).hex()):
+                with self.subTest(literal=literal):
+                    restored = l.kernel(parse(source.replace(decimal, literal)))
+                    angle, = restored["blocks"][0]["ops"][0]["angles"]
+                    self.assertEqual(Fraction(angle), Fraction.from_float(value))
+                    if value == values[0]:
+                        for sample, expected in [(.1, True), (.5, False)]:
+                            self.assertEqual(l.run(restored, [sample])["bits"], [expected])
+
+    def test_qir_invalid_double(self):
+        ir = flow(1, [block([op("rz", 0, angles=["1"])])], 0)
+        source = l.export(ir, "ll").decode()
+        for literal in ("0x1234", "0x7FF0000000000000", "0x7FF8000000000000", "1.0e+999", "1/2"):
+            with self.subTest(literal=literal), self.assertRaises(l.Error):
+                parse(source.replace(format(1., ".17e"), literal))
+
     def test_qir_read_survives_result_reuse(self):
         # Both measurements write r0. The SSA values must retain opposite bits.
         source = self.result_qir("""

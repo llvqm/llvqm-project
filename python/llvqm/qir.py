@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import ROOT, Error, block, flow, instruction, invoke, width
+from .core import ROOT, Error, binary64_angle, block, flow, instruction, invoke, width
 
 QIS = "__quantum__qis__"
 RT = "__quantum__rt__"
@@ -112,6 +112,18 @@ def pointer(arg):
     if not m:
         raise Error(f"expected constant QIR pointer: {arg}")
     return int(m[1])
+
+
+def _double_angle(literal):
+    # LLVM hex doubles encode the raw bits. Decimal literals round to binary64
+    # before their value enters the exact IR, just as they do in LLVM.
+    if re.fullmatch(r"0x[0-9a-fA-F]{16}", literal):
+        value, = struct.unpack(">d", bytes.fromhex(literal[2:]))
+    elif re.fullmatch(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", literal):
+        value = float(literal)
+    else:
+        raise Error(f"invalid QIR double: {literal}")
+    return binary64_angle(value, "QIR")
 
 
 @dataclass(frozen=True)
@@ -229,8 +241,7 @@ def parse(text):
                         if arg.startswith("double "):
                             if wires:
                                 raise Error("angle follows wire in QIR call")
-                            x = arg[7:]
-                            angles.append(repr(struct.unpack(">d", bytes.fromhex(x[2:]))[0]) if x.startswith("0x") else x)
+                            angles.append(_double_angle(arg[7:]))
                         else:
                             wires.append(pointer(arg))
                     if key == "measure" and len(wires) != 2:
