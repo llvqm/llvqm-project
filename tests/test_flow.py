@@ -222,6 +222,26 @@ class Native(unittest.TestCase):
         self.assertIn(b"base_profile",l.export(bell,"ll"))
         self.assertEqual(self.compare(bell,[.25,.75]),"11")
 
+    def test_large_u_phases(self):
+        # In binary64, 10^16 + 1 rounds back to 10^16. The small rotation
+        # changes the probability of one from about 0.813 to 0.997.
+        angles = ["0", "10000000000000000", "1"]
+        for gate in ("U", "u3", "cu"):
+            with self.subTest(gate=gate):
+                if gate == "cu":
+                    ops = [op("x", 1), op("h", 0), op("cu", 1, 0, angles=angles + ["0"])]
+                else:
+                    ops = [op("h", 0), op(gate, 0, angles=angles)]
+                ops.extend([op("h", 0), op("measure", 0)])
+                ir = flow(2 if gate == "cu" else 1, [block(ops, [0])], 1)
+                self.assertEqual(self.compare(ir, [.9]), "1")
+
+    def test_u3_phase_overflow(self):
+        # Both angles are finite and exactly representable, but their sum overflows.
+        large = str(2**1023)
+        ops = [op("u3", 0, angles=[large, large, "0"]), op("measure", 0)]
+        self.assertEqual(self.compare(flow(1, [block(ops, [0])], 1), [.75]), "1")
+
     def test_order_and_reset(self):
         ops = [op("h",0),op("h",1),op("measure",0),op("measure",1,slot=1)]
         ir = flow(2,[block(ops,[0,1,1])],3)

@@ -78,13 +78,20 @@ void G(sx)(Handle q) {matrix(q,0,(1+I)/2,(1-I)/2,(1-I)/2,(1+I)/2);}
 void G(gphase)(double t) {
     for (size_t j=0; j<size; j++) state[j] *= cexp(I*t);
 }
-static void u(double t,double p,double l,double g,size_t c,Handle q) {
-    Z a=cos(t/2)*cexp(I*g), b=sin(t/2)*cexp(I*g);
-    matrix(q,c,a,-b*cexp(I*l),b*cexp(I*p),a*cexp(I*(p+l)));
+static void u(double t,double p,double l,Z factor,size_t ctrl,Handle q) {
+    /* Match Lean's uGate. Adding angles first can lose a rotation or overflow. */
+    const double c = cos(t/2), s = sin(t/2);
+    const Z phi = cexp(I*p), lambda = cexp(I*l);
+    matrix(q,ctrl,c*factor,-s*(factor*lambda),s*(factor*phi),c*(factor*phi*lambda));
 }
-void G(u)(double t,double p,double l,Handle q) {u(t,p,l,0,0,q);}
-void G(u3)(double t,double p,double l,Handle q) {u(t,p,l,-(t+p+l)/2,0,q);}
-void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {u(t,p,l,g,mask(w),q);}
+void G(u)(double t,double p,double l,Handle q) {u(t,p,l,1,0,q);}
+void G(u3)(double t,double p,double l,Handle q) {
+    const Z factor = cexp(-I*(t/2)) * cexp(-I*(p/2)) * cexp(-I*(l/2));
+    u(t,p,l,factor,0,q);
+}
+void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {
+    u(t,p,l,cexp(I*g),mask(w),q);
+}
 static bool measure(Handle q) {
     double sample;
     if (scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1)) fail("invalid draw");
