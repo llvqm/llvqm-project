@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, PASSES, digest, kernel, load, replay, run, samples_for, trace
+from .core import Error, PASSES, digest, kernel, load, replay, samples_for, trace
 from .metrics import Compilation, metrics
 from .native import lower
 from .profiles import DEVICES, profile
@@ -48,15 +48,18 @@ def _optimize(ir, timings):
                 replay="checked", result=digest(optimized)), optimized
 
 
-def _execute(ir, optimized, bindings, seed, samples, jit, max_qubits):
-    draws = samples_for(ir, samples, seed)
-    arguments = dict(samples=draws, bindings=bindings, max_qubits=max_qubits)
-    source = run(ir, **arguments)
-    actual = run(optimized, **arguments)
-    data = dict(samples=draws, original=source, optimized=actual, matches=source == actual)
+def _execute(src, optimized, bindings, seed, samples, jit, max_qubits):
+    from .debug import Debugger
+    draws = samples_for(src["ir"], samples, seed)
+    session = Debugger._from_input(src, draws, bindings=bindings, max_qubits=max_qubits,
+                                   max_amplitudes=0)
+    comparison = session.compare(jit=jit)
+    final = comparison["stages"][-1]
+    compare(final["hash"], digest(optimized))
+    data = dict(samples=draws, original=session.result, optimized=final["lean"]["result"],
+                matches=comparison["matches"], comparison=comparison)
     if jit:
-        data["jit"] = run(optimized, jit=True, **arguments)
-        data["matches"] &= all(data["jit"][k] == actual[k] for k in ("bits", "measurements", "draws"))
+        data["jit"] = final["jit"]["result"]
     return data
 
 
@@ -132,7 +135,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
             result["optimization"], optimized = _optimize(ir, observations.passes)
             if samples is not None or simulate or jit:
                 try:
-                    execution = _execute(ir, optimized, bindings, seed, samples, jit, max_qubits)
+                    execution = _execute(src, optimized, bindings, seed, samples, jit, max_qubits)
                     result["execution"] = execution
                     if not execution["matches"]:
                         raise Error("sampled execution differs, compare the measurement traces")

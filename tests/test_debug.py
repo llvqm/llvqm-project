@@ -136,3 +136,111 @@ class NativeSteps(unittest.TestCase):
             self.assertEqual(event["sample"], u)
             self.assertEqual(event["bit"], u < .5)
             self.assertEqual(l.run(ir, [u], jit=True)["bits"], d.result["bits"])
+
+
+class Differential(unittest.TestCase):
+    def test_stage_and_branch(self):
+        d = Debugger(EX/"adaptive.llq", [.25, .25, .25, .25])
+        first = d.record()["input"]["ir"]
+        altered = d.record()["input"]["ir"]
+        edge = altered["blocks"][-1]
+        edge["one"], edge["zero"] = edge["zero"], edge["one"]
+        report = d.compare(passes=[], stages=[("clean", first), ("swap", altered)])
+        issue = report["first"]
+        self.assertEqual((issue["stageIndex"], issue["stage"], issue["fields"]), (2, "swap", ["next"]))
+        self.assertEqual(issue["expected"]["source"]["line"], 11)
+        self.assertEqual(issue["observation"], 1)
+        self.assertFalse(issue["possibleRounding"])
+        self.assertEqual(issue["candidates"][0]["originals"][0]["line"], 11)
+        self.assertTrue(d.compare()["matches"])
+
+    def test_operator_and_wire(self):
+        d = Debugger(EX/"bell.llq", [.25, .25])
+        altered = d.record()["input"]["ir"]
+        altered["blocks"][0]["ops"][0] = op("z", 0)
+        issue = d.compare(stages=[("replace", altered)])["first"]
+        self.assertEqual(issue["stage"], "replace")
+        self.assertEqual(issue["candidates"][0]["originals"][0]["line"], 6)
+        self.assertEqual(issue["expected"]["source"]["line"], 8)
+        self.assertIn("bit", issue["fields"])
+        other = d.record()["input"]["ir"]
+        other["blocks"][0]["ops"][2]["wires"] = [1]
+        report = d.compare(passes=[], stages=[("wire", other)])
+        self.assertEqual(report["first"]["fields"], ["wire"])
+        self.assertEqual(report["stages"][0]["lean"]["result"], report["stages"][1]["lean"]["result"])
+
+    def test_origins(self):
+        x, cx = op("x", 0), op("cx", 0, 1)
+        rz = op("rz", 0, angles=["pi/5"])
+        ir = flow(2, [block([rz, x, cx, cx, x, rz, rz, op("measure", 0)], [0])], 1)
+        report = Debugger(ir, [.25]).compare()
+        self.assertTrue(report["matches"])
+        _, first, second = report["stages"]
+        self.assertEqual([[p["instruction"] for p in edit["originals"]] for edit in first["changes"]],
+                         [[2, 3], [1, 4]])
+        self.assertEqual([p["instruction"] for p in second["changes"][0]["originals"]], [0, 5, 6])
+        self.assertEqual(second["trace"]["after"], report["stages"][-1]["hash"])
+
+    def test_rounding(self):
+        from llvqm.debug import difference
+        from copy import deepcopy
+        d = Debugger(flow(1, [block([op("h", 0), op("measure", 0)], [0])], 1), [.5])
+        a = dict(result=d.result, events=d.events)
+        b = deepcopy(a)
+        b["events"][1].update(p1=math.nextafter(.5, 1), bit=True)
+        mismatch = difference(a, b)
+        self.assertTrue(mismatch["possibleRounding"])
+        self.assertEqual(mismatch["fields"], ["bit"])
+        b["events"][1].update(p1=1.0)
+        self.assertFalse(difference(a, b)["possibleRounding"])
+
+    def test_bad_label(self):
+        ir = l.load(EX/"adaptive.llq")
+        broken = qir.render(ir).replace("label %b4,", "label %missing,", 1)
+        with self.assertRaisesRegex(Error, r"file.ll:\d+: missing QIR label %missing.*%b4"):
+            qir.parse(broken, filename="file.ll")
+
+
+class NativeComparison(unittest.TestCase):
+    def test_jit_branches(self):
+        ir = l.load(EX/"adaptive.llq")
+        for draws, expected in CASES:
+            report = Debugger(ir, draws).compare(passes=[], jit=True)
+            self.assertTrue(report["matches"], report["first"])
+            jit = report["stages"][0]["jit"]
+            self.assertEqual(word(jit["result"]), expected)
+            self.assertEqual([e["wire"] for e in jit["events"] if e["kind"] == "measure"],
+                             [0, 1, 3] if expected == "000" else [0, 1, 2, 3])
+            self.assertNotIn("events", l.run(ir, draws, jit=True))
+        self.assertNotIn("llvqm_enter", qir.render(ir))
+
+    def test_jit_reset_and_jump(self):
+        ir = flow(1, [block([op("measure", 0)], [0]), block([op("x", 0), op("reset", 0)], test=-2)], 1)
+        report = Debugger(ir, [.6, .3]).compare(passes=[], jit=True)
+        self.assertTrue(report["matches"], report["first"])
+        rows = report["stages"][0]["jit"]["events"]
+        self.assertEqual([e["kind"] for e in rows], ["reset", "jump", "measure", "return"])
+        self.assertEqual([e["draws"] for e in rows], [0, 1, 1, 2])
+
+    def test_cli_replay(self):
+        ir = l.load(EX/"adaptive.llq")
+        with tempfile.TemporaryDirectory() as directory:
+            samples = Path(directory)/"samples.txt"
+            header = f'{ir["qubits"]} {qir.slots(ir)} {len(CASES)}\n'
+            samples.write_text(header + "".join(f'{len(r)} {" ".join(map(str, r))}\n' for r, _ in CASES))
+            args = ("run", EX/"adaptive.llq", "--samples-file", samples, "--json", "--jit")
+            result = launch(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([word(json.loads(row)) for row in result.stdout.splitlines()],
+                             [expected for _, expected in CASES])
+            samples.write_text(header+"2 0.25\n")
+            self.assertNotEqual(launch(*args).returncode, 0)
+
+    def test_cli_diff(self):
+        result = launch("debug", EX/"rotations.llq", "--bind", "theta=pi/3",
+                        "--samples", ".5", "--diff", "--jit", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)["comparison"]
+        self.assertTrue(report["matches"])
+        self.assertTrue(all("jit" in row for row in report["stages"]))
+        self.assertEqual([p["line"] for p in report["stages"][-1]["changes"][0]["originals"]], [6, 7])

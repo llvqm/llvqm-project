@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import load, run, export, trace, replay
-from llvqm.core import PASSES, run_shots
+from llvqm.core import PASSES, run_samples, run_shots
 
 
 def build_command(argv):
@@ -74,7 +74,7 @@ def recheck_command(argv):
 
 
 def debug_command(argv):
-    from llvqm.debug import Debugger, KINDS, describe
+    from llvqm.debug import Debugger, KINDS, describe, describe_comparison
     p = argparse.ArgumentParser(prog="llvqm debug",
                                 description="Replay a local circuit and inspect a pre-instruction state.")
     p.add_argument("input")
@@ -93,6 +93,11 @@ def debug_command(argv):
     p.add_argument("--max-qubits", type=int, default=20)
     p.add_argument("--max-amplitudes", type=int, default=256)
     p.add_argument("--offset", type=int, default=0, help="first amplitude index")
+    p.add_argument("--diff", action="store_true", help="compare every optimization stage")
+    p.add_argument("--passes", default=",".join(PASSES), help="comma-separated optimization passes")
+    p.add_argument("--jit", action="store_true", help="compare Lean and the local ORC path at each stage")
+    p.add_argument("--against", type=Path, action="append", default=[],
+                   help="append a comparison file after the chosen passes (repeatable)")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     samples = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
@@ -106,8 +111,35 @@ def debug_command(argv):
     if a.back:
         session.back(a.back)
     data = session.record()
-    print(json.dumps(data, allow_nan=False) if a.json else describe(data))
-    return 0
+    if a.diff or a.jit or a.against:
+        data["comparison"] = session.compare(passes=a.passes.split(",") if a.passes else (),
+                                             stages=[(str(p), p) for p in a.against], jit=a.jit)
+    if a.json:
+        print(json.dumps(data, allow_nan=False))
+    elif "comparison" in data:
+        print(describe_comparison(data["comparison"]))
+    else:
+        print(describe(data))
+    return int("comparison" in data and not data["comparison"]["matches"])
+
+
+def _sample_rows(path, ir):
+    """Read the plain-text input accepted by the local ORC driver."""
+    from llvqm.qir import slots
+    with path.open(encoding="utf-8") as stream:
+        header = stream.readline().split()
+        if len(header) != 3:
+            raise ValueError("expected header: qubits result-slots shot-count")
+        qubits, results, count = map(int, header)
+        if qubits != ir["qubits"] or results != slots(ir) or count < 1:
+            raise ValueError("sample header does not match the input circuit")
+        for index in range(count):
+            row = stream.readline().split()
+            if not row or int(row[0]) != len(row)-1:
+                raise ValueError(f"sample row {index+1} has an invalid draw count")
+            yield list(map(float, row[1:]))
+        if any(line.strip() for line in stream):
+            raise ValueError("extra sample rows")
 
 
 def main():
@@ -136,11 +168,14 @@ def main():
     p.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
     p.add_argument("--seed", type=int)
     p.add_argument("--samples", help="comma-separated reproducible samples for a single shot")
+    p.add_argument("--samples-file", type=Path, help="ORC header and one draw row per shot")
     p.add_argument("--shots", type=int, default=1)
     p.add_argument("--jit", action="store_true")
     p.add_argument("--json", action="store_true")
     p.add_argument("--max-qubits", type=int, default=20)
     a = p.parse_args()
+    if a.samples_file and (a.command != "run" or a.shots != 1 or a.samples is not None or a.seed is not None):
+        p.error("--samples-file requires run without --samples, --shots or --seed")
     if a.command == "run":
         if a.shots < 1:
             p.error("--shots must be positive")
@@ -167,7 +202,10 @@ def main():
         return 0
     if a.command == "run":
         options = dict(bindings=bindings, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
-        if a.shots == 1:
+        if a.samples_file:
+            results = run_samples(ir, _sample_rows(a.samples_file, ir), bindings=bindings,
+                                  jit=a.jit, max_qubits=a.max_qubits)
+        elif a.shots == 1:
             samples = list(map(float, a.samples.split(","))) if a.samples is not None else None
             results = [run(ir, samples, **options)]
         else:

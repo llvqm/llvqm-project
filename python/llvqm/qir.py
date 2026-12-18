@@ -196,6 +196,16 @@ def parse(text, *, locations=None, filename="<QIR>"):
     aliases = {v: k for k, v in ALIASES.items()}
     from collections import Counter
     incoming = Counter(re.findall(r"label %([\w.]+)", body))
+    entry = next(iter(table))
+    for label, chunk in table.items():
+        if not chunk:
+            continue
+        for target in re.findall(r"label %([\w.]+)", chunk[-1]):
+            if target in table:
+                continue
+            unused = [n for n in table if n != entry and not incoming[n]]
+            hint = f". Check the unreferenced block %{unused[0]}" if len(unused) == 1 else ""
+            raise Error(f"{filename}:{numbers[label][-1]}: missing QIR label %{target}{hint}")
 
     def build(start, active):
         if start in seen:
@@ -311,7 +321,7 @@ def parse(text, *, locations=None, filename="<QIR>"):
         seen[start] = idx
         return idx
 
-    build(next(iter(table)), set())
+    build(entry, set())
     if reachable != table.keys():
         raise Error("unreachable QIR block")
     blocks = _resolve_results(blocks, rename=len(writes) != len(set(writes)))
@@ -469,7 +479,14 @@ define i32 @llvqm_batch() {
 """
 
 
-def execute_batches(ir, batches, max_qubits):
+def _instrument(text):
+    """Only called on freshly generated and verified QIR for the local runtime."""
+    def enter(match):
+        return match[0] + f"\n  call void @llvqm_enter(i64 {match[1]})"
+    return re.sub(r"^b(\d+):$", enter, text, flags=re.M) + "\ndeclare void @llvqm_enter(i64)\n"
+
+
+def execute_batches(ir, batches, max_qubits, *, observe=False):
     if ir["qubits"] > min(24, max_qubits) or slots(ir) > 1000000:
         raise Error("qJIT capacity exceeded")
     # User LLVM text is never executed: re-emit from the validated flow.
@@ -477,10 +494,12 @@ def execute_batches(ir, batches, max_qubits):
     verify_generated(ir, qir)
     with tempfile.TemporaryDirectory() as d:
         module = Path(d) / "run.ll"
-        module.write_text(qir + _DRIVER)
+        module.write_text((_instrument(qir) if observe else qir) + _DRIVER)
         lib = Path(d) / "runtime.so"
         runtime = Path(d) / "runtime.c"
         code = (ROOT / "native/runtime.c").read_text()
+        if observe:
+            code = "#define LLVQM_OBSERVE 1\n" + code
         for n in {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}:
             params = ", ".join(f"Handle a{j}" for j in range(n))
             code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
@@ -502,6 +521,44 @@ def execute_batches(ir, batches, max_qubits):
                 if len(result["bits"]) != width(ir):
                     raise Error("qJIT result width mismatch")
                 yield result
+
+
+def observe(ir, draws, max_qubits=20):
+    """Collect measurement and branch events on one actual regenerated ORC path."""
+    shot, = execute_batches(ir, [[draws]], max_qubits, observe=True)
+    raw = shot.pop("events")
+    events, path = [], []
+    for row in raw:
+        if row["kind"] == "enter":
+            if path:
+                last = path[-1]
+                previous = ir["blocks"][last]
+                if previous["test"] == -2:
+                    events.append(dict(kind="jump", block=last, instruction=len(previous["ops"]),
+                                       draws=row["draws"], next=row["block"]))
+                elif not events or events[-1]["kind"] != "branch" or events[-1]["block"] != last:
+                    raise Error("qJIT entered a block without a branch")
+                else:
+                    events[-1]["next"] = row["block"]
+            path.append(row["block"])
+            b = ir["blocks"][path[-1]]
+            positions = iter(i for i, op in enumerate(b["ops"]) if op["name"] in ("measure", "reset"))
+        else:
+            if not path:
+                raise Error("qJIT missing entry block")
+            if row["kind"] == "branch":
+                index = len(b["ops"])
+            else:
+                index = next(positions, None)
+                if index is None:
+                    raise Error("qJIT unexpected observation")
+            events.append(dict(row, block=path[-1], instruction=index))
+    if not path or ir["blocks"][path[-1]]["test"] != -1:
+        raise Error("qJIT missing terminal block")
+    events.append(dict(kind="return", block=path[-1], instruction=len(b["ops"]),
+                       draws=shot["draws"], bits=shot["bits"]))
+    shot["path"] = path
+    return dict(result=shot, events=events)
 
 
 def execute(ir, draws, max_qubits):

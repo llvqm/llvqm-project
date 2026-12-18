@@ -14,6 +14,17 @@ static size_t size, width, slots, draws, available, measured, written, outputs;
 static Z *state;
 static size_t *order;
 static unsigned char *results, *bits;
+static const char *boolean(bool x) {return x ? "true" : "false";}
+
+#ifdef LLVQM_OBSERVE
+/* Local diagnostic sessions only. Entry probes follow the actual ORC edges. */
+static size_t observations;
+static const char *separator(void) {return observations++ ? "," : "";}
+void llvqm_enter(uint64_t block) {
+    printf("%s{\"kind\":\"enter\",\"block\":%zu,\"draws\":%zu}",
+           separator(), (size_t)block, draws);
+}
+#endif
 
 static void fail(const char *s) { fprintf(stderr, "qJIT: %s\n", s); exit(2); }
 static size_t mask(Handle q) {
@@ -31,6 +42,10 @@ void __quantum__rt__initialize(Handle unused) {
     memset(state, 0, size * sizeof(Z));
     memset(results, 0, slots);
     state[0] = 1;
+#ifdef LLVQM_OBSERVE
+    observations = 0;
+    printf("{\"events\":[");
+#endif
 }
 static void matrix(Handle q, size_t ctrl, Z a, Z b, Z c, Z d) {
     const size_t bit = mask(q);
@@ -91,7 +106,7 @@ void G(u3)(double t,double p,double l,Handle q) {
 void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {
     u(t,p,l,cexp(I*g),mask(w),q);
 }
-static bool measure(Handle q) {
+static bool measure(Handle q, Handle r, bool reset) {
     double sample;
     if (draws >= available || scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1))
         fail("invalid draw");
@@ -101,22 +116,37 @@ static bool measure(Handle q) {
     for (size_t j=0; j<size; ++j) p[!!(j & bit)] += creal(state[j]*conj(state[j]));
     bool one = sample * (p[0]+p[1]) < p[1];
     if (!(p[one]>0)) fail("zero state");
+#ifdef LLVQM_OBSERVE
+    printf("%s{\"kind\":\"%s\",\"draws\":%zu,\"wire\":%zu,\"bit\":%s,"
+           "\"p1\":%.17g,\"sample\":%.17g,\"slot\":",
+           separator(), reset ? "reset" : "measure", draws-1, (size_t)(uintptr_t)q,
+           boolean(one), p[1]/(p[0]+p[1]), sample);
+    if (reset) printf("null}");
+    else printf("%zu}", slot(r));
+#else
+    (void)r;
+    (void)reset;
+#endif
     double factor = 1/sqrt(p[one]);
     for (size_t j=0; j<size; ++j) state[j] = (!!(j & bit) == one) ? state[j]*factor : 0;
     return one;
 }
-static const char *boolean(bool x) {return x ? "true" : "false";}
 void G(mz)(Handle q,Handle r) {
     size_t i = slot(r);
-    bool b = measure(q);
+    bool b = measure(q,r,false);
     results[i] = 1+b;
     if (measured >= slots) fail("too many measurements");
     order[measured++] = i;
 }
-void G(reset)(Handle q) {if(measure(q)) G(x)(q);}
+void G(reset)(Handle q) {if(measure(q,NULL,true)) G(x)(q);}
 bool __quantum__rt__read_result(Handle r) {
     unsigned value=results[slot(r)];
     if (!value) fail("uninitialized read");
+#ifdef LLVQM_OBSERVE
+    /* The generated entry allocates the output array before reading outputs. */
+    if (!bits) printf("%s{\"kind\":\"branch\",\"slot\":%zu,\"bit\":%s,\"draws\":%zu}",
+                      separator(), slot(r), boolean(value==2), draws);
+#endif
     return value==2;
 }
 void __quantum__rt__array_record_output(int64_t n,Handle label) {
@@ -142,7 +172,12 @@ static void finish(void) {
         double unused;
         if (scanf("%lf", &unused) != 1) fail("missing draw");
     }
-    printf("{\"measurements\":[");
+#ifdef LLVQM_OBSERVE
+    printf("],");
+#else
+    printf("{");
+#endif
+    printf("\"measurements\":[");
     for (size_t i = 0; i < measured; ++i) {
         size_t r = order[i];
         printf("%s[%zu,%s]", i ? "," : "", r, boolean(results[r] == 2));

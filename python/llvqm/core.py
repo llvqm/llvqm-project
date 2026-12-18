@@ -143,8 +143,8 @@ def _stages(pipeline):
             yield list(names)
 
 
-def trace(ir, pipeline, *, timings=None):
-    records = []
+def trace_steps(ir, pipeline, *, timings=None):
+    """Yield each kernel result together with its reproducible rewrite record."""
     for stage in _stages(pipeline):
         if timings is not None:
             start = perf_counter_ns()
@@ -164,9 +164,15 @@ def trace(ir, pipeline, *, timings=None):
                 end += 1
             changes.append(dict(block=index, start=start, original=a[start:len(a)-end],
                                 replacement=b[start:len(b)-end]))
-        records.append({"pass": stage[0] if len(stage) == 1 else stage,
-                        "before": digest(ir), "after": digest(result), "changes": changes})
+        yield result, {"pass": stage[0] if len(stage) == 1 else stage,
+                       "before": digest(ir), "after": digest(result), "changes": changes}
         ir = result
+
+
+def trace(ir, pipeline, *, timings=None):
+    records = []
+    for ir, record in trace_steps(ir, pipeline, timings=timings):
+        records.append(record)
     return ir, records
 
 
@@ -203,27 +209,35 @@ def run(ir, samples=None, *, bindings=(), seed=None, jit=False, max_qubits=20):
     return kernel(ir, "run", samples=draws, bindings=bindings, maxQubits=max_qubits)
 
 
-def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
-    """Bound transport memory even for circuits with many possible paths."""
-    if shots < 1:
-        raise Error("shots must be positive")
-    count = _draw_count(ir)
-    batch_size = max(1, min(1024, 262144 // max(count, width(ir), 1)))
+def run_samples(ir, rows, *, bindings=(), jit=False, max_qubits=20):
+    """Execute explicit sample rows in bounded batches with one lowering."""
+    from itertools import islice
+    rows = iter(rows)
+    batch_size = max(1, min(1024, 262144 // max(_draw_count(ir), width(ir), 1)))
 
     def batches():
-        for start in range(0, shots, batch_size):
-            rows = []
-            for i in range(start, min(start + batch_size, shots)):
-                rng = random.Random(None if seed is None else seed + i)
-                rows.append([rng.random() for _ in range(count)])
-            yield rows
+        while chunk := list(islice(rows, batch_size)):
+            yield [samples_for(ir, row) for row in chunk]
 
     if jit:
         from .qir import execute_batches
         yield from execute_batches(kernel(ir, "lower", bindings=bindings), batches(), max_qubits)
     else:
-        for rows in batches():
-            yield from kernel(ir, "runMany", shots=rows, bindings=bindings, maxQubits=max_qubits)
+        for shots in batches():
+            yield from kernel(ir, "runMany", shots=shots, bindings=bindings, maxQubits=max_qubits)
+
+
+def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
+    """Bound transport memory even for circuits with many possible paths."""
+    if shots < 1:
+        raise Error("shots must be positive")
+    count = _draw_count(ir)
+    def samples():
+        for i in range(shots):
+            rng = random.Random(None if seed is None else seed + i)
+            yield [rng.random() for _ in range(count)]
+
+    yield from run_samples(ir, samples(), bindings=bindings, jit=jit, max_qubits=max_qubits)
 
 
 def load(path, entry=None, fmt=None, paths=(), *, locations=None):
