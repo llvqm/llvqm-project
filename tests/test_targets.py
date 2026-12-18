@@ -21,6 +21,29 @@ def all_gates():
 
 
 class Targets(unittest.TestCase):
+    def test_reserved_parameters(self):
+        from qiskit import qasm3
+
+        params = ["x", "rz", "U", "input", "float", "measure", "tau", "τ", "CX", "u3",
+                  "true", "im", "llvqm_param_0", "q", "x2", "theta"]
+        expr = "-x+2*rz/3+" + "+".join(params[2:]) + "+pi/4"
+        ir = flow(1, [block([op("x", 0), op("rz", 0, angles=[expr]),
+                             op("measure", 0)], [0])], 1, params=params)
+        for consumer in ("ibm-composer-v1", "standard"):
+            source = l.export(ir, "qasm", consumer=consumer)
+            self.assertIn(b"// llvqm.params ", source)
+            self.assertEqual(l.kernel(read(source, "qasm")), ir)
+            if consumer == "ibm-composer-v1":
+                names = {p.name for p in qasm3.loads(source.decode()).parameters}
+                self.assertEqual(len(names), len(params))
+                self.assertTrue(set(params[-4:]) <= names)
+                stripped = b"\n".join(s for s in source.splitlines() if not s.startswith(b"//"))
+                self.assertEqual(set(l.kernel(read(stripped, "qasm"))["params"]), names)
+        for damaged in [source.replace(b'"x"', b'"rz"'), source.replace(b'"x"', b'"x+pi"'),
+                        source.replace(b'"x"', b'42'), source.replace(b'"x"', b'"pi"')]:
+            with self.assertRaisesRegex(l.Error, "parameter metadata"):
+                read(damaged, "qasm")
+
     def test_qasm_pi_in_parameter_names(self):
         from qiskit import qasm3
 
@@ -75,6 +98,19 @@ class Targets(unittest.TestCase):
             with self.subTest(angles=angles):
                 ir = flow(1, [block([op("u3", 0, angles=map(str, angles))])], 0)
                 self.assert_u_matrix(ir, cmath.exp(1j*phase) * UGate(*angles).to_matrix())
+
+    def test_u3_phase_convention(self):
+        import numpy as np
+        from qiskit import qasm3
+        from qiskit.quantum_info import Operator
+
+        # The two gates give identical probabilities but different matrices.
+        for gate, factor in [("U", 1), ("u3", -1j)]:
+            ir = flow(1, [block([op(gate, 0, angles=["pi", "0", "0"])])], 0)
+            expected = factor * np.array([[0, -1], [1, 0]])
+            self.assert_u_matrix(ir, expected)
+            target = qasm3.loads(l.export(ir, "qasm", target=TARGET).decode())
+            np.testing.assert_allclose(Operator(target).data, expected, atol=1e-12, rtol=0)
 
     def test_qasm_parameter_names_with_direct_measurement(self):
         from qiskit import qasm3

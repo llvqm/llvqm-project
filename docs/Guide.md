@@ -121,7 +121,9 @@ LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from 
 
 ### OpenQASM and device checks
 
-OpenQASM export preserves symbolic angle parameter names. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct parameters.
+OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
+
+In LLVQM IR, `U(θ,φ,λ) = P(φ) Ry(θ) P(λ)` and `u3(θ,φ,λ) = exp(−i(θ+φ+λ)/2) U(θ,φ,λ)`. LLVQM retains this phase for compatibility with existing circuits. For example, `u3(π,0,0) = −i U(π,0,0)`. The extra factor leaves standalone measurement probabilities unchanged and becomes a relative phase under control. Use `U` for the Qiskit `UGate` matrix. These conventions describe LLVQM operations. The importer interprets OpenQASM gates according to their source definitions.
 
 LLVQM exports `U`, `u3`, and `cu` as sequences of rotations and phase gates. For `u3`, the Z rotations include the phase contributions from φ and λ. A final `rz(θ)` followed by `p(-θ)` supplies the global phase exp(−iθ/2). This keeps the three angles separate even when a reader combines global phase instructions.
 
