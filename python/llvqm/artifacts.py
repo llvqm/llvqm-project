@@ -174,6 +174,7 @@ class Codec:
     expected: Callable
     read: Callable
     check: Callable
+    readout: Callable | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +188,7 @@ class Verified:
     size: int
     rounding: tuple
     checks: dict
+    readout: dict | None
 
     def report(self):
         data = {key: copy.deepcopy(value) for key, value in vars(self).items() if key != "path"}
@@ -209,7 +211,10 @@ def verify(program, codec, data):
             raise Error(f"{key} constraint violation")
         if result != "checked":
             raise UnknownCapability(f"{key} unverified")
-    return dict(device=codec.device, revision=program["revision"], targetHash=digest(program),
+    readout = codec.readout(copy.deepcopy(program)) if codec.readout else None
+    if codec.readout and (not isinstance(readout, dict) or not readout):
+        raise UnknownCapability("missing readout projection")
+    return dict(readout=readout, device=codec.device, revision=program["revision"], targetHash=digest(program),
                 readbackHash=digest(actual), sha256=sha256(data), size=len(data),
                 rounding=tuple(rounding.entries), checks={**checks, "readback": "checked"})
 
@@ -254,12 +259,15 @@ class Artifacts:
             os.fsync(file.fileno())
             path = Path(file.name)
         receipt = Verified(path, **verify(program, codec, path.read_bytes()))
-        self._accepted[path] = receipt
+        self._accepted[path] = receipt, digest(receipt.report())
         return receipt
 
     def publish(self, receipt, filename):
-        if self._accepted.get(receipt.path) is not receipt:
+        saved, signature = self._accepted.get(receipt.path, (None, None))
+        if saved is not receipt:
             raise Error("stale or foreign artifact receipt")
+        if digest(receipt.report()) != signature:
+            raise Error("artifact receipt changed after verification")
         if not filename or Path(filename).name != filename or filename in (".", ".."):
             raise Error("expected a single artifact file name")
         if Path(filename).suffix != receipt.path.suffix:

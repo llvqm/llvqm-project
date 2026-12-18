@@ -287,4 +287,4 @@ def check(data, observed):
     return dict(openqasm="checked", isa="checked", control="checked")
 
 
-CODEC = Codec("kingston", ".qasm", write, expected, read, check)
+CODEC = Codec("kingston", ".qasm", write, expected, read, check, readout)
