@@ -139,6 +139,8 @@ Use `check-isa` to check physical wires such as `$0` against device constraints.
 
 A QPY file must contain one Qiskit circuit with all parameters bound. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
 
+For QPY export, LLVQM decomposes `U`, `u3`, and `cu` into phase gates and Y rotations. Each of the three angles in `u3` contributes a separate global phase of minus half that angle. This keeps small rotations intact and avoids overflow when the sum of finite angles exceeds the binary64 range. Import preserves the exact binary64 value of each QPY angle.
+
 LLVQM stores output names and widths in QASM and QIR comments or QPY metadata. If another tool strips that information, the public bits remain available, but the original register names and boundaries may be lost.
 
 ## Python and pass ordering

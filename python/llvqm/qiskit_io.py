@@ -103,6 +103,7 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
 
 def dump_qpy(ir):
     from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, qpy
+    from qiskit.circuit.library import GlobalPhaseGate
     q = QuantumRegister(ir["qubits"], "q")
     qc = QuantumCircuit(q)
     memory, out = [], []
@@ -126,12 +127,22 @@ def dump_qpy(ir):
             if name == "measure":
                 qc.measure(wires[0], memory[op["slot"]])
             elif name == "gphase":
-                from qiskit.circuit.library import GlobalPhaseGate
                 qc.append(GlobalPhaseGate(angles[0]), [])
-            elif name == "u3":
-                from qiskit.circuit.library import GlobalPhaseGate
-                qc.append(GlobalPhaseGate(-sum(angles)/2), [])
-                qc.u(*angles, *wires)
+            elif name in ("U", "u3", "cu"):
+                # Keep phases separate even inside the gate. Qiskit's U matrix
+                # adds phi and lambda, which can overflow or lose a rotation.
+                theta, phi, lam = angles[:3]
+                if name == "u3":
+                    for angle in angles:
+                        qc.append(GlobalPhaseGate(-angle/2), [])
+                if name == "cu":
+                    qc.p(angles[3], wires[0])
+                    phase, rotate = qc.cp, qc.cry
+                else:
+                    phase, rotate = qc.p, qc.ry
+                phase(lam, *wires)
+                rotate(theta, *wires)
+                phase(phi, *wires)
             else:
                 getattr(qc, name.lower())(*angles, *wires)
         if b["test"] == -2:

@@ -170,6 +170,45 @@ class Targets(unittest.TestCase):
                 np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data,
                                            atol=1e-12, rtol=0)
 
+    def test_qpy_u3_phase_overflow(self):
+        from qiskit import qpy
+
+        large = 2**1023
+        gate = op("u3", 0, angles=[str(large), str(large), "1"])
+        data = l.export(flow(1, [block([gate])], 0), "qpy")
+        circuit, = qpy.load(io.BytesIO(data))
+        phases = [row.operation.params[0] for row in circuit.data
+                  if row.operation.name == "global_phase"]
+        self.assertEqual(phases, [-large/2, -large/2, -.5])
+        restored = l.kernel(read(data, "qpy"), "lower")
+        self.assertEqual([float(g["angles"][0]) for g in restored["blocks"][0]["ops"]
+                          if g["name"] == "gphase"], phases)
+
+    def test_qpy_large_u_matrices(self):
+        import cmath
+        import numpy as np
+        from qiskit import qpy
+        from qiskit.quantum_info import Operator
+
+        for phi, lam in [(10**16, 1), (2**1023, 2**1023)]:
+            phase = cmath.exp(1j*phi) * cmath.exp(1j*lam)
+            factor = cmath.exp(-.5j*phi) * cmath.exp(-.5j*lam)
+            gamma = cmath.exp(.25j)
+            for name, diagonal in [("U", [1, phase]), ("u3", [factor, factor*phase]),
+                                   ("cu", [1, gamma, 1, gamma*phase])]:
+                with self.subTest(name=name, phi=phi, lam=lam):
+                    angles = ["0", str(phi), str(lam)]
+                    if name == "cu":
+                        angles.append("1/4")
+                    n = 2 if name == "cu" else 1
+                    gate = op(name, *range(n), angles=angles)
+                    data = l.export(flow(n, [block([gate])], 0), "qpy")
+                    restored = l.export(read(data, "qpy"), "qpy")
+                    for payload in (data, restored):
+                        circuit, = qpy.load(io.BytesIO(payload))
+                        np.testing.assert_allclose(Operator(circuit).data, np.diag(diagonal),
+                                                   atol=1e-12, rtol=0)
+
     def test_qpy_missing_metadata(self):
         from qiskit import qpy
         qc, = qpy.load(io.BytesIO(l.export(all_gates(),"qpy")))

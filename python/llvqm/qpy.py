@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import math
+from decimal import Decimal
 from .core import Error
 
 
@@ -38,7 +39,9 @@ def decode(data, private, public):
         x = float(val)
         if not math.isfinite(x):
             raise Error("nonfinite QPY angle")
-        return repr(x)
+        # The intermediate parser treats decimal text as an exact rational.
+        # A rounded decimal can change the phase before reduction modulo 2π.
+        return format(Decimal.from_float(x), "f")
 
     def visit(qc, qs, cs):
         if qc.global_phase:

@@ -34,7 +34,8 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | --- | --- |
 | Static OpenQASM expansion | [Target tests](../tests/test_targets.py) exercise finite loops, constants, gate definitions, `inv`, `pow`, `ctrl`, `negctrl`, initialization by measurement, and bit copies. Runtime classical arithmetic, timing, calibration, and `switch` are outside the supported subset. |
 | Physical ISA checks and IBM gate decomposition | [ISA](../LLVQM/ISA.lean) and [PiSign](../proofs/LLVQMProofs/PiSign.lean) cover physical constraints and angle comparisons. The `Controlled`, `ControlledPhase`, `Toffoli`, and `Period` modules cover gate decompositions and angle periods. The checker reproduced six violations in the 60 instructions of the legacy `qft4-cp.qasm` example. Logical decomposition and physical placement are checked separately. |
-| Qiskit | The QPY reader handles nested conditions, reuse of measurement results, and classical stores. `test_qpy_u2_phase` compares the full matrices before and after a QPY round trip to check the global phase of Qiskit's `U2Gate`. Aer produced `000`, `100`, and `111` over 120 shots. The compiler turns DSL conditions involving multiple bits into a sequence of single-bit tests. |
+| Qiskit | The QPY reader handles nested conditions, reuse of measurement results, and classical stores. Aer produced `000`, `100`, and `111` over 120 shots. The compiler turns DSL conditions involving multiple bits into a sequence of single-bit tests. |
+| QPY phases | `test_qpy_u2_phase` and `test_qpy_large_u_matrices` compare full matrices, including global phase, across QPY round trips. `test_qpy_u3_phase_overflow` checks that all three phase contributions survive export and import when two angles are each 2¹⁰²³ radians. |
 | Native gate arithmetic | `test_large_u_phases` checks that qJIT and Lean agree for `U`, `u3`, and `cu` when adding the angles in binary64 would lose a one-radian rotation. `test_u3_phase_overflow` covers two finite angles whose sum would overflow. |
 | LLVM | LLVQM imports a subset of QIR with constant resource handles and runs regenerated code through ORC. Tests check that branches and recorded outputs retain the value read before a result address is overwritten. They also check that the importer rejects reads before the first measurement. `test_qir_shared_successors` counts comparisons at a shared return block. `test_qir_reject_changed_successors` checks that verification catches swapped branches and changed gates. The legacy `bell.ll` and `feedback.ll` examples ran successfully. |
 | Pass ordering and rule discovery | The Gymnasium environment supports seeded runs. The corpus tools count adjacent instruction pairs and record input hashes and instruction changes for replay. Small seeded runs were tested. A user-supplied rule still needs an operator proof after structural validation. |
@@ -51,7 +52,7 @@ A second run used the source archive extracted into a separate directory. Both t
 | Proof project build | Passed |
 | Axiom dependencies of 18 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
 | Python core | 14 tests passed |
-| OpenQASM, Qiskit, and the optimization environment | 16 tests passed |
+| OpenQASM, Qiskit, and the optimization environment | 18 tests passed |
 | QIR and native execution | 13 tests passed |
 | Typed linking and qJIT | Returned `#v[true, true, false]` |
 
