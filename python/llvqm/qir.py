@@ -363,6 +363,25 @@ def llvm_run(args, text=""):
     return invoke(args, text, env)
 
 
+def assemble(text):
+    """Return the bytes produced by LLVM without linking the local runtime."""
+    with tempfile.TemporaryDirectory() as directory:
+        file = Path(directory) / "program.bc"
+        llvm_run([llvm("llvm-as"), "-o", str(file), "-"], text)
+        return file.read_bytes()
+
+
+def disassemble(data):
+    """Only inspect bitcode. Never execute imported bytes."""
+    if not data.startswith(b"BC\xc0\xde"):
+        raise Error("expected LLVM bitcode")
+    with tempfile.TemporaryDirectory() as directory:
+        file = Path(directory) / "program.bc"
+        file.write_bytes(data)
+        llvm_run([llvm("opt"), "-passes=verify", "-disable-output", str(file)])
+        return llvm_run([llvm("llvm-dis"), str(file), "-o", "-"])
+
+
 def verify_generated(ir, text):
     if render(ir) != text:
         raise Error("QIR changed after generation")

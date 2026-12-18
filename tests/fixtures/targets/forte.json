@@ -1,0 +1,8 @@
+{
+  "qubits": 2,
+  "gateset": "native",
+  "circuit": [
+    {"gate": "gpi", "phase": 0, "target": 0},
+    {"gate": "zz", "angle": 0.25, "targets": [0, 1]}
+  ]
+}

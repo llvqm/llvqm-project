@@ -3,3 +3,8 @@ Copyright 2026 LLVQM Project Contributors
 
 Licensed under the Apache License, Version 2.0. See LICENSE.
 Mathematical and numerical components adapted from LLVQM (see source notices).
+
+profiles/kingston.json includes the CZ operand pairs from IBM's Qiskit IBM
+Runtime fake backend configuration (Apache License 2.0). LLVQM extracts the
+ordered pairs and supplies its own offline constraints and profile schema.
+The source revision is recorded in that file.
