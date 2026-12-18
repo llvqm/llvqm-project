@@ -3,6 +3,7 @@ import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Target.Kingston
 import LLVQM.Target.Forte
+import LLVQM.Target.H2
 
 open LLVQM
 
@@ -110,7 +111,16 @@ private def testForte : IO Unit := do
   discard <| IO.ofExcept (Target.Native.onData ctx (Target.Phase.pi (1/4)))
   requireTest (!(Target.Native.onData ctx (Target.Phase.pi (1/8))).isOk) "no extra data wire"
 
+private def testH2 : IO Unit := do
+  for alt in [true,false] do
+    let b := Target.H2.backend alt
+    discard <| IO.ofExcept (Target.Native.raw b 2 [⟨"sx",[0],[],0⟩,⟨"swap",[1,0],[],0⟩])
+    requireTest (!(b.expand ⟨"unknown",[0],[],0⟩).isOk) "unknown H2 operation"
+    for i in [:16] do
+      discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 8)))
+
 def main : IO Unit := do
+  testH2
   testForte
   testPhysical
   testPlacement

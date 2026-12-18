@@ -89,3 +89,21 @@ operands and constants to the source slots for every physical bit string.
 The host decoder takes either a wire-order string or a decimal histogram
 key, with an explicit choice of encoding. Neither an idle wire nor the
 phase wire contributes a public bit.
+
+## Quantinuum H2-1
+
+The H2 backend emits [QIR 2.0](../profiles/README.md) with static qubit and
+result handles, an adaptive entry point and one final return. The local
+JIT and its runtime helpers are separate. The backend lowers SX to H, S, H
+and SWAP to three directed CNOTs. Converting P to Rz incurs a scalar that
+is accounted for before a barrier, measurement, reset or block boundary.
+
+[Result allocation](../proofs/LLVQMProofs/H2.lean) gives every measurement
+definition a fresh dense address. The table maps each physical result back
+to its original slot. A QIR input can read a value and reuse its old address
+before branching. The importer makes these definitions distinct and H2
+preserves the earlier read. Each exit records its own array with unique
+labels in public order, including repeated bits and constants. The proof
+tracks writes, branch choices, shared successors and the output projection
+for every path. Tests also run the pinned Quantinuum validator on bitcode.
+This validation is offline and does not submit a job.
