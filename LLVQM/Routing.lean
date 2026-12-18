@@ -1,0 +1,176 @@
+import LLVQM.Placement
+import LLVQM.Optimize
+
+/-! Checked routing. A proposal may insert physical exchanges before an
+operation. It cannot change an operation, a result address or a branch. -/
+namespace LLVQM.Routing
+open Lean Placement
+
+structure Edge where
+  a : Nat
+  b : Nat
+  deriving FromJson, ToJson, DecidableEq, Repr
+
+def Edge.flip (e : Edge) (i : Nat) : Nat :=
+  if i = e.a then e.b else if i = e.b then e.a else i
+
+def Edge.move (e : Edge) (layout : List Nat) := layout.map e.flip
+
+structure Hint where
+  moves : List Edge
+  keep : Bool
+  deriving FromJson, ToJson, Repr, Inhabited
+
+structure Graph where
+  capacity : Nat
+  /-- No graph means unknown. An explicitly empty graph is disconnected. -/
+  edges : Option (List (List Nat))
+  allToAll : Bool
+  deriving FromJson, ToJson
+
+def Graph.link (g : Graph) (a b : Nat) : Bool :=
+  a < g.capacity && b < g.capacity && a != b &&
+    (g.allToAll || (g.edges.getD []).contains [a,b])
+
+inductive Event where
+  | exchange (edge : Edge)
+  | execute (op : Op)
+  deriving Repr, ToJson
+
+structure Mark where
+  source : Nat
+  event : Event
+  deriving Repr, ToJson
+
+def Mark.emit (m : Mark) : Op :=
+  match m.event with
+  | .exchange e => ⟨"swap", [e.a,e.b], [], 0⟩
+  | .execute op => op
+
+def Mark.supported (g : Graph) (labels : List Nat) (m : Mark) : Bool :=
+  match m.event with
+  | .exchange e =>
+    labels.contains e.a && labels.contains e.b && g.link e.a e.b && g.link e.b e.a
+  | .execute op =>
+    if op.name == "barrier" then true
+    else match op.wires with
+    | [a,b] => g.link a b
+    | [] | [_] => true
+    | _ => false
+
+/-- Reconstruct the logical operations from the actual stream, applying
+a change of coordinates only for a compiler-inserted SWAP. -/
+def decode (layout : List Nat) : List Mark → List Op × List Nat
+  | [] => ([], layout)
+  | ⟨_, .exchange e⟩ :: rest => decode (e.move layout) rest
+  | ⟨_, .execute op⟩ :: rest =>
+    let (ops, final) := decode layout rest
+    (renameOp layout.idxOf op :: ops, final)
+
+def advance (layout : List Nat) (moves : List Edge) : List Nat :=
+  moves.foldl (fun l e => e.move l) layout
+
+def propose (layout : List Nat) (i : Nat) : List Op → List Hint → Result (List Mark)
+  | [], [] => .ok []
+  | op :: ops, hint :: hints => do
+    let middle := advance layout hint.moves
+    let after := if hint.keep then [] else hint.moves.reverse
+    let swaps := fun (xs : List Edge) => xs.map fun e => Mark.mk i (.exchange e)
+    let physical := renameOp (address middle) op
+    let rest ← propose (advance middle after) (i+1) ops hints
+    return swaps hint.moves ++ [⟨i,.execute physical⟩] ++ swaps after ++ rest
+  | _, _ => .error "wrong number of routing hints"
+
+structure Part where
+  trace : List Mark
+  exit : List Nat
+  deriving ToJson, Repr
+
+def lowerBlock (g : Graph) (labels : List Nat) (node : Block × List Hint) : Result Part := do
+  let trace ← propose labels 0 node.1.ops node.2
+  if !g.allToAll && g.edges.isNone then throw "unknown coupling graph"
+  unless trace.all (Mark.supported g labels) do throw "unsupported routing edge or direction"
+  let (original, final) := decode labels trace
+  unless original = node.1.ops do throw "routing changed the logical operation stream"
+  unless node.1.test = -1 ∨ final = labels do throw "inconsistent routing at join"
+  return ⟨trace, final⟩
+
+structure Routed where
+  program : Target.Program
+  parts : Array Part
+  deriving ToJson
+
+def render (p : Checked) (device revision : String) (labels : List Nat) (parts : Array Part) :
+    Target.Program :=
+  let blocks := p.flow.blocks.zipWith (fun b part => {b with ops := part.trace.map Mark.emit}) parts
+  {Target.identity p device revision with
+    placement := labels
+    flow := {p.flow with qubits := span labels, blocks}
+    origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source⟩}
+
+def route (p : Checked) (device revision : String) (labels : List Nat) (g : Graph)
+    (hints : Array (List Hint)) : Result Routed := do
+  Placement.check p.flow labels g.capacity none
+  unless hints.size = p.flow.blocks.size do throw "missing block routing hints"
+  let parts ← (p.flow.blocks.zip hints).mapM (lowerBlock g labels)
+  let program := render p device revision labels parts
+  program.flow.check
+  return ⟨program,parts⟩
+
+/-- A condition may be specialized only while the corresponding fact holds.
+No fact is carried over a new measurement into that same slot. -/
+abbrev Facts := List (Nat × Bool)
+
+def remaining (known : Facts) (ops : List Op) : Facts :=
+  known.filter fun pair => !ops.any fun op => op.name == "measure" && op.slot == pair.1
+
+def decideBranch (known : Facts) (b : Block) : Option Nat :=
+  if b.test = -2 then some b.one
+  else if b.test < 0 then none
+  else ((remaining known b.ops).lookup b.test.toNat).map fun bit => if bit then b.one else b.zero
+
+
+inductive Tree where
+  | stop
+  | done (block : Nat)
+  | next (block : Nat) (tail : Tree)
+  | branch (block slot : Nat) (one zero : Tree)
+  deriving ToJson
+
+/-- Specialize repeated tests with the value observed on this path. The
+original blocks are referenced by index and are never duplicated in the IR. -/
+def specialize (c : Flow) : Nat → Nat → Facts → Tree
+  | 0, _, _ => .stop
+  | fuel+1, i, known =>
+    let b := c.blocks[i]?.getD {}
+    let facts := remaining known b.ops
+    if b.test = -1 then .done i
+    else match decideBranch known b with
+    | some j => .next i (specialize c fuel j facts)
+    | none => .branch i b.test.toNat
+        (specialize c fuel b.one ((b.test.toNat,true) :: facts))
+        (specialize c fuel b.zero ((b.test.toNat,false) :: facts))
+
+/-- Charge only blocks reachable with these measurement facts. Propagate the
+unused budget from one arm to the other and stop on the first overflow.
+This runs before constructing any tree, leaving the proved specialization
+itself unchanged. -/
+private def budget (c : Flow) : Nat → Nat → Facts → Nat → Option Nat
+  | 0, _, _, _ | _, _, _, 0 => none
+  | fuel+1, i, known, left+1 => do
+    let b := c.blocks[i]?.getD {}
+    if b.test = -1 then return left
+    let facts := remaining known b.ops
+    match decideBranch known b with
+    | some j => budget c fuel j facts left
+    | none =>
+      let rest ← budget c fuel b.one ((b.test.toNat,true) :: facts) left
+      budget c fuel b.zero ((b.test.toNat,false) :: facts) rest
+
+def structured (p : Checked) : Result Tree := do
+  let n := p.flow.blocks.size
+  if (budget p.flow n (n-1) [] 100000).isNone then
+    throw "structured branch view exceeds 100000 block visits"
+  return specialize p.flow n (n-1) []
+
+end LLVQM.Routing

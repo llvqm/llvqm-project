@@ -5,6 +5,7 @@ import LLVQM.Target
 import LLVQM.Target.Model
 import LLVQM.Placement
 import LLVQM.Target.Phase
+import LLVQM.Routing
 import Lean
 
 open LLVQM Lean
@@ -48,6 +49,8 @@ private structure Request where
   capacity : Option Nat := none
   entries : Option (List (List Nat)) := none
   initialZero : Option Bool := none
+  graph : Option Routing.Graph := none
+  hints : Option (Array (List Routing.Hint)) := none
   deriving FromJson
 
 private def kernel (input : String) : LLVQM.Result String := do
@@ -55,6 +58,14 @@ private def kernel (input : String) : LLVQM.Result String := do
   let p ← r.flow.validate
   match r.action with
   | "check" => return p.render
+  | "structure" => return (toJson (← Routing.structured p)).compress
+  | "route" =>
+    let some labels := r.placement | throw "missing placement"
+    let some graph := r.graph | throw "missing routing graph"
+    let some hints := r.hints | throw "missing routing proposal"
+    let some device := r.device | throw "missing device"
+    let some revision := r.revision | throw "missing revision"
+    return (toJson (← Routing.route p device revision labels graph hints)).compress
   | "targetIR" =>
     let device := r.device.getD ""
     let revision := r.revision.getD ""
