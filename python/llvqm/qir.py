@@ -138,8 +138,8 @@ def pointer(arg):
 def _double_angle(literal):
     # LLVM hex doubles encode the raw bits. Decimal literals round to binary64
     # before their value enters the exact IR, just as they do in LLVM.
-    if re.fullmatch(r"0x[0-9a-fA-F]{16}", literal):
-        value, = struct.unpack(">d", bytes.fromhex(literal[2:]))
+    if re.fullmatch(r"f?0x[0-9a-fA-F]{16}", literal):
+        value, = struct.unpack(">d", bytes.fromhex(literal[-16:]))
     elif re.fullmatch(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", literal):
         value = float(literal)
     else:
