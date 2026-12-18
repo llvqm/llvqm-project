@@ -151,15 +151,26 @@ def specialize (c : Flow) : Nat → Nat → Facts → Tree
         (specialize c fuel b.one ((b.test.toNat,true) :: facts))
         (specialize c fuel b.zero ((b.test.toNat,false) :: facts))
 
-/-- Bound expansion before serializing the structured view. Native DAG
-consumers (including H2) never need this view. -/
+/-- Charge only blocks reachable with these measurement facts. Propagate the
+unused budget from one arm to the other and stop on the first overflow.
+This runs before constructing any tree, leaving the proved specialization
+itself unchanged. -/
+private def budget (c : Flow) : Nat → Nat → Facts → Nat → Option Nat
+  | 0, _, _, _ | _, _, _, 0 => none
+  | fuel+1, i, known, left+1 => do
+    let b := c.blocks[i]?.getD {}
+    if b.test = -1 then return left
+    let facts := remaining known b.ops
+    match decideBranch known b with
+    | some j => budget c fuel j facts left
+    | none =>
+      let rest ← budget c fuel b.one ((b.test.toNat,true) :: facts) left
+      budget c fuel b.zero ((b.test.toNat,false) :: facts) rest
+
 def structured (p : Checked) : Result Tree := do
-  let mut sizes : Array Nat := #[]
-  for b in p.flow.blocks do
-    let size := if b.test = -1 then 1 else 1 + sizes[b.one]! +
-      (if b.test = -2 then 0 else sizes[b.zero]!)
-    if size > 100000 then throw "structured branch view exceeds 100000 block visits"
-    sizes := sizes.push size
-  return specialize p.flow sizes.size (sizes.size-1) []
+  let n := p.flow.blocks.size
+  if (budget p.flow n (n-1) [] 100000).isNone then
+    throw "structured branch view exceeds 100000 block visits"
+  return specialize p.flow n (n-1) []
 
 end LLVQM.Routing

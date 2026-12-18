@@ -70,6 +70,20 @@ class Routing(unittest.TestCase):
         with self.assertRaisesRegex(RouteError, "conditional execution"):
             check_control(ir, profile("forte"))
 
+    def test_budget_follows_specialized_paths(self):
+        blocks = [block([], [0])] + [
+            block([op("measure", 0)] if i == 17 else [], test=0, one=i-1, zero=i-1)
+            for i in range(1, 18)]
+        ir = flow(1, blocks, 1)
+        view = check_control(ir, profile("kingston"))
+        self.assertEqual([v["block"] for v in view if "block" in v], list(reversed(range(18))))
+        self.assertEqual(view[1], dict(slot=0, one=[], zero=[]))
+        # Independent measurements really do require both arms at every test.
+        for i, b in enumerate(blocks[1:]):
+            b.update(ops=[op("measure", 0, slot=i)], test=i)
+        with self.assertRaisesRegex(Error, "100000 block visits"):
+            schedule(flow(1, blocks, 1))
+
     def test_adaptive_history(self):
         ir = load(ROOT / "examples/adaptive.llq")
         for device in ("kingston", "forte"):
