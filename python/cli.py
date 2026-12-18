@@ -20,8 +20,9 @@ def main():
     p.add_argument("--bind", action="append", default=[], metavar="ANGLE=EXPR")
     p.add_argument("--passes", default=",".join(PASSES))
     p.add_argument("--trace", type=Path)
-    p.add_argument("--isa", type=Path)
-    p.add_argument("--target", choices=["ibm-kingston-composer-v1"])
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--isa", type=Path)
+    target.add_argument("--target", choices=["ibm-kingston-composer-v1"])
     p.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
     p.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
     p.add_argument("--seed", type=int)
@@ -39,24 +40,22 @@ def main():
     bindings = [x.split("=", 1) for x in a.bind]
     if any(len(b) != 2 for b in bindings):
         p.error("expected --bind NAME=ANGLE")
-    if a.command == "check-isa":
-        isa = json.loads(a.isa.read_text()) if a.isa else a.target
-        if isa is None:
+    if a.command == "check-isa" or (a.command == "verify" and (a.isa or a.target)):
+        from llvqm.physical import check_input
+        if not (a.isa or a.target):
             p.error("provide --isa or --target")
-        if a.target or "llvqm_isa" in isa:
-            from llvqm.physical import check_physical
-            source = sys.stdin.read() if a.input == "-" else Path(a.input).read_text()
-            result = check_physical(source, isa)
-            print(json.dumps(result))
-            return result["status"]
+        isa = json.loads(a.isa.read_text()) if a.isa else a.target
+        if a.isa and not isinstance(isa, dict):
+            p.error("--isa requires a JSON object")
+        fmt = a.src
+        if a.command == "check-isa" and a.input == "-" and (a.target or "llvqm_isa" in isa):
+            fmt = fmt or "qasm"
+        result = check_input(a.input, isa, a.entry, fmt, a.include)
+        print(json.dumps(result))
+        return result["status"]
     ir = load(a.input, a.entry, a.src, a.include)
     if a.command == "verify":
         return 0
-    if a.command == "check-isa":
-        from llvqm.metrics import check_isa
-        result = check_isa(ir, isa)
-        print(json.dumps(result))
-        return result["status"]
     if a.command == "run":
         options = dict(bindings=bindings, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
         if a.shots == 1:

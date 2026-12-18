@@ -1,8 +1,12 @@
 import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 import llvqm as l
-from llvqm.core import block, flow, instruction as op
+from llvqm.core import ROOT, block, flow, instruction as op
 from llvqm.physical import check_physical
 from llvqm.qir import parse, verify_generated
 from llvqm.qiskit_io import read
@@ -162,6 +166,29 @@ class Targets(unittest.TestCase):
         llvqm_internal_1[0] = measure q;"""
         restored = l.kernel(read(source, "qasm"))
         self.assertEqual(restored["registers"], [dict(name="llvqm_internal_1", width=1)])
+
+    def test_verify_and_check_isa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"isa.json"
+            path.write_text(json.dumps(dict(llvqm_isa=1, name="test", qubits=3, instructions=[
+                dict(name="rzz", arity=2, parameters=1, bounds=[["0","pi/2"]], operands=[[1,2]])])))
+            for source, options, status in [
+                ("rzz(pi/2) $1, $2;", ["--isa", path], 0),
+                ("rzz(pi/2) $2, $1;", ["--isa", path], 1),
+                ("rzz(-pi/4) $1, $2;", ["--target", TARGET], 1),
+                ("rzz(pi/4) $1, $2;", ["--target", TARGET], 3),
+                ("qubit q; x q;", ["--target", TARGET], 3),
+            ]:
+                with self.subTest(source=source):
+                    results = []
+                    for cmd in ("verify", "check-isa"):
+                        flags = ["--from", "qasm"] if cmd == "check-isa" else []
+                        proc = subprocess.run([ROOT/"bin/llvqm", cmd, "-", *flags, *options],
+                                              input="OPENQASM 3.0;\n" + source, capture_output=True, text=True)
+                        self.assertEqual(proc.returncode, status, proc.stderr)
+                        results.append(json.loads(proc.stdout))
+                    self.assertEqual(results[0], results[1])
+                    self.assertEqual(results[0]["status"], status)
 
     def test_isa_exact(self):
         src = "OPENQASM 3.0;\nrzz(-pi/4) $1, $2;"

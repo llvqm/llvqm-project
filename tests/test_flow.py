@@ -199,6 +199,27 @@ class Core(unittest.TestCase):
         self.assertEqual(check_isa(self.bell,target)["status"],1)
         self.assertEqual(check_isa(self.ir,target)["status"],1)
 
+    def test_verify_target(self):
+        args = [ROOT/"bin/llvqm", "verify", "-", "--from", "llqir"]
+        def verify(*flags, source=self.bell):
+            return subprocess.run([*args, *flags], input=json.dumps(source),
+                                  text=True, capture_output=True)
+        plain = verify()
+        self.assertEqual((plain.returncode, plain.stdout), (0, ""))
+        target = ["--target", "ibm-kingston-composer-v1"]
+        result = verify(*target)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["verdict"], "unverified")
+        self.assertIn("placement", report["findings"][0]["message"])
+        self.assertEqual(verify(*target, source={}).returncode, 1)
+        self.assertEqual(verify(*target, "--isa", "ignored.json").returncode, 2)
+        self.assertEqual(verify("--target", "missing").returncode, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"isa.json"
+            path.write_text(json.dumps({"qubits": 1, "gates": {}}))
+            self.assertEqual(verify("--isa", path).returncode, 1)
+
     def test_cli(self):
         p = subprocess.run([ROOT/"bin/llvqm","run","-","--samples",".25,.75","--json"],
                            input=(EX/"bell.llq").read_bytes(),capture_output=True,check=True)
