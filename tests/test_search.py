@@ -1,0 +1,155 @@
+import copy
+from dataclasses import replace
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from llvqm import search
+from llvqm.artifacts import Artifacts, recheck
+from llvqm.core import Error, ROOT, block, flow, instruction as op, load
+from llvqm.metrics import metrics
+from llvqm.native import lower
+from llvqm.profiles import UnknownCapability, profile
+
+
+def diamond(left, right, depth):
+    # Both paths run a measurement. Use padding on one arm for the chosen depth.
+    double = op("cz", 0, 1)
+    ir = flow(2, [
+        block([double]*left),
+        block([double]*right+[op("x", 0)]*(depth-right-1)),
+        block([op("measure", 0)], test=0, one=1, zero=0)
+    ], 0)
+    return metrics(ir)
+
+
+def candidates():
+    return [dict(id=i, metrics=diamond(*values), status=0, verdict="checked", ancillas=0,
+                 checks=dict(proof="checked", constraints="checked", readback="checked", isa="checked"))
+            for i, values in enumerate([(8, 8, 14), (4, 10, 12), (1, 11, 15)])]
+
+
+class Ranking(unittest.TestCase):
+    def test_objectives(self):
+        rows = candidates()
+        self.assertEqual([r["metrics"]["two_qubit"] for r in rows], [16, 14, 12])
+        self.assertEqual([r["metrics"]["path_two_qubit_max"] for r in rows], [8, 10, 11])
+        self.assertEqual([r["metrics"]["path_depth_bound"] for r in rows], [14, 12, 15])
+        for objective, expected in [("two-qubit", 0), ("depth", 1), ("total", 2)]:
+            self.assertEqual(search.rank(rows, objective)[0]["id"], expected)
+        rows.append(dict(rows[0], id=3, metrics=diamond(8, 8, 13)))
+        self.assertEqual(search.rank(rows)[0]["id"], 3)
+        rows[3]["id"] = 4
+        rows.append(dict(rows[3], id=3))
+        self.assertEqual(search.rank(rows)[0]["id"], 3)
+
+    def test_no_unchecked_winner(self):
+        for key in ["proof", "constraints", "isa", "readback"]:
+            rows = candidates()
+            rows[0]["checks"][key] = "unverified"
+            self.assertEqual(search.rank(rows)[0]["id"], 1)
+        rows = candidates()
+        rows[0]["ancillas"] = 1
+        self.assertEqual(search.rank(rows)[0]["id"], 1)
+        for row in rows:
+            row["status"] = 3
+        self.assertFalse(search.rank(rows))
+
+    def test_deterministic_proposals(self):
+        data = profile("kingston")
+        ir = flow(3, [block([op("cx", 0, 2)])], 0)
+        first = list(search.proposals(ir, data, 10, 3))
+        self.assertEqual(first, list(search.proposals(ir, data, 10, 3)))
+        self.assertNotEqual(first, list(search.proposals(ir, data, 10, 4)))
+        self.assertEqual(first[0]["placement"], [0, 1, 2])
+        self.assertEqual(len(first), 10)
+        for field in ("passes", "placement", "retain", "reverse", "alternate"):
+            self.assertGreater(len({str(p[field]) for p in first}), 1)
+        for invalid in [("unknown", 1, 1), ("total", 0, 1), ("depth", 65, 1), ("depth", 1, -1)]:
+            with self.assertRaises(Error):
+                search.options(*invalid)
+
+    def test_reconstruct_from_original(self):
+        ir = flow(2, [block([op("x", 0), op("x", 0), op("cx", 0, 1)])], 0)
+        result = lower(ir, "h2", passes=["x"])
+        self.assertEqual(result["theorem"], search.THEOREM)
+        self.assertEqual(result["optimized"]["blocks"][0]["ops"], [op("cx", 0, 1)])
+        wrong = copy.deepcopy(result["optimized"])
+        wrong["blocks"][0]["ops"] = [op("cx", 1, 0)]
+        with self.assertRaisesRegex(Error, "differs"):
+            lower(ir, "h2", passes=["x"], optimized=wrong)
+        with self.assertRaises(Error):
+            lower(ir, "h2", passes=["made-up"])
+        with self.assertRaises(Error):
+            lower(ir, "h2", hints=[[]])
+
+    def test_forte_repeatable(self):
+        ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            a, b = [search.search(ir, "forte", store, seed=42, budget=3) for _ in range(2)]
+            self.assertEqual(a.report, b.report)
+            self.assertEqual((a.report["selected"], a.report["eligible"]), (0, 3))
+            self.assertEqual(a.receipt.sha256, b.receipt.sha256)
+            self.assertEqual(a.receipt.readout["output"], [0])
+
+    def test_corrupt_leader(self):
+        ir = flow(2, [block([op("x", 0), op("measure", 0)], [0])], 1)
+        codec = search.CODECS["forte"]
+
+        def damaged(program):
+            native = codec.write(program)
+            if program["placement"] == [0, 1]:
+                return native.replace(b'"target": 0', b'"target": 1')
+            return native
+
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            with patch.dict(search.CODECS, forte=replace(codec, write=damaged)):
+                run = search.search(ir, "forte", store, budget=2)
+            first, second = run.report["candidates"]
+            self.assertEqual(first["status"], 1)
+            self.assertIn("readback", first["reason"])
+            self.assertEqual(second["status"], 0)
+            self.assertEqual(run.report["selected"], 1)
+            self.assertEqual(run.receipt.sha256, second["evidence"]["fields"]["artifact"])
+
+    def test_missing_readback(self):
+        ir = flow(1, [block([op("x", 0)])], 0)
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            with patch.object(store, "stage", side_effect=UnknownCapability("no reader")):
+                failure = search.search(ir, "forte", store, budget=1)
+            self.assertEqual(failure.report["status"], 3)
+            self.assertIsNone(failure.receipt)
+            self.assertIsNone(failure.report["selected"])
+            self.assertEqual(failure.report["eligible"], 0)
+
+
+class IBM(unittest.TestCase):
+    def test_layout(self):
+        ir = flow(3, [block([op("cx", 0, 2), op("measure", 2)], [0])], 1)
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            trial = search.search(ir, "kingston", store, budget=4)
+            self.assertEqual(trial.report["status"], 0, trial.report)
+            baseline = trial.report["candidates"][0]
+            self.assertEqual(baseline["metrics"]["path_two_qubit_max"], 7)
+            best = trial.report["candidates"][trial.report["selected"]]
+            self.assertEqual(best["metrics"]["path_two_qubit_max"], 1)
+            self.assertEqual(best["rank"], 1)
+            self.assertIn("exceeds", baseline["reason"])
+            report = store.publish(trial.receipt, "best.qasm")
+            recheck(trial.result["program"], search.CODECS["kingston"], Path(folder)/"best.qasm", report)
+
+
+class H2(unittest.TestCase):
+    def test_feedback(self):
+        ir = load(ROOT/"examples/adaptive.llq")
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            for name in ("kingston", "forte"):
+                failed = search.search(ir, name, store, budget=2)
+                self.assertEqual(failed.report["status"], 1)
+                self.assertTrue(failed.report["candidates"][0]["diagnostic"]["suggestion"])
+                self.assertIsNone(failed.receipt)
+            ok = search.search(ir, "h2", store, budget=2)
+            self.assertEqual(ok.report["eligible"], 2, ok.report)
+            self.assertIsNotNone(ok.receipt)
+            self.assertEqual(ok.receipt.checks["h2"], "checked")

@@ -3,6 +3,8 @@ from .core import Error, instruction, kernel
 from .profiles import UnknownCapability, inspect, profile, require
 from .routing import check_control, graph, propose
 
+THEOREM = "LLVQM.Target.Check.rebuild_sound"
+
 
 def rows(ir, view=None):
     """Check every physical operation, including both arms of a conditional."""
@@ -40,25 +42,36 @@ def require_checked(report):
 
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
-          alternate=False, lines=None, hints=None):
+          alternate=False, lines=None, hints=None, passes=(), optimized=None):
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
     topology = graph(data)
-    expanded = kernel(ir, "kingston", bindings=bindings)
+    passes = list(passes)
+    if optimized is None:
+        optimized = kernel(ir, "opt", passes=passes) if passes else ir
+    expanded = kernel(optimized, "kingston", bindings=bindings)
     view = check_control(expanded, data, lines)
     if hints is None:
         hints = propose(expanded, labels, topology, retain=retain, reverse=reverse, lines=lines)
     try:
-        result = kernel(ir, "native", bindings=bindings, device=data["device"],
+        result = kernel(ir, "pipeline", passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
                         hints=hints, alternate=alternate, initialZero=data["initial_zero"])
     except Error as exc:
         if "phase synthesis exceeds" in str(exc):
             raise UnknownCapability(str(exc)) from exc
         raise
-    if result["expanded"] != expanded:
+    if result.get("theorem") != THEOREM:
+        raise UnknownCapability("missing audited pipeline theorem")
+    if result.get("optimized") != optimized or result.get("expanded") != expanded:
         raise Error("native input differs from proposed circuit")
     program = result["program"]
+    aux = result["allocation"]["wire"]
+    if (program["device"] != data["device"] or program["revision"] != data["revision"]
+            or program["placement"] != labels or program["ancilla"] != aux
+            or (aux is not None and (not data["initial_zero"] or aux in labels
+                                      or not 0 <= aux < data["qubits"]))):
+        raise Error("inconsistent native target or phase allocation")
     physical = program["flow"]
     if check_control(physical, data) != view:
         raise Error("native control structure changed")

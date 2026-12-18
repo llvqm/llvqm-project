@@ -1,0 +1,69 @@
+import LLVQM.Target.Kingston
+import LLVQM.Target.Forte
+import LLVQM.Target.H2
+import LLVQM.Target.Transport
+
+/-! A proposal contains decisions only. Every operation is reconstructed
+from the checked input, including the final device-specific projection. -/
+namespace LLVQM.Target.Check
+open IR
+
+structure Proposal where
+  passes : List String
+  bindings : Bindings
+  device : String
+  revision : String
+  placement : List Nat
+  graph : Routing.Graph
+  initialZero : Bool
+  alternate : Bool
+  hints : Array (List Routing.Hint)
+
+def backend (alt : Bool) : Phase.Family → Native.Backend
+  | .kingston => Kingston.backend alt
+  | .forte => Forte.backend alt
+  | .h2 => H2.backend alt
+
+inductive View where
+  | kingston
+  | forte (tape : Forte.Tape)
+  | h2 (image : H2.Image)
+
+def project (p : Program) : Phase.Family → Result View
+  | .kingston => .ok .kingston
+  | .forte => do return .forte (← Forte.terminal p)
+  | .h2 => do return .h2 (← H2.pack p)
+
+structure Output where
+  optimized : Checked
+  candidate : Native.Candidate
+  view : View
+
+def Output.program (r : Output) : Program :=
+  match r.view with
+  | .h2 image => image.program
+  | _ => r.candidate.native.program
+
+def rebuild (p : Checked) (s : Proposal) : Result Output := do
+  let f ← Phase.family s.device
+  let q ← p.optimize s.passes
+  let r ← Native.compile q s.bindings (backend s.alternate f) s.device s.revision
+    s.placement s.graph s.initialZero s.hints
+  unless Routing.Transport.check p.flow.qubits r.native.ctx.n s.placement r.expanded.flow
+      r.routed.program.flow r.routed.parts do
+    throw "failed to match logical and physical routing traces"
+  let v ← project r.native.program f
+  return ⟨q,r,v⟩
+
+def Output.json (r : Output) : Lean.Json :=
+  let base := (r.candidate.json.setObjVal! "program" (Lean.toJson r.program)).setObjVal!
+    "optimized" (Lean.toJson r.optimized.flow)
+  let base := base.setObjVal! "theorem" (Lean.toJson "LLVQM.Target.Check.rebuild_sound")
+  match r.view with
+  | .kingston => base
+  | .forte t => base.setObjVal! "terminal" (Lean.toJson t)
+  | .h2 image => base.setObjVal! "qir" (Lean.Json.mkObj [
+      ("major",Lean.toJson image.major), ("minor",Lean.toJson image.minor),
+      ("results",Lean.toJson image.results)])
+
+end LLVQM.Target.Check

@@ -4,6 +4,7 @@ import LLVQM.Target.Phase
 import LLVQM.Target.Kingston
 import LLVQM.Target.Forte
 import LLVQM.Target.H2
+import LLVQM.Target.Transport
 
 open LLVQM
 
@@ -119,7 +120,26 @@ private def testH2 : IO Unit := do
     for i in [:16] do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 8)))
 
+private def testTransport : IO Unit := do
+  let xs := [2,0]
+  let physical := Op.mk "x" [0] [] 0
+  let a : Routing.Mark := ⟨0,.exchange ⟨2,0⟩⟩
+  let b : Routing.Mark := ⟨0,.execute physical⟩
+  let path := [a,b]
+  let src : Block := { ops := [physical] }
+  let dst : Block := { ops := path.map Routing.Mark.emit }
+  let ok := Routing.Transport.agrees 3 xs
+  requireTest (ok src dst path) "terminal relabeling"
+  requireTest (!ok src src path) "missing exchange"
+  requireTest (!ok src {dst with one := 1} path) "wrong branch target"
+  requireTest (!ok {src with test := -2} {dst with test := -2} path) "layout at join"
+  requireTest (ok {src with test := -2} {dst with test := -2, ops := [a,b,a].map Routing.Mark.emit}
+    [a,b,a]) "restored layout"
+  requireTest (!Routing.Transport.valid 3 xs [⟨0,.execute ⟨"x",[1],[],0⟩⟩])
+    "unassigned physical operand"
+
 def main : IO Unit := do
+  testTransport
   testH2
   testForte
   testPhysical
