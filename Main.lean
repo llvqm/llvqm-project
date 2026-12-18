@@ -7,6 +7,7 @@ import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Routing
 import LLVQM.Target.Kingston
+import LLVQM.Target.Forte
 import Lean
 
 open LLVQM Lean
@@ -70,9 +71,13 @@ private def kernel (input : String) : LLVQM.Result String := do
     let alternate := r.alternate.getD false
     let backend ← match device with
       | "kingston" => pure (Target.Kingston.backend alternate)
+      | "forte" => pure (Target.Forte.backend alternate)
       | _ => throw s!"no physical backend for {device}"
     let result ← Target.Native.compile p r.bindings backend device revision labels graph
       (r.initialZero.getD false) hints
+    if device == "forte" then
+      let tape ← Target.Forte.terminal result.native.program
+      return (result.json.setObjVal! "terminal" (toJson tape)).compress
     return result.json.compress
   | "route" =>
     let some labels := r.placement | throw "missing placement"

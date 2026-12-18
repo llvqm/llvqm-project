@@ -2,6 +2,7 @@ import LLVQM
 import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Target.Kingston
+import LLVQM.Target.Forte
 
 open LLVQM
 
@@ -97,7 +98,20 @@ private def testPhysical : IO Unit := do
     for i in [:8] do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 4)))
 
+private def testForte : IO Unit := do
+  let b := Target.Forte.backend false
+  let u := Op.mk "cx" [0,1] [] 0
+  let xs ← IO.ofExcept (b.expand u)
+  discard <| IO.ofExcept (Target.Exact.verify 2 u xs (Target.Phase.pi (-1/4)))
+  requireTest (!(Target.Exact.verify 2 u xs Target.Phase.zero).isOk) "Forte scalar omitted"
+  requireTest (!(Target.Exact.verify 2 u (xs.drop 1) (Target.Phase.pi (-1/4))).isOk)
+    "Forte pulse removed"
+  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none⟩
+  discard <| IO.ofExcept (Target.Native.onData ctx (Target.Phase.pi (1/4)))
+  requireTest (!(Target.Native.onData ctx (Target.Phase.pi (1/8))).isOk) "no extra data wire"
+
 def main : IO Unit := do
+  testForte
   testPhysical
   testPlacement
   let failed := Target.Phase.allocate .forte [0] 2 true false [Target.Phase.pi (-1/4)]

@@ -69,3 +69,23 @@ condition, measurement destination, operand, angle, assignment or gate
 fails verification. The [pinned profile](../profiles/README.md) records
 the physical constraints covered. This path does not test job limits,
 live calibration or the availability of an IBM account.
+
+## IonQ Forte
+
+The [native-gate definitions](https://docs.ionq.com/features/getting-started-with-native-gates)
+use an equatorial GPi, a half pulse GPi2 and an Ising ZZ. The exact IR
+stores radians. The external axis is the angle divided by 2π in turns,
+with a period of one turn. ZZ(t) applies exp(−iπt Z⊗Z) and is checked
+in the interval from zero to one quarter turn. A quarter-turn ZZ with
+two local rotations implements exp(iπ/4) CZ. The checker retains the
+residual −π/4, including when a CX is part of a SWAP.
+
+Forte accepts straight-line circuits with implicit final readout. Each
+terminal measurement must address a different data wire. Barriers are
+compile-time fences. A terminal tape carries the pulse sequence, ordered
+measurement records and the projection of the public output onto physical
+bits. The [Forte proof](../proofs/LLVQMProofs/Forte.lean) relates these
+operands and constants to the source slots for every physical bit string.
+The host decoder takes either a wire-order string or a decimal histogram
+key, with an explicit choice of encoding. Neither an idle wire nor the
+phase wire contributes a public bit.

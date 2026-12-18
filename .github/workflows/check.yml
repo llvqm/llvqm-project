@@ -31,5 +31,12 @@ jobs:
       - name: Fetch proof dependencies
         if: matrix.suite == 'proofs'
         working-directory: proofs
-        run: lake exe cache get
+        run: |
+          # Fresh runners sometimes lose a Git partial-clone transfer.
+          # Only retry acquisition. The proof build and audit run once.
+          for attempt in 1 2 3; do
+            if lake exe cache get; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "::warning::Retrying proof dependency download after attempt $attempt"
+          done
       - run: ci/check.sh ${{ matrix.suite }}

@@ -38,3 +38,20 @@ the exact pulse readback and VJ = JU for the zero embedding J. The matrix
 proof includes coherent control and composition. Device-specific template
 identities, serialization into external formats, and hardware precision are
 separate obligations.
+
+## Wider corrections on data wires
+
+When the one-wire correction is insufficient, select the smallest m for
+which exp(i·2^m·a) = 1. Apply a Z rotation through 2a to every nonempty
+parity of m data wires. Each parity is computed and uncomputed. Their signs
+sum to 2^m − 1 for the all-zero assignment and −1 otherwise, giving the
+same scalar exp(ia) for every input. On a line, exchanges move the target
+next to the controls and back. Every physical interaction still has to
+pass the profile check.
+
+The [parity theorem](../proofs/LLVQMProofs/Parity.lean) proves the
+formula for any number of carriers. The implementation bounds this
+exponential construction to eight wires (255 subsets). Larger required
+constructions are unverified. An unavailable route is rejected. Neither
+condition authorizes a new wire. The actual generated circuit is checked
+again at native lowering, including the phase of its entanglers.

@@ -1,4 +1,4 @@
-import LLVQM.Target.Verify
+import LLVQM.Target.Parity
 import LLVQM.Routing
 
 /-! Checked lowering from routed, closed circuits. Backends propose native
@@ -70,10 +70,23 @@ structure Context where
   labels : List Nat
   aux : Option Nat
 
+/-- Prefer the one-wire correction. A wider dyadic scalar can be checked
+on data alone. Each CX occurs in a pair, so the residual of the parity
+network itself lies on the backend's one-wire grid. -/
+def onData (c : Context) (a : Angle) : Result (List Op) := do
+  let q := c.labels.headD 0
+  match scalar c.backend c.n q a with
+  | .ok ops => return ops
+  | .error _ =>
+    let parity ← Parity.synthesize c.n c.labels (c.backend.family == .kingston) a
+    let d ← raw c.backend c.n parity
+    let tail ← scalar c.backend c.n q d.amount
+    return d.ops ++ tail
+
 def fixup (c : Context) (a : Angle) : Result (List Op) :=
   match c.aux with
   | some q => correction c.backend.family q a
-  | none => scalar c.backend c.n (c.labels.headD 0) a
+  | none => onData c a
 
 def lower (c : Context) : Group → Result Segment
   | .event op => do
