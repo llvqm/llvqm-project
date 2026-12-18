@@ -184,6 +184,60 @@ class Targets(unittest.TestCase):
                 for seed in range(5):
                     self.assertEqual(l.run(ir,seed=seed)["bits"],l.run(restored,seed=seed)["bits"])
 
+    def test_kingston_full_matrices(self):
+        import numpy as np
+        from qiskit import qasm3, qpy
+        from qiskit.quantum_info import Operator
+
+        # Permuted operands and a spectator wire catch addressing errors.
+        # Compare full matrices so a spurious scalar phase cannot pass.
+        wires = [2, 0, 3]
+        angles = ["theta+17*pi/3", "-2*theta/3+-pi/4", "1/7+3*pi", "-5*theta/2"]
+        bindings = [["theta", "2/5+-pi/6"]]
+        for gate in all_gates()["blocks"][0]["ops"]:
+            if gate["name"] == "measure":
+                continue
+            with self.subTest(gate=gate["name"]):
+                instruction = op(gate["name"], *wires[:len(gate["wires"])],
+                                 angles=angles[:len(gate["angles"])])
+                ir = flow(4, [block([instruction])], 0, params=["theta"])
+                reference, = qpy.load(io.BytesIO(l.export(ir, "qpy", bindings)))
+                lowered = qasm3.loads(l.export(ir, "qasm", bindings, target=TARGET).decode())
+                np.testing.assert_allclose(Operator(lowered).data, Operator(reference).data,
+                                           atol=1e-12, rtol=0)
+
+    def test_kingston_paths(self):
+        ir = flow(3, [
+            block([op("cu", 0, 1, angles=["theta", "pi/4", "-pi/6", "theta/3"]),
+                   op("measure", 1, slot=1)], [0, 1, 0, -2]),
+            block([op("reset", 2), op("cswap", 0, 1, 2)], test=-2),
+            block([op("ch", 2, 1)], test=-2),
+            block([op("h", 0), op("x", 2), op("measure", 0)], test=0, one=1, zero=2),
+        ], 4, params=["theta"])
+        bindings = [["theta", "17*pi/3"]]
+        lowered = l.kernel(ir, "kingston", bindings=bindings)
+        self.assertEqual(lowered["params"], [])
+        self.assertEqual(lowered["registers"], ir["registers"])
+        for samples in ([.25, .1, .1], [.25, .9, .9], [.75, .1], [.75, .9]):
+            self.assertEqual(l.run(lowered, samples), l.run(ir, samples, bindings=bindings))
+        with self.assertRaisesRegex(l.Error, "requires a wire"):
+            l.kernel(flow(0, [block([op("gphase", angles=["pi"])])], 0), "kingston")
+
+    def test_kingston_barrier_scope(self):
+        from llvqm.metrics import metrics
+
+        explicit = op("barrier", 3, 2, 0)
+        ir = flow(4, [block([explicit, op("cswap", 2, 0, 1), op("cx", 3, 1)])], 0)
+        lowered = l.kernel(ir, "kingston")["blocks"][0]["ops"]
+        self.assertEqual(lowered[0], explicit)
+        self.assertEqual(lowered[-1], op("cx", 3, 1))
+        for prev, curr in zip(lowered, lowered[1:]):
+            if prev["name"] == "cx":
+                self.assertEqual(curr, op("barrier", *prev["wires"]))
+        # A long independent chain should overlap the complete CP decomposition.
+        ir = flow(3, [block([op("x", 2)] * 8 + [op("cp", 0, 1, angles=["pi/3"])])], 0)
+        self.assertEqual(metrics(l.kernel(ir, "kingston"))["path_depth_bound"], 8)
+
     def test_controlled_angle_reduction(self):
         ir = flow(2,[block([op("cp",0,1,angles=["18014398509481985*pi/8"])])],0)
         q = l.export(ir,"qasm",target=TARGET,version="3.1")
