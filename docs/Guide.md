@@ -1,0 +1,180 @@
+# LLQ 1 and LLVQM user guide
+
+## How compilation works
+
+LLVQM replaces the first line, `llq 1`, with `import LLVQM` and passes the remaining lines to Lean unchanged. Lean looks for modules in the project's `.lake/build/lib/lean` directory, directories supplied with `-I`, and `LEAN_PATH`. LLVQM follows the dependencies of compiled `.olean` files and reports the import chain if it reaches `Mathlib`.
+
+**Only compile trusted source.** The dependency check does not sandbox Lean commands.
+
+### Choose an entry point
+
+Use `#run expression` to select one circuit in a file. To specify output registers or a coefficient theory, use `#circuit expression with { ... }`. See the [rotation example](../examples/rotations.llq) for a complete configuration.
+
+Passing `--entry 'expression'` overrides the file's selection and evaluates the expression with the default compiler settings. To supply your own configuration from Lean, call `LLVQM.compile body cfg`.
+
+### Control branch expansion
+
+A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.
+
+The compiler expands the continuation for each possible `Bool` returned by a measurement and shares identical blocks. The default limit is 65,536 branch expansions. You can change it with `#circuit body with { maxBranches := 128 }`.
+
+End a circuit with `measureAll qs` to return each measurement in wire order. Use `measureWith qs Vector.reverse` to return the results in reverse order while consuming samples in the original order. Both forms compile without enumerating the possible bit strings.
+
+The function passed to `measureWith` selects references to measurements. It can repeat or omit results and insert known bits with `.fixed`. The following circuit measures all three wires in order, keeps the second result private, and returns four bits.
+
+```lean
+def selected : Circuit (Vector Bool 4) := do
+  let qs ← (Vector.range 3).mapM fun _ => qubit
+  measureWith qs fun bits => #v[bits[2], bits[0], bits[2], .fixed true]
+```
+
+Exporting to `.llq` preserves this distinction between measurement order and public output order. Binding the returned vector with `←` and passing its Boolean values to a continuation can still require branch expansion.
+
+## Operations and output
+
+| Expression | Effect |
+| --- | --- |
+| `qubit` | Allocate a qubit in the computational basis state &#124;0⟩. |
+| `gate h a` | Apply a Hadamard gate to `a`. |
+| `cx a b` | Use `a` as the control and `b` as the target. |
+| `applyGate .ccx [a,b,c]` | Use `a` and `b` as controls and `c` as the target. |
+| `applyGate .rz [a] ["theta/2+pi/4"]` | Rotate `a` about the Z axis by the specified angle. |
+| `measure q` | Return a classical bit and continue with the post-measurement state. |
+| `reset q` | Measure once and apply X if needed to restore the qubit to zero. The measurement result stays private. |
+| `barrier [a,b]` | Prevent the optimizer from cancelling gates across this point. |
+
+### Define a readout
+
+The `Readout α` type class defines how a circuit exposes a result of type `α` as a fixed number of bits. An instance provides three fields.
+
+- `width` gives the number of public bits.
+- `encode : α → Vector Bool width` converts a value to bits.
+- `decode : Vector Bool width → Option α` returns the value or rejects the encoding.
+
+LLVQM provides instances for `Unit`, `Bool`, `Vector Bool n`, products, and `Option`. For `Option α`, the first bit indicates whether a value is present. When the value is absent, all remaining bits must be zero.
+
+For a custom type, check that `decode (encode a) = some a`. The function `Readout.restore` distinguishes a width mismatch from an invalid encoding.
+
+### Follow a measurement path
+
+In the [adaptive circuit](../examples/adaptive.llq), the first two measurements determine whether to measure `c`. The last public bit is the measured value of the check qubit `d`.
+
+| First two bits | Measurement of `c` | Gate on `d` | Return value | Public bits | Measurements |
+| --- | --- | --- | --- | --- | --- |
+| Equal | Skipped | None | `(none, false)` | `000` | 3 |
+| Different | 0 | None | `(some false, false)` | `100` | 4 |
+| Different | 1 | X | `(some true, true)` | `111` | 4 |
+
+Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. With `--shots N --seed S`, shot `i` uses seed `S+i`, starting at `i = 0`.
+
+The default state-vector limit is 20 qubits. Memory use grows exponentially with the qubit count. The native qJIT backend supports at most 24 qubits and 1,000,000 result slots.
+
+## Standalone IR
+
+A `.llqir` file is a JSON document with `format` set to `"llvqm.ir/1"`. On success, `Flow.validate` returns a `Checked` value.
+
+| Field or condition | Meaning |
+| --- | --- |
+| `qubits` | Number of qubits. Wire indices start at zero. |
+| `params`, `coefficients` | Symbolic angles, coefficient theory name, required features, operation symbols, equations, and Hadamard coefficient. |
+| `registers` | Register names and widths in public output order. |
+| `blocks` | The last block is the entry point. Each successor has a lower index than the current block. |
+| `ops` | Instructions with a gate name, ordered wires, angle expressions, and a measurement ID where applicable. |
+| `test ≥ 0` | Read the measurement with that ID. Follow `one` if true and `zero` if false. |
+| `test = -2` | Jump unconditionally to the common target specified by `one = zero`. |
+| `test = -1` | Return the entries of `output` in order. The constants `-1` and `-2` mean false and true, respectively. Nonnegative entries refer to measurement IDs. |
+
+Each measurement ID has a single writer. At a join, the circuit can read only IDs defined on every incoming path. Validation rejects unreachable blocks, cycles, repeated operands, undefined references, inconsistent output widths, and missing coefficient assumptions.
+
+### Angles and coefficients
+
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+
+The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and `half`. LLVQM can store and validate circuits with custom equations. Numerical execution requires the compiler to recognize a realization of those equations in the standard complex model.
+
+## Command-line interface
+
+Run `bin/llvqm COMMAND INPUT` from the project root. LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
+
+| Command | Purpose |
+| --- | --- |
+| `verify` | Validate a circuit. |
+| `compile` | Emit the specialized IR. |
+| `inspect` | Report block, gate, and measurement counts and an upper bound on depth. |
+| `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
+| `export` | Write `llq`, `llqir`, `ll`, `qasm`, or `qpy`. |
+| `opt` | Apply the passes in `--passes x,cx,ccx,merge-rz` in order. Save the trace with `--trace PATH`. |
+| `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
+| `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
+
+Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA check returns 3 when the available constraints or angle bounds are insufficient for a decision.
+
+## External formats
+
+### QIR and LLVM
+
+LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circuits with terminal measurements and the Adaptive Profile for other circuits. The supported subset includes constant handles, branches, joins, result reads, and ordered output arrays.
+
+On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
+
+LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, then invokes `llvm-as` and `lli --jit-kind=orc`. Each shot builds the C runtime and starts a new ORC session.
+
+### OpenQASM and device checks
+
+OpenQASM export preserves symbolic angle parameter names. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct parameters.
+
+LLVQM exports `U`, `u3`, and `cu` as sequences of rotations and phase gates. For `u3`, the Z rotations include the phase contributions from φ and λ. A final `rz(θ)` followed by `p(-θ)` supplies the global phase exp(−iθ/2). This keeps the three angles separate even when a reader combines global phase instructions.
+
+If a parameter uses `q`, `llvqm_internal`, or `llvqm_out`, the exporter adds a numeric suffix to the generated register. For example, when both `q` and `q_1` are parameters, the quantum register becomes `q_2`.
+
+The first command below exports a Bell circuit using the default OpenQASM 3.0 declaration. The second selects OpenQASM 3.1. The final command deliberately checks a physical circuit with an out-of-range angle and returns exit code 1.
+
+```sh
+bin/llvqm export examples/bell.llq --target ibm-kingston-composer-v1 -o /tmp/bell.qasm
+bin/llvqm export examples/adaptive.llq --qasm-version 3.1 --consumer standard -o /tmp/adaptive31.qasm
+bin/llvqm check-isa --target ibm-kingston-composer-v1 examples/physical.qasm
+```
+
+When exporting, `--target` decomposes the logical circuit into gates supported by the target and inserts a barrier after each synthesized CX. The `--consumer ibm-composer-v1` option uses ordinary bit arrays. For a static circuit with a one-to-one mapping between measurements and public bits, it stores results directly in the output array.
+
+Use `check-isa` to check physical wires such as `$0` against device constraints. The `llvqm_isa` version 1 JSON format describes each entry in `instructions` using `name`, `arity`, `parameters`, `operands`, and `bounds`. For a simple logical placement check, you can also use a description such as `{"qubits":2,"gates":{"h":"*","cx":[[0,1]],"measure":"*"}}`.
+
+### Qiskit and QPY
+
+A QPY file must contain one Qiskit circuit with all parameters bound. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
+
+For QPY export, LLVQM decomposes `U`, `u3`, and `cu` into phase gates and Y rotations. Each of the three angles in `u3` contributes a separate global phase of minus half that angle. This keeps small rotations intact and avoids overflow when the sum of finite angles exceeds the binary64 range. Import preserves the exact binary64 value of each QPY angle.
+
+LLVQM stores output names and widths in QASM and QIR comments or QPY metadata. If another tool strips that information, the public bits remain available, but the original register names and boundaries may be lost.
+
+## Python and pass ordering
+
+Start Python from the repository root with `PYTHONPATH=python .venv/bin/python`. The following example merges adjacent Rz rotations, checks that replay produces the same IR, and takes one step in a Gymnasium environment.
+
+```python
+from llvqm import load, run, trace, replay
+from llvqm.env import PassOrderEnv
+
+ir = load("examples/rotations.llq")
+optimized, steps = trace(ir, ["merge-rz"])
+assert replay(ir, steps) == optimized
+print(run(optimized, [.75], bindings=[("theta", "pi")])["bits"])
+env = PassOrderEnv([ir], budget=4)
+obs, info = env.reset(seed=38)
+obs, reward, stopped, truncated, info = env.step(env.actions.index("merge-rz"))
+```
+
+The cost is the total gate count across all blocks, plus twice the number of two-qubit gates, plus an upper bound on the depth of the longest path. Within each block, LLVQM tracks time per wire. Barriers synchronize the affected wires. At a branch, the depth calculation uses the larger of the two successor depths.
+
+The reward is the drop in cost for that step. The `stop` action ends the episode. Exhausting the budget truncates it.
+
+### Mine and replay rewrites across a corpus
+
+```sh
+export PYTHONPATH=python
+python3 -m llvqm.corpus mine examples/rotations.llq
+python3 -m llvqm.corpus rewrite examples/rotations.llq --output /tmp/rewrites.json
+python3 -m llvqm.corpus replay examples/rotations.llq --record /tmp/rewrites.json
+```
+
+The `mine` command counts adjacent instruction pairs within a block and preserves the order of control and target wires. The `validate-rule` command checks the structure, coefficient requirements, angles, and variable bindings of a proposed JSON rule. Neither mining nor structural validation establishes that a rewrite is sound. Only the four passes registered in the core can rewrite circuits.

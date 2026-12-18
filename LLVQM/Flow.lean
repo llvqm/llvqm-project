@@ -1,0 +1,193 @@
+import LLVQM.Numeric
+import LLVQM.Number
+import Lean.Data.Json
+
+/-! The portable data layer. Successors always have smaller block numbers.
+    A nonnegative output is a measurement ID. -1 and -2 denote 0 and 1. -/
+namespace LLVQM
+open Lean
+abbrev Result := Except String
+
+structure Op where
+  name : String
+  wires : List Nat
+  angles : List String := []
+  slot : Nat := 0
+  deriving Repr, Inhabited, DecidableEq, Hashable, ToJson, FromJson
+
+/-- test = -1 returns, -2 jumps to one (= zero); other values branch on a result ID. -/
+structure Block where
+  ops : List Op := []
+  test : Int := -1
+  one : Nat := 0
+  zero : Nat := 0
+  output : List Int := []
+  deriving Repr, Inhabited, BEq, Hashable, ToJson, FromJson
+
+structure Register where
+  name : String
+  width : Nat
+  deriving Repr, BEq, ToJson, FromJson
+
+deriving instance ToJson, FromJson for IR.Equation
+
+structure Coefficients where
+  name : Option String := none
+  features : List String := []
+  symbols : List (String × Nat) := []
+  equations : List IR.Equation := []
+  hadamard : List String := ["h"]
+  deriving Repr, ToJson, FromJson
+
+structure Flow where
+  format : String := "llvqm.ir/1"
+  qubits : Nat
+  blocks : Array Block
+  registers : List Register
+  params : List String := []
+  coefficients : Coefficients := {}
+  deriving Repr, ToJson, FromJson
+
+def Flow.width (c : Flow) : Nat := (c.registers.map (·.width)).sum
+
+def findGate (s : String) := Gate.all.find? (·.name == s)
+
+def parseAngle (params : List String) (s : String) : Result IR.Angle := do
+  if let some a := IR.angle? params s then return a
+  let neg := s.startsWith "-"
+  let t := if neg then (s.drop 1).toString else s
+  let parser := LLVQM.Number.exactLiteral <* Std.Internal.Parsec.eof
+  let .ok (r, _) := parser.run t | throw s!"invalid or undeclared angle '{s}'"
+  return [⟨if neg then -r else r, ""⟩]
+
+def Op.asCall (op : Op) (params : List String) : Result IR.Call := do
+  let some g := findGate op.name | throw s!"unknown gate {op.name}"
+  unless op.wires.length == g.arity && op.angles.length == g.parameters do
+    throw s!"{op.name} requires {g.arity} wires and {g.parameters} angles"
+  return ⟨g, ← op.angles.mapM (parseAngle params), op.wires⟩
+
+def Coefficients.model (c : Coefficients) : Result IR.Program := do
+  if c.name.isNone && (!c.features.isEmpty || !c.symbols.isEmpty || !c.equations.isEmpty ||
+      c.hadamard != ["h"]) then throw "explicit coefficients require a theory name"
+  let mut imports := []
+  for key in c.features do
+    let some f := IR.feature? key | throw s!"unknown coefficient feature {key}"
+    imports := f :: imports
+  unless (c.symbols.map Prod.fst).Nodup && c.symbols.all (fun p => IR.ident p.1) do
+    throw "duplicate or invalid coefficient symbol"
+  for e in c.equations do
+    if (IR.readTerm c.symbols e.vars e.lhs).isNone || (IR.readTerm c.symbols e.vars e.rhs).isNone then
+      throw "malformed coefficient equation"
+  if (IR.readTerm c.symbols 0 c.hadamard).isNone then throw "invalid Hadamard coefficient"
+  return { theory := c.name, ops := c.symbols, imports, laws := c.equations, hTerm := c.hadamard }
+
+private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := do
+  unless op.wires.all (· < c.qubits) && op.wires.Nodup do
+    throw s!"{op.name}: invalid or repeated operand {op.wires}"
+  if op.name != "measure" && op.slot != 0 then throw "unexpected result slot"
+  match op.name with
+  | "measure" | "reset" =>
+    unless op.angles.isEmpty && op.wires.length == 1 do throw s!"invalid {op.name}"
+  | "barrier" =>
+    unless op.angles.isEmpty && !op.wires.isEmpty do throw "invalid barrier"
+  | _ =>
+    let call ← op.asCall c.params
+    if model.theory.isSome then
+      for req in call.needs do
+        unless decide (model.provides req) do throw s!"{op.name}: missing {repr req}"
+
+abbrev Slots := Std.HashSet Nat
+
+/-- Intersect the incoming sets at joins. A slot is readable only if
+    it has been initialized on every path to this block. -/
+private def arrive (ins : Array (Option Slots)) (dst : Nat) (slots : Slots) :=
+  ins.set! dst (some (match ins[dst]! with
+    | none => slots
+    | some before => before.filter (slots.contains ·)))
+
+def Flow.check (c : Flow) : Result Unit := do
+  unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
+  let n := c.blocks.size
+  if n == 0 then throw "missing entry block"
+  unless c.params.Nodup && c.params.all (fun s => IR.ident s && s != "pi" && s != "π") do
+    throw "duplicate or invalid parameter"
+  unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do
+    throw "invalid output register"
+  let model ← c.coefficients.model
+  let mut incoming : Array (Option Slots) := (Array.replicate n none).set! (n-1) (some {})
+  let mut written : Slots := {}
+  for j in [:n] do
+    let i := n-1-j
+    let b := c.blocks[i]!
+    let some before := incoming[i]! | throw s!"unreachable block {i}"
+    let mut available := before
+    for op in b.ops do
+      checkOp c model op
+      if op.name == "measure" then
+        if written.contains op.slot then throw s!"duplicate result ID {op.slot}"
+        written := written.insert op.slot
+        available := available.insert op.slot
+    if b.test == -1 then
+      unless b.one == 0 && b.zero == 0 && b.output.length == c.width do
+        throw s!"block {i}: return width or target mismatch"
+      for bit in b.output do
+        unless bit == -1 || bit == -2 || (bit >= 0 && available.contains bit.toNat) do
+          throw s!"block {i}: undefined result {bit}"
+    else if b.test == -2 then
+      unless b.one == b.zero && b.one < i && b.output.isEmpty do throw s!"block {i}: invalid jump"
+      incoming := arrive incoming b.one available
+    else
+      unless b.test >= 0 && available.contains b.test.toNat do throw s!"block {i}: unmeasured condition"
+      unless b.output.isEmpty && b.one < i && b.zero < i do throw s!"block {i}: invalid edge or cycle"
+      incoming := arrive (arrive incoming b.one available) b.zero available
+
+structure Checked where
+  flow : Flow
+  valid : flow.check = .ok ()
+
+def Flow.validate (c : Flow) : Result Checked :=
+  match h : c.check with
+  | .ok () => .ok ⟨c,h⟩
+  | .error e => .error e
+
+theorem Flow.validate_sound {c : Flow} {p : Checked} (h : c.validate = .ok p) :
+    p.flow = c ∧ c.check = .ok () := by
+  unfold Flow.validate at h
+  split at h
+  · cases h
+    exact ⟨rfl, by assumption⟩
+  · contradiction
+
+def readIR (text : String) : Result Checked := do
+  let c : Flow ← fromJson? (← Json.parse text)
+  c.validate
+
+def Checked.render (c : Checked) : String := (toJson c.flow).compress
+
+end LLVQM
+
+namespace LLVQM
+
+def Checked.numeric (p : Checked) (bindings : IR.Bindings := []) : Result Checked := do
+  let c := p.flow
+  let model : IR.Program := { (← c.coefficients.model) with params := c.params }
+  unless decide model.Standard do throw "cannot realize these coefficient assumptions in the numerical backend"
+  let env ← IR.environment model bindings
+  let blocks ← c.blocks.mapM fun b => do
+    let ops ← b.ops.mapM fun op => do
+      if op.angles.isEmpty then return op
+      let call ← op.asCall c.params
+      let mut args := #[]
+      for a in call.args, i in [:call.args.length] do
+        let (r,k) ← IR.coefficients env a
+        let value ← IR.lowerAngle call.gate i r k
+        -- A subsequent lowering reads the literal as an exact rational before
+        -- reducing angles. Preserve the entire binary64 value at this boundary.
+        let some literal := Number.terminatingDecimal (IR.dyadic value)
+          | throw "cannot serialize a lowered angle"
+        args := args.push literal
+      return {op with angles := args.toList}
+    return {b with ops}
+  Flow.validate { c with blocks, params := [] }
+
+end LLVQM

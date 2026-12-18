@@ -1,0 +1,7 @@
+llq 1
+
+def wide (n : Nat) : Circuit (Vector Bool n) := do
+  let qs ← (Vector.range n).mapM fun _ => qubit
+  measureAll qs
+
+#run wide 32

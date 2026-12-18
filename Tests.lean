@@ -1,0 +1,87 @@
+import LLVQM
+
+open LLVQM
+
+private def requireTest (b : Bool) (msg : String) : IO Unit := do
+  unless b do throw (IO.userError msg)
+
+private inductive Flag where
+  | low | high
+  deriving BEq
+
+private instance : Readout Flag where
+  width := 1
+  encode a := #v[a == .high]
+  decode v := some (if v[0] then .high else .low)
+
+private def adaptive : Circuit (Option Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  let c ← qubit
+  let d ← qubit
+  gate h a
+  gate h b
+  gate h c
+  let left ← measure a
+  let right ← measure b
+  let r : Option Bool ← if left != right then do
+    let bit ← measure c
+    if bit then gate x d
+    pure (some bit)
+  else pure none
+  return (r, ← measure d)
+
+private def wide (n : Nat) : Circuit (Vector Bool n) := do
+  let qs ← (Vector.range n).mapM fun _ => qubit
+  measureAll qs
+
+private def projected : Circuit (Vector Bool 4) := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  gate h b
+  measureWith #v[a, b] fun bits => #v[bits[1], .fixed true, bits[0], bits[1]]
+
+private def testPath (samples : Array Float) (expected : Option Bool × Bool) : IO Unit := do
+  let draw := fun i => samples[i]?.getD (0.0 / 0.0)
+  let p ← IO.ofExcept (compile adaptive)
+  let q ← IO.ofExcept (readIR p.render)
+  let result ← IO.ofExcept (q.simulate draw)
+  requireTest (result.state.draws == samples.size) "wrong number of samples"
+  requireTest (result.bits == Readout.bits expected) "unexpected raw output"
+  let typed ← IO.ofExcept (runTyped adaptive draw)
+  requireTest (typed == expected) "typed readout"
+
+def main : IO Unit := do
+  testPath #[0.25,0.25,0.25] (none, false)
+  testPath #[0.75,0.75,0.25] (none, false)
+  testPath #[0.75,0.25,0.75,0.25] (some false, false)
+  testPath #[0.25,0.75,0.25,0.75] (some true, true)
+  requireTest (Readout.bits (none : Option Bool) == [false,false]) "absent measurement"
+  requireTest (Readout.ofBits (α := Option Bool) [false,true] == none) "noncanonical padding"
+  requireTest (Readout.ofBits (α := Bool) [] == none) "wrong width"
+  for v in [Flag.low, Flag.high] do
+    requireTest (Readout.ofBits (α := Flag) (Readout.bits v) == some v) "custom readout"
+  for g in [Gate.x, Gate.cx, Gate.ccx] do
+    let op := Op.mk g.name (List.range g.arity) [] 0
+    requireTest ((simplify [g.name] [op,op]).isEmpty) "adjacent inverse"
+    if g.arity > 1 then
+      requireTest ((simplify [g.name] [op,{ op with wires := op.wires.reverse }]).length == 2)
+        "control and target order"
+  let w ← IO.ofExcept (compile (wide 32))
+  requireTest (w.flow.blocks.size == 1 && w.flow.blocks[0]!.ops.length == 32) "terminal enumeration"
+  let p ← IO.ofExcept (compile projected { maxBranches := 0 })
+  requireTest (p.flow.blocks.size == 1 && p.flow.blocks[0]!.output == [1,-2,0,1]) "readout layout"
+  let draw := fun i : Nat => if i == 0 then 0.25 else 0.75
+  let direct ← IO.ofExcept (runTyped projected draw)
+  let bound ← IO.ofExcept (runTyped (projected >>= fun v => pure v[2]) draw)
+  requireTest (direct == #v[false,true,true,false] && bound == direct[2]) "bound readout layout"
+  requireTest ((compile adaptive { maxBranches := 1 }).isOk == false) "branch budget"
+  requireTest ((compile (measure ⟨0⟩)).isOk == false) "bad wire"
+  for g in Gate.all do
+    let wires := List.range g.arity
+    let op : Op := ⟨g.name,wires,List.replicate g.parameters "pi/3",0⟩
+    let program : Flow := { qubits := 3, blocks := #[{ops := [op]}], registers := [] }
+    let checked ← IO.ofExcept program.validate
+    discard <| IO.ofExcept (checked.simulate (fun _ => 0.2))
+  IO.println "LLVQM Lean tests passed"

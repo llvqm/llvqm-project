@@ -1,0 +1,331 @@
+"""OpenQASM 3 and QPY. Explicit classical storage separates public bits
+from measurements used only for feedback. Never evaluate source expressions."""
+from __future__ import annotations
+
+import io
+import json
+import re
+from .core import Error, block, flow, instruction, kernel, width
+from .qir import slots
+
+TEMP = "llvqm_internal"
+OUT = "llvqm_out"
+
+
+def _qasm_register_names(params):
+    """Keep input symbols unchanged and allocate distinct storage names."""
+    used = set(params)
+
+    def fresh(base):
+        name = base
+        suffix = 0
+        while name in used:
+            suffix += 1
+            name = f"{base}_{suffix}"
+        used.add(name)
+        return name
+
+    return fresh("q"), fresh(TEMP), fresh(OUT)
+
+
+def _qasm_angle(expr):
+    # Match a whole symbol in the checked IR grammar, including -π and 2*π/3.
+    expr = re.sub(r"(^|[+*-])π(?=[+/]|$)", r"\1pi", expr)
+    # Integer / integer has integer semantics in OpenQASM.
+    expr = re.sub(r"(^|[+-])(\d+)/", r"\1\2.0/", expr)
+    return expr.replace("+-", "-")
+
+
+def _u_rotations(name, angles, wires):
+    """Emit U or controlled U without adding angles inside a gate matrix."""
+    theta, phi, lam = angles[:3]
+    if name == "cu":
+        return [("p", angles[3], wires[:1]), ("cp", lam, wires),
+                ("cry", theta, wires), ("cp", phi, wires)]
+    return [("p", lam, wires), ("ry", theta, wires), ("p", phi, wires)]
+
+
+def write(ir, fmt, bindings, version="3.0", consumer="standard"):
+    if version not in ("3.0","3.1") or consumer not in ("standard","ibm-composer-v1"):
+        raise Error("unsupported OpenQASM destination")
+    if fmt == "qpy":
+        return dump_qpy(kernel(ir, "lower", bindings=bindings))
+    if bindings:
+        ir = kernel(ir, "lower", bindings=bindings)
+    if ir["coefficients"]["name"] is not None:
+        kernel(ir, "lower", bindings=[(k, "0") for k in ir["params"]])
+    qreg, memory, out = _qasm_register_names(ir["params"])
+    lines = [f"OPENQASM {version};", 'include "stdgates.inc";']
+    lines.append("// llvqm.registers " + json.dumps(ir["registers"]))
+    lines += [f"input float[64] {k};" for k in ir["params"]]
+    if ir["qubits"]:
+        lines.append(f'qubit[{ir["qubits"]}] {qreg};')
+    direct = (consumer == "ibm-composer-v1" and len(ir["blocks"]) == 1 and
+              sorted(ir["blocks"][0]["output"]) == list(range(slots(ir))))
+    addresses = {v: i for i,v in enumerate(ir["blocks"][0]["output"])} if direct else {}
+    if slots(ir) and not direct:
+        lines.append(f"bit[{slots(ir)}] {memory};")
+    if width(ir):
+        prefix = "output " if consumer == "standard" else ""
+        lines.append(f"{prefix}bit[{width(ir)}] {out};")
+
+    def emit(i, pad):
+        if len(lines) > 1000000:
+            raise Error("QASM expansion limit exceeded")
+        b = ir["blocks"][i]
+        for op in b["ops"]:
+            operands = [f"{qreg}[{j}]" for j in op["wires"]]
+            wires = ", ".join(operands)
+            name, args = op["name"], op["angles"]
+            if name == "measure":
+                addr = f'{out}[{addresses[op["slot"]]}]' if direct else f'{memory}[{op["slot"]}]'
+                stmt = f"{addr} = measure {wires}"
+            elif name in ("reset", "barrier"):
+                stmt = name + " " + wires
+            else:
+                args = [_qasm_angle(a) for a in args]
+                if name in ("U", "u3", "cu"):
+                    if name == "u3":
+                        # Rz(x) = exp(-ix/2) P(x). The last pair supplies the
+                        # theta phase without accumulating large gphase angles.
+                        theta, phi, lam = args
+                        gates = [("rz", lam, operands), ("ry", theta, operands),
+                                 ("rz", phi, operands), ("rz", theta, operands),
+                                 ("p", f"-({theta})", operands)]
+                    else:
+                        gates = _u_rotations(name, args, operands)
+                    lines.extend(pad + f"{g}({val}) {', '.join(qs)};" for g, val, qs in gates)
+                    continue
+                stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
+            lines.append(pad + stmt + ";")
+        if b["test"] == -2:
+            emit(b["one"], pad)
+        elif b["test"] >= 0:
+            lines.append(pad + f'if ({memory}[{b["test"]}]) {{')
+            emit(b["one"], pad + "  ")
+            lines.append(pad + "} else {")
+            emit(b["zero"], pad + "  ")
+            lines.append(pad + "}")
+        else:
+            for k, x in enumerate([] if direct else b["output"]):
+                expr = {-1: "false", -2: "true"}.get(x, f"{memory}[{x}]")
+                lines.append(pad + f"{out}[{k}] = {expr};")
+
+    emit(len(ir["blocks"]) - 1, "")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def dump_qpy(ir):
+    from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, qpy
+    from qiskit.circuit.library import GlobalPhaseGate
+    q = QuantumRegister(ir["qubits"], "q")
+    qc = QuantumCircuit(q)
+    memory, out = [], []
+    if slots(ir):
+        memory = ClassicalRegister(slots(ir), TEMP)
+        qc.add_register(memory)
+    if width(ir):
+        out = ClassicalRegister(width(ir), OUT)
+        qc.add_register(out)
+    qc.metadata = {"llvqm_registers": ir["registers"]}
+    budget = 65536
+
+    def emit(i, qc):
+        nonlocal budget
+        budget -= 1
+        if budget < 0:
+            raise Error("QPY expansion limit exceeded")
+        b = ir["blocks"][i]
+        for op in b["ops"]:
+            name, wires, angles = op["name"], op["wires"], list(map(float, op["angles"]))
+            if name == "measure":
+                qc.measure(wires[0], memory[op["slot"]])
+            elif name == "gphase":
+                qc.append(GlobalPhaseGate(angles[0]), [])
+            elif name in ("U", "u3", "cu"):
+                if name == "u3":
+                    for angle in angles:
+                        qc.append(GlobalPhaseGate(-angle/2), [])
+                for gate, val, qs in _u_rotations(name, angles, wires):
+                    getattr(qc, gate)(val, *qs)
+            else:
+                getattr(qc, name.lower())(*angles, *wires)
+        if b["test"] == -2:
+            emit(b["one"], qc)
+        elif b["test"] >= 0:
+            # Keep the classical bit layout identical in every nested block.
+            # Subset captures can move stores to unrelated bits in Aer.
+            yes = QuantumCircuit(*qc.qregs, *qc.cregs)
+            no = QuantumCircuit(*qc.qregs, *qc.cregs)
+            emit(b["one"], yes)
+            emit(b["zero"], no)
+            qc.if_else((memory[b["test"]], 1), yes, no, qc.qubits, qc.clbits)
+        else:
+            for k, x in enumerate(b["output"]):
+                qc.store(out[k], memory[x] if x >= 0 else x == -2)
+
+    emit(len(ir["blocks"])-1, qc)
+    buf = io.BytesIO()
+    qpy.dump(qc, buf)
+    return buf.getvalue()
+
+
+def angle(node, lines=()):
+    from .qasm_static import value, render
+    return render(value(node,{},lines)[0])
+
+
+def read(data, fmt):
+    import openqasm3
+    from openqasm3 import ast as a
+    registers = None
+    if fmt == "qpy":
+        from .qpy import decode
+        text, registers = decode(data, TEMP, OUT)
+    else:
+        text = data.decode()
+        header = re.search(r"^// llvqm.registers (.+)$", text, re.M)
+        if header:
+            registers = json.loads(header[1])
+    from .qasm_static import Expander, integer
+    exp = Expander(text,fmt=="qpy")
+    try:
+        tree = openqasm3.parse(text)
+    except openqasm3.parser.QASM3ParsingError as e:
+        raise Error("invalid OpenQASM source") from e
+    if tree.version not in (None,"3","3.0","3.1"):
+        raise Error("expected OpenQASM 3")
+    nodes = tree.statements
+    outputs = []
+    qs, cs, params, code = {}, {}, [], []
+    nq = 0
+    for s in nodes:
+        if isinstance(s, a.Include) and s.filename == "stdgates.inc":
+            continue
+        if isinstance(s,a.QuantumGateDefinition):
+            if s.name.name in exp.defs:
+                raise Error("duplicate gate definition")
+            exp.defs[s.name.name] = s
+        elif isinstance(s,a.ConstantDeclaration) and isinstance(s.type,(a.IntType,a.UintType)):
+            exp.constants[s.identifier.name] = ({"":integer(s.init_expression,exp.constants)},True)
+        elif isinstance(s, a.QubitDeclaration):
+            count = integer(s.size,exp.constants) if s.size else 1
+            if s.qubit.name in qs or not 0 < count <= 1000000:
+                raise Error("invalid qubit declaration")
+            qs[s.qubit.name] = list(range(nq, nq+count))
+            nq += count
+        elif isinstance(s, (a.ClassicalDeclaration, a.IODeclaration)) and isinstance(s.type, a.BitType):
+            count = integer(s.type.size,exp.constants) if s.type.size else 1
+            if s.identifier.name in cs or not 0 < count <= 1000000:
+                raise Error("invalid bit declaration")
+            cs[s.identifier.name] = [(s.identifier.name, i) for i in range(count)]
+            if isinstance(s,a.IODeclaration):
+                if s.io_identifier.name != "output":
+                    raise Error("runtime classical inputs unsupported")
+                outputs.append(s.identifier.name)
+            elif s.init_expression is not None:
+                if not isinstance(s.init_expression,a.QuantumMeasurement):
+                    raise Error("expected a measurement initializer")
+                code.append(a.QuantumMeasurementStatement(s.init_expression,s.identifier))
+        elif isinstance(s, a.IODeclaration) and isinstance(s.type, (a.AngleType, a.FloatType)):
+            if s.io_identifier.name != "input":
+                raise Error("expected an input angle")
+            params.append(s.identifier.name)
+        else:
+            code.append(s)
+
+    def refs(x, table, env=None):
+        if isinstance(x, a.Identifier):
+            if x.name not in table:
+                raise Error(f"undeclared register {x.name}")
+            return table[x.name]
+        if isinstance(x, a.IndexedIdentifier):
+            reg, indices = x.name.name, x.indices[0]
+        elif isinstance(x, a.IndexExpression):
+            reg, indices = x.collection.name, x.index
+        else:
+            raise Error(f"unsupported reference {type(x).__name__}")
+        if len(indices) != 1:
+            raise Error("expected a single constant index")
+        idx = integer(indices[0],env or exp.constants)
+        if reg not in table or not 0 <= idx < len(table[reg]):
+            raise Error(f"invalid address {reg}[{idx}]")
+        return [table[reg][idx]]
+
+    def read_bit(expr, values, env=None):
+        if isinstance(expr, (a.BooleanLiteral, a.IntegerLiteral)) and expr.value in (0,1):
+            return -2 if expr.value else -1
+        addr, = refs(expr, cs, env)
+        if addr not in values:
+            raise Error(f"read before write: {addr}")
+        return values[addr]
+
+    # Composer uses plain bit arrays. Recognize the generated pair even when
+    # a tool strips LLVQM's register metadata. A suffixed name on its own
+    # can be a public array in an unrelated program.
+    _, memory, out = _qasm_register_names(params)
+    if registers is None and out not in cs:
+        memory = TEMP
+    names = outputs or [name for name in cs if name != memory]
+    public = [key for name in names for key in cs[name]]
+    if registers is None:
+        registers = [dict(name=name, width=len(cs[name])) for name in names]
+    if sum(r["width"] for r in registers) != len(public):
+        raise Error("inconsistent public output metadata")
+    blocks = []
+    fresh = 0
+
+    def build(nodes, values, initial=()):
+        nonlocal fresh
+        ops = list(initial)
+        for pos,s in enumerate(nodes):
+            if fresh + len(blocks) > 200000:
+                raise Error("OpenQASM expansion limit exceeded")
+            if isinstance(s,dict):
+                ops.append(s)
+                continue
+            env = exp.constants
+            if isinstance(s,tuple):
+                s,env = s
+            if isinstance(s, a.QuantumMeasurementStatement):
+                wires = refs(s.measure.qubit, qs, env)
+                keys = refs(s.target, cs, env) if s.target else [None]*len(wires)
+                for q, key in zip(wires, keys, strict=True):
+                    ops.append(instruction("measure", q, slot=fresh))
+                    if key is not None:
+                        values[key] = fresh
+                    fresh += 1
+            elif isinstance(s, a.ClassicalAssignment) and s.op.name == "=":
+                key, = refs(s.lvalue, cs, env)
+                values[key] = read_bit(s.rvalue, values, env)
+            elif isinstance(s, a.BranchingStatement):
+                expr = s.condition
+                invert = False
+                if isinstance(expr, a.BinaryExpression) and expr.op.name in ("==","!="):
+                    if getattr(expr.rhs, "value", None) not in (0,1):
+                        raise Error("expected a one-bit comparison")
+                    invert = (expr.op.name == "==") != bool(expr.rhs.value)
+                    expr = expr.lhs
+                if isinstance(expr, a.UnaryExpression) and expr.op.name == "!":
+                    invert = not invert
+                    expr = expr.expression
+                slot = read_bit(expr, values, env)
+                arms = [s.if_block, s.else_block]
+                if invert:
+                    arms.reverse()
+                tail = nodes[pos+1:]
+                if slot < 0:
+                    return build(arms[slot == -1]+tail, values, ops)
+                yes = build(arms[0]+tail, values.copy())
+                no = build(arms[1]+tail, values.copy())
+                blocks.append(block(ops, test=slot, one=yes, zero=no))
+                return len(blocks)-1
+            else:
+                raise Error(f"unsupported OpenQASM statement {type(s).__name__}")
+        if any(k not in values for k in public):
+            raise Error("public bit not defined on every path")
+        blocks.append(block(ops, [values[k] for k in public]))
+        return len(blocks)-1
+
+    build(exp.expand(code,qs,refs), {})
+    return flow(nq, blocks, len(public), registers, params)

@@ -1,0 +1,386 @@
+import io
+import unittest
+
+import llvqm as l
+from llvqm.core import block, flow, instruction as op
+from llvqm.physical import check_physical
+from llvqm.qir import parse, verify_generated
+from llvqm.qiskit_io import read
+
+TARGET = "ibm-kingston-composer-v1"
+
+
+def all_gates():
+    ops = []
+    for name in "id x y z h s sdg t tdg sx rx ry rz p U u3 gphase cx cy cz ch swap crx cry crz cp cu ccx cswap".split():
+        n = 0 if name=="gphase" else 3 if name in ("ccx","cswap") else 2 if name[0]=="c" or name=="swap" else 1
+        k = 4 if name=="cu" else 3 if name in ("U","u3") else int(name in "rx ry rz p gphase crx cry crz cp".split())
+        ops.append(op(name,*range(n),angles=["pi/3"]*k))
+    ops.extend(op("measure",i,slot=i) for i in range(3))
+    return flow(3,[block(ops,[0,1,2])],3,[dict(name="flag",width=1),dict(name="value",width=2)])
+
+
+class Targets(unittest.TestCase):
+    def test_qasm_pi_in_parameter_names(self):
+        from qiskit import qasm3
+
+        params = ["πtheta", "pitheta", "thetaπ", "aπb"]
+        ops = [op("rx", 0, angles=["πtheta"]),
+               op("ry", 0, angles=["pitheta+-thetaπ+2*aπb/3+π/4"]),
+               op("rz", 0, angles=["-π+πtheta"])]
+        source = l.export(flow(1, [block(ops)], 0, params=params), "qasm")
+        circuit = qasm3.loads(source.decode())
+        self.assertEqual({p.name for p in circuit.parameters}, set(params))
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["params"], params)
+        self.assertEqual([gate["angles"] for gate in restored["blocks"][0]["ops"]],
+                         [["πtheta"], ["pitheta+-thetaπ+2*aπb/3+pi/4"], ["-pi+πtheta"]])
+
+    def test_qasm_pi_in_decomposed_gates(self):
+        for name in ("U", "u3"):
+            with self.subTest(name=name):
+                gate = op(name, 0, angles=["π+π2", "3*π/4", "-π2"])
+                ir = flow(1, [block([gate])], 0, params=["π2"])
+                source = l.export(ir, "qasm").decode()
+                self.assertIn("ry(pi+π2)", source)
+                phase = "rz" if name == "u3" else "p"
+                self.assertIn(f"{phase}(3*pi/4)", source)
+                self.assertIn(f"{phase}(-π2)", source)
+                if name == "u3":
+                    self.assertIn("p(-(pi+π2))", source)
+
+    def assert_u_matrix(self, ir, expected):
+        import numpy as np
+        from qiskit import qasm3, qpy
+        from qiskit.quantum_info import Operator
+
+        def load_qpy(data):
+            circuit, = qpy.load(io.BytesIO(data))
+            return circuit
+
+        for fmt in ("qpy", "qasm"):
+            with self.subTest(fmt=fmt):
+                data = l.export(ir, fmt)
+                direct = load_qpy(data) if fmt == "qpy" else qasm3.loads(data.decode())
+                restored = load_qpy(l.export(read(data, fmt), "qpy"))
+                for circuit in (direct, restored):
+                    np.testing.assert_allclose(Operator(circuit).data, expected, atol=1e-12, rtol=0)
+
+    def test_qasm_u3_integer_phase(self):
+        import cmath
+        from qiskit.circuit.library import UGate
+
+        large = 2**1023
+        for angles, phase in [([1, 0, 0], -.5), ([0, -2, -1], 1.5), ([large, large, 0], -large)]:
+            with self.subTest(angles=angles):
+                ir = flow(1, [block([op("u3", 0, angles=map(str, angles))])], 0)
+                self.assert_u_matrix(ir, cmath.exp(1j*phase) * UGate(*angles).to_matrix())
+
+    def test_qasm_parameter_names_with_direct_measurement(self):
+        from qiskit import qasm3
+
+        params = ["q", "q_1", "llvqm_out", "llvqm_out_1"]
+        ops = [op("rx", 0, angles=["+".join(params)]), op("measure", 0)]
+        ir = flow(1, [block(ops, [0])], 1, params=params)
+        source = l.export(ir, "qasm", consumer="ibm-composer-v1")
+        circuit = qasm3.loads(source.decode())
+        self.assertEqual({p.name for p in circuit.parameters}, set(params))
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["params"], params)
+        self.assertEqual(restored["blocks"], ir["blocks"])
+
+    def test_qasm_parameter_names_with_feedback(self):
+        import openqasm3
+        from openqasm3 import ast
+
+        params = ["q", "q_1", "llvqm_internal", "llvqm_internal_1", "llvqm_out", "llvqm_out_1"]
+        ir = flow(2, [
+            block([op("cx", 0, 1), op("measure", 1, slot=1)], [0, 1]),
+            block([op("reset", 1), op("measure", 1, slot=2)], [0, 2]),
+            block([op("rx", 0, angles=["+".join(params)]), op("barrier", 0, 1),
+                   op("measure", 0)], test=0, one=0, zero=1),
+        ], 2, params=params)
+        for consumer in ("standard", "ibm-composer-v1"):
+            with self.subTest(consumer=consumer):
+                source = l.export(ir, "qasm", consumer=consumer)
+                names = []
+                for stmt in openqasm3.parse(source.decode()).statements:
+                    if isinstance(stmt, ast.QubitDeclaration):
+                        names.append(stmt.qubit.name)
+                    elif isinstance(stmt, (ast.ClassicalDeclaration, ast.IODeclaration)):
+                        names.append(stmt.identifier.name)
+                self.assertEqual(len(set(names)), len(params) + 3)
+                restored = l.kernel(read(source, "qasm"))
+                self.assertEqual(restored["params"], params)
+                self.assertEqual(restored["blocks"], ir["blocks"])
+                self.assertEqual(restored["registers"], ir["registers"])
+                stripped = b"\n".join(line for line in source.splitlines() if not line.startswith(b"//"))
+                self.assertEqual(l.kernel(read(stripped, "qasm"))["blocks"], ir["blocks"])
+
+    def test_qasm_unrelated_suffixed_register_is_public(self):
+        source = b"""OPENQASM 3.0;
+        input float[64] llvqm_internal;
+        qubit q;
+        bit[1] llvqm_internal_1;
+        rx(llvqm_internal) q;
+        llvqm_internal_1[0] = measure q;"""
+        restored = l.kernel(read(source, "qasm"))
+        self.assertEqual(restored["registers"], [dict(name="llvqm_internal_1", width=1)])
+
+    def test_isa_exact(self):
+        src = "OPENQASM 3.0;\nrzz(-pi/4) $1, $2;"
+        result = check_physical(src,TARGET)
+        self.assertEqual(result["violations"],1)
+        self.assertEqual(result["findings"][0]["line"],2)
+        self.assertEqual(check_physical(src.replace("-pi","pi"),TARGET)["status"],3)
+        isa = dict(llvqm_isa=1,name="test",qubits=3,instructions=[
+            dict(name="rzz",arity=2,parameters=1,bounds=[["0","pi/2"]],operands=[[1,2]])])
+        self.assertEqual(check_physical(src.replace("-pi/4","pi/2"),isa)["status"],0)
+        self.assertEqual(check_physical(src.replace("-pi/4","1.570796326794896619231"),isa)["status"],3)
+        self.assertEqual(check_physical(src.replace("-pi/4","1.57079632679489661924"),isa)["status"],1)
+
+    def test_all_gates(self):
+        ir = all_gates()
+        for fmt,target in [("qpy",None),("qasm",None),("qasm",TARGET)]:
+            with self.subTest(fmt=fmt,target=target):
+                restored = l.kernel(read(l.export(ir,fmt,target=target),fmt))
+                self.assertEqual(restored["registers"],ir["registers"])
+                for seed in range(5):
+                    self.assertEqual(l.run(ir,seed=seed)["bits"],l.run(restored,seed=seed)["bits"])
+
+    def test_controlled_angle_reduction(self):
+        ir = flow(2,[block([op("cp",0,1,angles=["18014398509481985*pi/8"])])],0)
+        q = l.export(ir,"qasm",target=TARGET,version="3.1")
+        self.assertEqual(q.count(b"barrier"),2)
+        self.assertIn(b"pi/16",q)
+        self.assertNotIn(b"180143",q)
+
+    def test_static(self):
+        src = b"""OPENQASM 3.0;
+        include "stdgates.inc";
+        const int n = 3;
+        gate flip a { x a; }
+        qubit[n] q;
+        for int i in [0:n-2] { inv @ flip q[i]; }
+        ctrl(2) @ x q[0],q[1],q[2];
+        pow(2) @ x q[1];
+        negctrl @ x q[2],q[0];
+        bit[n] data = measure q;
+        output bit[2] value;
+        value[0] = data[2];
+        value[1] = data[0];"""
+        ir = l.kernel(read(src,"qasm"))
+        self.assertEqual(l.run(ir,seed=2)["bits"],[True,True])
+        self.assertEqual(ir["registers"],[dict(name="value",width=2)])
+
+    def test_qpy_u2_phase(self):
+        import numpy as np
+        from qiskit import QuantumCircuit, qpy
+        from qiskit.circuit.library import U2Gate
+        from qiskit.quantum_info import Operator
+
+        for phi, lam in [(0, 0), (.25, -.5)]:
+            with self.subTest(phi=phi, lam=lam):
+                circuit = QuantumCircuit(1)
+                circuit.append(U2Gate(phi, lam), [0])
+                buf = io.BytesIO()
+                qpy.dump(circuit, buf)
+                ir = l.kernel(read(buf.getvalue(), "qpy"))
+                restored, = qpy.load(io.BytesIO(l.export(ir, "qpy")))
+                # Operator.equiv would ignore a spurious global phase.
+                np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data,
+                                           atol=1e-12, rtol=0)
+
+    def test_qpy_u3_phase_overflow(self):
+        from qiskit import qpy
+
+        large = 2**1023
+        gate = op("u3", 0, angles=[str(large), str(large), "1"])
+        data = l.export(flow(1, [block([gate])], 0), "qpy")
+        circuit, = qpy.load(io.BytesIO(data))
+        phases = [row.operation.params[0] for row in circuit.data
+                  if row.operation.name == "global_phase"]
+        self.assertEqual(phases, [-large/2, -large/2, -.5])
+        restored = l.kernel(read(data, "qpy"), "lower")
+        self.assertEqual([float(g["angles"][0]) for g in restored["blocks"][0]["ops"]
+                          if g["name"] == "gphase"], phases)
+
+    def test_large_u_matrices(self):
+        import cmath
+        import numpy as np
+
+        for phi, lam in [(10**16, 1), (2**1023, 2**1023)]:
+            phase = cmath.exp(1j*phi) * cmath.exp(1j*lam)
+            factor = cmath.exp(-.5j*phi) * cmath.exp(-.5j*lam)
+            gamma = cmath.exp(.25j)
+            for name, diagonal in [("U", [1, phase]), ("u3", [factor, factor*phase]),
+                                   ("cu", [1, gamma, 1, gamma*phase])]:
+                with self.subTest(name=name, phi=phi, lam=lam):
+                    angles = ["0", str(phi), str(lam)]
+                    if name == "cu":
+                        angles.append("1/4")
+                    n = 2 if name == "cu" else 1
+                    gate = op(name, *range(n), angles=angles)
+                    self.assert_u_matrix(flow(n, [block([gate])], 0), np.diag(diagonal))
+
+    def test_qpy_missing_metadata(self):
+        from qiskit import qpy
+        qc, = qpy.load(io.BytesIO(l.export(all_gates(),"qpy")))
+        qc.metadata = {}
+        buf = io.BytesIO()
+        qpy.dump(qc,buf)
+        rebuilt = l.kernel(read(buf.getvalue(),"qpy"))
+        self.assertEqual(l.run(rebuilt,seed=4)["bits"],l.run(all_gates(),seed=4)["bits"])
+
+    def test_qasm_arithmetic(self):
+        ir = read(b"qubit q; rx(1/2*pi) q; rz(1.0/2*tau) q;","qasm")
+        self.assertEqual([op["angles"] for op in ir["blocks"][0]["ops"]],[["0"],["pi"]])
+
+
+class Backend(unittest.TestCase):
+    @staticmethod
+    def result_qir(body):
+        return """define i64 @main() #0 {
+entry:
+""" + body + """}
+declare void @__quantum__qis__x__body(ptr)
+declare void @__quantum__qis__mz__body(ptr, ptr)
+declare i1 @__quantum__rt__read_result(ptr)
+declare void @__quantum__rt__bool_record_output(i1, ptr)
+declare void @__quantum__rt__result_record_output(ptr, ptr)
+attributes #0 = { "entry_point" "qir_profiles"="adaptive_profile" "required_num_qubits"="1" "required_num_results"="1" }
+!llvm.module.flags = !{!0}
+!0 = !{i32 1, !"qir_major_version", i32 2}
+"""
+
+    def test_qir_double_round_trip(self):
+        import struct
+        import sys
+        from fractions import Fraction
+
+        values = [float(2**80), -0.1, -float(2**80), 5e-324, sys.float_info.max]
+        ir = flow(1, [block([op("rx", 0, angles=[str(2**80)]), op("measure", 0)], [0])], 1)
+        source = l.export(ir, "ll").decode()
+        decimal = format(values[0], ".17e")
+        self.assertIn("double " + decimal, source)
+        for value in values:
+            for literal in (format(value, ".17e"), "0x" + struct.pack(">d", value).hex()):
+                with self.subTest(literal=literal):
+                    restored = l.kernel(parse(source.replace(decimal, literal)))
+                    angle, = restored["blocks"][0]["ops"][0]["angles"]
+                    self.assertEqual(Fraction(angle), Fraction.from_float(value))
+                    if value == values[0]:
+                        for sample, expected in [(.1, True), (.5, False)]:
+                            self.assertEqual(l.run(restored, [sample])["bits"], [expected])
+
+    def test_qir_invalid_double(self):
+        ir = flow(1, [block([op("rz", 0, angles=["1"])])], 0)
+        source = l.export(ir, "ll").decode()
+        for literal in ("0x1234", "0x7FF0000000000000", "0x7FF8000000000000", "1.0e+999", "1/2"):
+            with self.subTest(literal=literal), self.assertRaises(l.Error):
+                parse(source.replace(format(1., ".17e"), literal))
+
+    def test_qir_read_survives_result_reuse(self):
+        # Both measurements write r0. The SSA values must retain opposite bits.
+        source = self.result_qir("""
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  %first = call i1 @__quantum__rt__read_result(ptr null)
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  %second = call i1 @__quantum__rt__read_result(ptr null)
+  br i1 %first, label %yes, label %no
+yes:
+  call void @__quantum__rt__bool_record_output(i1 true, ptr null)
+  ret i64 0
+no:
+  call void @__quantum__rt__bool_record_output(i1 false, ptr null)
+  ret i64 0
+""")
+        for name, expected in (("first", True), ("second", False)):
+            with self.subTest(name=name):
+                ir = l.kernel(parse(source.replace("br i1 %first", f"br i1 %{name}")))
+                for jit in (False, True):
+                    shot = l.run(ir, [.25,.75], jit=jit)
+                    self.assertEqual(shot["measurements"], [[0, True], [1, False]])
+                    self.assertEqual(shot["bits"], [expected])
+
+    def test_qir_output_survives_result_reuse(self):
+        source = self.result_qir("""
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  ret i64 0
+""")
+        ir = l.kernel(parse(source))
+        for jit in (False, True):
+            self.assertEqual(l.run(ir, [.25, .75], jit=jit)["bits"], [False, True])
+
+    def test_qir_read_before_write(self):
+        source = self.result_qir("""
+  %early = call i1 @__quantum__rt__read_result(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  ret i64 0
+""")
+        with self.assertRaisesRegex(l.Error, "uninitialized QIR result 0"):
+            parse(source)
+
+    def test_qir_shared_successors(self):
+        # Count comparisons at the shared leaf instead of timing the verifier.
+        class Slot(int):
+            comparisons = 0
+            __hash__ = int.__hash__
+
+            def __eq__(self, other):
+                self.comparisons += 1
+                return super().__eq__(other)
+
+        slot = Slot(0)
+        blocks = [block([], [slot])]
+        for i in range(12):
+            blocks.append(block([], test=0, one=i, zero=i))
+        blocks[-1]["ops"] = [op("measure", 0)]
+        ir = flow(1, blocks, 1)
+        verify_generated(ir, l.export(ir, "ll").decode())
+        self.assertLessEqual(slot.comparisons, len(blocks))
+
+    def test_qir_reject_changed_successors(self):
+        from unittest.mock import patch
+
+        ir = flow(1, [block([op("x", 0)], [-2]), block([], [-1]),
+                      block([op("measure", 0)], test=0, one=0, zero=1)], 1)
+        source = l.export(ir, "ll").decode()
+        swapped = parse(source)
+        entry = swapped["blocks"][-1]
+        entry["one"], entry["zero"] = entry["zero"], entry["one"]
+        altered = parse(source.replace("x__body", "z__body"))
+        # Simulate a translation error while keeping the original text intact.
+        for changed in (swapped, altered):
+            with patch("llvqm.qir.parse", return_value=changed):
+                with self.assertRaisesRegex(l.Error, "QIR check failed"):
+                    verify_generated(ir, source)
+
+    def test_orc(self):
+        ir = all_gates()
+        self.assertEqual(l.run(ir,seed=3)["bits"],l.run(ir,seed=3,jit=True)["bits"])
+
+    def test_reject_changed(self):
+        ir = flow(1,[block([op("x",0),op("measure",0)],[0])],1)
+        source = l.export(ir,"ll").decode()
+        verify_generated(ir,source)
+        with self.assertRaises(l.Error):
+            verify_generated(ir,source.replace("x__body","z__body"))
+        for changed in [source.replace("base_profile","bad_profile"),
+                        source.replace("label %measurements","label %missing"),
+                        source.replace("i64 @main()","i64 @main(i1 %x)")]:
+            with self.assertRaises(l.Error):
+                parse(changed)
+
+    def test_join(self):
+        ir = flow(2,[block([op("measure",1,slot=1)],[1,0]),block([op("x",1)],test=-2),
+                     block([op("z",1)],test=-2),block([op("h",0),op("measure",0)],test=0,one=2,zero=1)],2)
+        for samples,bits in [([.25,.2],[False,True]),([.75,.2],[True,False])]:
+            self.assertEqual(l.run(ir,samples,jit=True)["bits"],bits)
+            self.assertEqual(l.run(ir,samples)["bits"],bits)

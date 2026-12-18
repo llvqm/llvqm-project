@@ -1,0 +1,84 @@
+import LLVQM
+import LLVQM.IR.Rules
+import LLVQM.ISA
+import LLVQM.Target
+import Lean
+
+open LLVQM Lean
+
+/-- Inspect resolved module headers before elaborating project code. This
+    enforces a dependency boundary; it is not a sandbox for Lean programs. -/
+private partial def visit (mod : Name) (chain : String) (stdlib : System.FilePath)
+    (seen : NameSet) : IO NameSet := do
+  if seen.contains mod then return seen
+  let path := s!"{chain} → {mod}"
+  if mod.getRoot == `Mathlib then throw (IO.userError s!"mathlib dependency: {path}")
+  let file ← findOLean mod
+  let mut done := seen.insert mod
+  if file.toString.startsWith (stdlib.toString ++ "/") then return done
+  unless ← file.pathExists do throw (IO.userError s!"unresolved module: {path}")
+  let (info, _) ← readModuleData file
+  for imp in info.imports do
+    done ← visit imp.module path stdlib done
+  return done
+
+private def preflight (source file : String) : IO Unit := do
+  let sysroot ← findSysroot
+  initSearchPath sysroot
+  let (imports, _, messages) ← Lean.Elab.parseImports source file
+  if messages.hasErrors then throw (IO.userError s!"{file}: invalid import header")
+  let mut done : NameSet := {}
+  for imp in imports do
+    done ← visit imp.module file (← getLibDir sysroot) done
+
+private structure Request where
+  action : String
+  flow : Flow
+  passes : List String := ["x","cx","ccx","merge-rz"]
+  samples : List Float := []
+  bindings : IR.Bindings := []
+  maxQubits : Nat := 20
+  deriving FromJson
+
+private def kernel (input : String) : LLVQM.Result String := do
+  let r : Request ← fromJson? (← Json.parse input)
+  let p ← r.flow.validate
+  match r.action with
+  | "check" => return p.render
+  | "opt" => return (← p.optimize r.passes).render
+  | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
+  | "lower" => return (← p.numeric r.bindings).render
+  | "run" =>
+    let samples := r.samples.toArray
+    let shot ← p.simulate (fun i => samples[i]?.getD (0.0 / 0.0)) r.bindings r.maxQubits
+    return shot.json.compress
+  | _ => throw "unknown kernel operation"
+
+def main (args : List String) : IO UInt32 := do
+  try
+    match args with
+    | ["--check-imports", file] =>
+      preflight (← (← IO.getStdin).readToEnd) file
+      return 0
+    | ["--isa"] =>
+      let doc ← IO.ofExcept (Json.parse (← (← IO.getStdin).readToEnd))
+      let target ← IO.ofExcept (doc.getObjVal? "target")
+      let rows ← IO.ofExcept (doc.getObjValAs? (List LLVQM.OpenQASM.ISA.Row) "rows")
+      IO.println (← IO.ofExcept (LLVQM.OpenQASM.ISA.inspect target rows)).compress
+      return 0
+    | ["--rule"] =>
+      let rule ← IO.ofExcept <| LLVQM.IR.Rule.parse (← (← IO.getStdin).readToEnd)
+      IO.println rule.render
+      return 0
+    | ["--kernel"] =>
+      IO.println (← IO.ofExcept (kernel (← (← IO.getStdin).readToEnd)))
+      return 0
+    | _ =>
+      let root := (← IO.appPath).parent.get!.parent.get!.parent.get!.parent.get!
+      let localPy := root / ".venv" / "bin" / "python"
+      let py := (← IO.getEnv "LLVQM_PYTHON").getD (if ← localPy.pathExists then localPy.toString else "python3")
+      let child ← IO.Process.spawn { cmd := py, args := #[toString (root / "python" / "cli.py")] ++ args.toArray }
+      child.wait
+  catch e =>
+    IO.eprintln e.toString
+    return 1

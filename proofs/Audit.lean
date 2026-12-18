@@ -1,0 +1,19 @@
+import LLVQMProofs
+import Lean.Util.CollectAxioms
+
+open LLVQM
+
+run_cmd do
+  let allowed := [``propext, ``Classical.choice, ``Quot.sound]
+  let targets := [``Dynamic.cancel_preserves_walk, ``Flow.validate_sound, ``IR.angle_sound, ``IR.Program.declared_sound, ``simplify_preserves,
+    ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
+    ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
+    ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``IR.Rule.collectedRz,
+    ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
+    ``IR.gate_reducePi]
+  for thm in targets do
+    let axioms ← Lean.collectAxioms thm
+    let unexpected := axioms.filter (!allowed.contains ·)
+    unless unexpected.isEmpty do
+      throwError "{thm} depends on unapproved axioms {unexpected}"
+  Lean.logInfo m!"Checked dependencies of {targets.length} LLVQM results"
