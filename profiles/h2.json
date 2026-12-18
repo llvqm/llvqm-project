@@ -1,0 +1,39 @@
+{
+  "schema": "llvqm.profile/1",
+  "revision": "h2-2026-12-18.1",
+  "initial_zero": true,
+  "device": "h2",
+  "backend": "H2-1",
+  "format": "QIR 2.0/quantinuum-qircheck 0.9.0",
+  "qubits": 56,
+  "unit": "radian",
+  "readout": "record-output",
+  "mid_measure": true,
+  "branch": true,
+  "forbidden_in_branch": [],
+  "instructions": {
+    "x": [1],
+    "y": [1],
+    "z": [1],
+    "h": [1],
+    "s": [1],
+    "sdg": [1],
+    "t": [1],
+    "tdg": [1],
+    "rx": [1,null],
+    "ry": [1,null],
+    "rz": [1,null],
+    "cx": [2],
+    "cz": [2],
+    "rzz": [2,null],
+    "measure": [1],
+    "reset": [1],
+    "if_else": [0]
+  },
+  "sources": [
+    "https://docs.quantinuum.com/systems/_static/assets/data_sheets/Quantinuum%20H2%20Product%20Data%20Sheet.pdf",
+    "https://docs.quantinuum.com/nexus/trainings/notebooks/basics/qir/guppy_to_qir.html",
+    "https://pypi.org/project/quantinuum-qircheck/0.9.0/"
+  ],
+  "coupling": "all-to-all"
+}

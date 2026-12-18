@@ -54,7 +54,7 @@ def check_physical(source, target):
     rows = []
     lines = source.splitlines()
 
-    def visit(statements):
+    def visit(statements, depth=0):
         for s in statements:
             line = s.span.start_line
             if isinstance(s, (a.Include, a.QuantumGateDefinition)):
@@ -62,9 +62,9 @@ def check_physical(source, target):
             if isinstance(s,a.ClassicalDeclaration) and isinstance(s.type,a.BitType) and not s.init_expression:
                 continue
             if isinstance(s,a.BranchingStatement):
-                rows.append(dict(line=line, op=instruction("if_else")))
-                visit(s.if_block)
-                visit(s.else_block)
+                rows.append(dict(line=line, op=instruction("if_else"), depth=depth))
+                visit(s.if_block, depth+1)
+                visit(s.else_block, depth+1)
                 continue
             if isinstance(s,a.QuantumMeasurementStatement):
                 op = instruction("measure", wire(s.measure.qubit))
@@ -76,7 +76,7 @@ def check_physical(source, target):
                 op = instruction(s.name.name, *map(wire, s.qubits), angles=[angle(x,lines) for x in s.arguments])
             else:
                 raise Error(f"line {line}: unsupported physical statement {type(s).__name__}")
-            rows.append(dict(line=line, op=op))
+            rows.append(dict(line=line, op=op, depth=depth))
 
     try:
         statements = openqasm3.parse(source).statements

@@ -26,6 +26,7 @@ jobs:
         if: matrix.suite == 'native'
         run: |
           sudo apt-get install -y clang-18 llvm-18
+          python -m pip install -r python/requirements-h2.txt
           echo LLVM_BIN=/usr/lib/llvm-18/bin >> "$GITHUB_ENV"
       - name: Fetch proof dependencies
         if: matrix.suite == 'proofs'

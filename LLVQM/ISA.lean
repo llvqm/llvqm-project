@@ -38,6 +38,8 @@ structure ISA where
   /-- Physical indices lie below this count when it is declared. -/
   qubits : Option Nat := none
   natives : List Native
+  /-- Instructions that are legal only outside conditional bodies. -/
+  forbiddenInBranch : List String := []
   deriving Repr, BEq
 
 namespace ISA
@@ -107,7 +109,7 @@ private def readNative (json : Lean.Json) : Except String Native := do
 /-- Read version 1 of the JSON constraint format. -/
 def ofJson (text : String) : Except String ISA := do
   let json ← (Lean.Json.parse text).mapError fun message => s!"invalid ISA JSON ({message})"
-  onlyFields json ["llvqm_isa", "name", "qubits", "instructions"]
+  onlyFields json ["llvqm_isa", "name", "qubits", "instructions", "forbidden_in_branch"]
   unless (← field json "llvqm_isa") == (1 : Nat) do throw "unsupported llvqm_isa version"
   let name : String ← field json "name"
   let qubits : Option Nat ← field? json "qubits"
@@ -115,7 +117,10 @@ def ofJson (text : String) : Except String ISA := do
   let natives ← entries.mapM readNative
   let names := natives.map (·.name)
   unless names.eraseDups.length == names.length do throw "duplicate instruction name"
-  return { name, qubits, natives }
+  let forbiddenInBranch := (← field? json "forbidden_in_branch").getD []
+  unless forbiddenInBranch.all (names.contains ·) do
+    throw "conditional restriction for an unknown instruction"
+  return { name, qubits, natives, forbiddenInBranch }
 
 end ISA
 
@@ -285,6 +290,7 @@ private partial def checkAll (isa : ISA) (lineOf : Nat → Nat) :
 structure Row where
   line : Nat
   op : LLVQM.Op
+  depth : Option Nat := none
   deriving Lean.FromJson
 
 /-- The front end visits both arms of every condition. Check each physical
@@ -296,7 +302,17 @@ def inspect (target : Lean.Json) (rows : List Row) : Except String Lean.Json := 
     if op.name == "barrier" then return Physical.barrier row.line op.wires
     if op.name == "if_else" then return Physical.branch row.line [] []
     return Physical.call row.line op.name (← op.angles.mapM readAngle) op.wires
-  let r := checkAll isa id calls {isa := isa.name}
+  let mut r := checkAll isa id calls {isa := isa.name}
+  for row in rows do
+    if isa.forbiddenInBranch.contains row.op.name then
+      match row.depth with
+      | some 0 => pure ()
+      | some _ =>
+        let f := Finding.mk row.line .violation row.op.name "not supported inside a conditional"
+        r := { r with findings := r.findings.push f }
+      | none =>
+        let f := Finding.mk row.line .unverified row.op.name "conditional depth is unknown"
+        r := { r with findings := r.findings.push f }
   return r.toJson.setObjVal! "status" (Lean.toJson r.exitCode.toNat)
 
 end ISA

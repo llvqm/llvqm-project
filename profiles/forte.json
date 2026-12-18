@@ -1,0 +1,27 @@
+{
+  "schema": "llvqm.profile/1",
+  "revision": "forte-2026-12-18.1",
+  "initial_zero": true,
+  "device": "forte",
+  "backend": "qpu.forte-1",
+  "format": "ionq.circuit.v1/native",
+  "qubits": 36,
+  "unit": "turn",
+  "readout": "wire-order",
+  "mid_measure": false,
+  "branch": false,
+  "forbidden_in_branch": [],
+  "instructions": {
+    "gpi": [1,["0","1"]],
+    "gpi2": [1,["0","1"]],
+    "zz": [2,["0","1/4"]]
+  },
+  "sources": [
+    "https://www.ionq.com/quantum-systems/compare",
+    "https://docs.ionq.com/api-reference/v0.4/jobs/create-job",
+    "https://docs.ionq.com/features/getting-started-with-native-gates",
+    "https://qiskit-community.github.io/qiskit-ionq/_modules/qiskit_ionq/ionq_job.html",
+    "https://qiskit-community.github.io/qiskit-ionq/_modules/qiskit_ionq/helpers.html"
+  ],
+  "coupling": "all-to-all"
+}
