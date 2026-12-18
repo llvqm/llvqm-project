@@ -47,3 +47,21 @@ the measurement records. Use `llvqm.ionq.decode(program, path, receipt,
 raw, encoding="wire-order")` to recheck these together, or pass
 `encoding="decimal"` for decimal histogram keys. A wire-order string
 begins at wire zero. Decoding in the absence of an encoding is unverified.
+
+## H2 bitcode
+
+Use `llvqm.h2.CODEC` for the H2 target. The writer calls `llvm-as` on
+the device module without linking any local runtime. On the staged bytes,
+`opt -passes=verify` checks LLVM validity and `llvm-dis` reconstructs the
+module. A reader for the emitted subset consumes the entire module and
+requires the QIR 2.0 flags, static resources, entry point, declarations,
+output labels and one return. It decodes gate operands, binary64 radians,
+result addresses, true and false edges and public outputs from the actual
+instructions. The reader ignores comments and never executes the file.
+
+Each receipt distinguishes LLVM verification, QIR version, the pinned
+[Quantinuum validator](https://pypi.org/project/quantinuum-qircheck/0.9.0/),
+the H2 profile check and agreement with the exact graph after rounding.
+A well-formed module can still fail the last check, for example when its
+true and false targets are exchanged. The reader intentionally rejects
+other QIR dialects and extra definitions, even if LLVM accepts them.
