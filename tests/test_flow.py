@@ -160,6 +160,22 @@ class Core(unittest.TestCase):
             self.assertEqual(result, l.optimize(ir, pipeline))
             self.assertEqual(l.replay(ir, rows), result)
 
+    def test_mixed_passes_on_feedback(self):
+        rot, history = l.trace(self.rot, ["x", "cx", "ccx", "merge-rz"])
+        self.assertEqual([metrics(ir)["gates"] for ir in (self.rot, rot)], [4, 3])
+        self.assertEqual(l.replay(self.rot, history), rot)
+        with self.assertRaisesRegex(l.Error, "unknown pass"):
+            l.optimize(rot, ["unregistered"])
+        rz = op("rz", 0, angles=["pi/3"])
+        fences = [op("barrier", 0), op("measure", 0), op("reset", 0)]
+        ir = flow(2, [block([rz, rz], [0]), block([rz], [0]),
+                      block([op("h", 0), rz, op("cx", 0, 1), op("cx", 0, 1), rz,
+                             fences[0], rz, fences[1], rz, fences[2], rz], test=0, one=1)], 1)
+        optimized = l.optimize(ir, ["merge-rz", "cx", "merge-rz"])
+        self.assertEqual(optimized["blocks"][-1]["ops"][2:], [fences[0], rz, fences[1], rz, fences[2], rz])
+        for draws in ([.25, .75], [.75, .25]):
+            self.assertEqual(l.run(ir, draws), l.run(optimized, draws))
+
     def test_multi_qubit_cost(self):
         ops = [op("x", 0), op("cx", 0, 1), op("ccx", 0, 1, 2), op("cswap", 0, 1, 2),
                op("barrier", 0, 1, 2), op("reset", 0), op("measure", 0)]
