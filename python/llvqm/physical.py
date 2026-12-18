@@ -1,7 +1,44 @@
 """Extract physical instructions from OpenQASM. The exact checker lives in Lean."""
 import json
-from .core import KERNEL, Error, instruction, invoke
-from .qiskit_io import angle
+from pathlib import Path
+import sys
+
+from .core import KERNEL, Error, compile_source, instruction, invoke, kernel, load
+from .qiskit_io import angle, read
+
+
+def _inspect(target, rows):
+    return json.loads(invoke([KERNEL, "--isa"], json.dumps(dict(target=target, rows=rows))))
+
+
+def _unplaced(target):
+    # Validate the ISA even when we cannot compare physical operands yet.
+    report = _inspect(target, [])
+    report.update(status=3, verdict="unverified", findings=[
+        dict(line=1, instruction="placement", severity="unverified",
+             message="logical circuit has no physical placement; supply OpenQASM with $0, $1, ...")])
+    return report
+
+
+def check_input(path, target, entry=None, fmt=None, paths=()):
+    """Share validation and exit codes between verify and check-isa."""
+    if isinstance(target, dict) and "llvqm_isa" not in target:
+        from .metrics import check_isa
+        return check_isa(load(path, entry, fmt, paths), target)
+    # A physical checker traditionally accepts QASM on stdin and untyped files.
+    suffix = Path(path).suffix[1:]
+    if fmt is None and suffix in ("llq", "llqir", "ir", "json", "ll", "qir", "qpy"):
+        fmt = suffix
+    if fmt in (None, "qasm"):
+        source = sys.stdin.read() if str(path) == "-" else Path(path).read_text()
+        if fmt is None and str(path) == "-" and source.partition("\n")[0].strip() == "llq 1":
+            compile_source(source, entry, path, paths)
+            return _unplaced(target)
+        if entry is not None:
+            raise Error("--entry requires Lean DSL input")
+        return check_physical(source, target)
+    load(path, entry, fmt, paths)
+    return _unplaced(target)
 
 
 def check_physical(source, target):
@@ -41,5 +78,12 @@ def check_physical(source, target):
                 raise Error(f"line {line}: unsupported physical statement {type(s).__name__}")
             rows.append(dict(line=line, op=op))
 
-    visit(openqasm3.parse(source).statements)
-    return json.loads(invoke([KERNEL, "--isa"], json.dumps(dict(target=target, rows=rows))))
+    try:
+        statements = openqasm3.parse(source).statements
+    except openqasm3.parser.QASM3ParsingError as e:
+        raise Error(f"invalid OpenQASM: {e}") from e
+    if any(isinstance(s, a.QubitDeclaration) for s in statements):
+        kernel(read(source.encode(), "qasm"))
+        return _unplaced(target)
+    visit(statements)
+    return _inspect(target, rows)

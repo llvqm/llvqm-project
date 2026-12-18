@@ -98,7 +98,7 @@ Run `bin/llvqm COMMAND INPUT` from the project root. LLVQM infers the input form
 
 | Command | Purpose |
 | --- | --- |
-| `verify` | Validate a circuit. |
+| `verify` | Validate a circuit. With `--target` or `--isa`, perform the same checks as `check-isa`. |
 | `compile` | Emit the specialized IR. |
 | `inspect` | Report block, gate, and measurement counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
@@ -142,6 +142,10 @@ bin/llvqm check-isa --target ibm-kingston-composer-v1 examples/physical.qasm
 When exporting, `--target` decomposes the logical circuit into gates supported by the target. To keep synthesized CX steps separated during subsequent optimization, the Kingston profile places a barrier on just the control and target of each synthesized CX. Other wires can be scheduled independently. Explicit barriers keep their original operands. The `--consumer ibm-composer-v1` option uses ordinary bit arrays. For a static circuit with a one-to-one mapping between measurements and public bits, it stores results directly in the output array.
 
 Use `check-isa` to check physical wires such as `$0` against device constraints. The `llvqm_isa` version 1 JSON format describes each entry in `instructions` using `name`, `arity`, `parameters`, `operands`, and `bounds`. For a simple logical placement check, you can also use a description such as `{"qubits":2,"gates":{"h":"*","cx":[[0,1]],"measure":"*"}}`.
+
+With a physical target, a logical circuit without placement is unverified (exit 3).
+Use `--from qasm` when piping physical OpenQASM to `verify`. A physical check
+reports the same JSON on both commands. Plain `verify` still validates only the input.
 
 ### Qiskit and QPY
 
