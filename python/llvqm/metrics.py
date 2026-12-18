@@ -1,29 +1,112 @@
 """Control flow aware cost and physical gate-set checks."""
 import math
+import threading
+from time import perf_counter_ns
 
 
 def metrics(ir):
-    depths = []
+    """One backward dynamic-programming step per checked DAG block."""
+    depths, worst = [], []
     gates = doubles = multi = measurements = 0
     for b in ir["blocks"]:
-        times = [0] * ir["qubits"]
+        times = {}
+        local = 0
         for op in b["ops"]:
             wires = op["wires"]
             name = op["name"]
-            end = max((times[q] for q in wires), default=0) + (name != "barrier")
+            end = max((times.get(q, 0) for q in wires), default=0) + (name != "barrier")
             for q in wires:
                 times[q] = end
             if name == "measure":
                 measurements += 1
             elif name not in ("barrier", "reset"):
                 gates += 1
-                doubles += len(wires) == 2
+                local += len(wires) == 2
                 multi += len(wires) >= 2
-        child = max(depths[b["one"]], depths[b["zero"]]) if b["test"] != -1 else 0
-        depths.append(max(times, default=0) + child)
+        doubles += local
+        children = () if b["test"] == -1 else (b["one"], b["zero"])
+        depths.append(max(times.values(), default=0) + max((depths[i] for i in children), default=0))
+        worst.append(local + max((worst[i] for i in children), default=0))
     return {"qubits": ir["qubits"], "blocks": len(depths), "gates": gates,
             "two_qubit": doubles, "multi_qubit": multi, "measurements": measurements,
-            "path_depth_bound": depths[-1], "cost": gates + 2*multi + depths[-1]}
+            "path_two_qubit_max": worst[-1], "path_depth_bound": depths[-1],
+            "cost": gates + 2*multi + depths[-1]}
+
+
+def _memory_reader():
+    """Return a sampler scoped to this process and its current descendants."""
+    import psutil
+    try:
+        root = psutil.Process()
+    except psutil.Error as exc:
+        raise OSError(str(exc)) from exc
+
+    def rss():
+        try:
+            total = root.memory_info().rss
+            for child in root.children(recursive=True):
+                try:
+                    total += child.memory_info().rss
+                except psutil.NoSuchProcess:
+                    continue
+            return total
+        except psutil.Error as exc:
+            raise OSError(str(exc)) from exc
+    return rss
+
+
+class Compilation:
+    """Collect observations without adding nondeterminism to rewrite records."""
+    def __init__(self, interval=0.02):
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("positive memory sampling interval required")
+        self.interval = interval
+        self.stop = threading.Event()
+        self.passes = []
+        self.peak = self.reason = self.worker = self.elapsed = None
+
+    def _sample(self):
+        try:
+            value = self.reader()
+            if value <= 0:
+                raise OSError("positive resident memory reading unavailable")
+            self.peak = max(self.peak or 0, value)
+        except (OSError, RuntimeError) as exc:
+            self.reason = str(exc) or type(exc).__name__
+            self.stop.set()
+
+    def _observe(self):
+        while not self.stop.wait(self.interval):
+            self._sample()
+
+    def __enter__(self):
+        if self.stop.is_set() or self.worker:
+            raise RuntimeError("create one Compilation per measurement")
+        self.start = perf_counter_ns()
+        try:
+            self.reader = _memory_reader()
+            self._sample()
+            if not self.stop.is_set():
+                thread = threading.Thread(target=self._observe, daemon=True)
+                thread.start()
+                self.worker = thread
+        except (ImportError, OSError, RuntimeError) as exc:
+            self.reason = str(exc) or type(exc).__name__
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        if self.worker:
+            self.worker.join()
+            if self.reason is None:
+                self._sample()
+        self.elapsed = perf_counter_ns()-self.start
+
+    def report(self):
+        return dict(elapsedNs=self.elapsed, passes=self.passes,
+                    peakRssBytes=self.peak if self.reason is None else None,
+                    memory=dict(method="sampled-process-tree-rss", intervalSeconds=self.interval,
+                                unavailable=self.reason))
 
 
 def check_isa(ir, isa):
