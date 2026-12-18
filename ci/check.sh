@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+suite=${1:-all}
+case "$suite" in
+  all|core|proofs|python|interop|native) ;;
+  *) echo "expected all, core, proofs, python, interop or native" >&2; exit 2 ;;
+esac
+if [ -x .venv/bin/python ]; then
+  export PATH="$PWD/.venv/bin:$PATH"
+fi
+export LLVQM_PYTHON="${LLVQM_PYTHON:-$(command -v python3)}"
+export PYTHONPATH="$PWD/python:$PWD/tests"
+lake build
+case "$suite" in
+  all|core)
+    lake test
+    "$LLVQM_PYTHON" -c 'import json; assert not json.load(open("lake-manifest.json"))["packages"]'
+    ;;
+esac
+case "$suite" in
+  all|proofs) (cd proofs && lake build && lake env lean Audit.lean) ;;
+esac
+case "$suite" in
+  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core ;;
+esac
+case "$suite" in
+  all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets ;;
+esac
+case "$suite" in
+  all|native)
+    "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_targets.Backend
+    lake env lean --run examples/Linked.lean
+    ;;
+esac

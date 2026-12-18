@@ -1,0 +1,62 @@
+# Implementation and verification
+
+All seven stages use the same intermediate representation (IR), from circuit validation through file conversion and qJIT execution. The new release breaks compatibility with the legacy CLI, Lean and Python APIs, and line-oriented `.llq` syntax.
+
+## Implementation stages
+
+The test names below refer to the [circuit tests](../tests/test_flow.py), [backend and target tests](../tests/test_targets.py), and [Lean tests](../Tests.lean). Run the commands from the repository root after following the [setup instructions](../README.md).
+
+| Stage | Implementation | How to check it |
+| --- | --- | --- |
+| 1. Common IR | [Flow](../LLVQM/Flow.lean) validates data dependencies, qubits, angles, coefficients, branches, and outputs. | Run `ci/check.sh core`. The Python test `test_bad_graph` also checks that the validator rejects invalid wires, cycles, and reads of results defined on only one incoming path. |
+| 2. Lean DSL | [Circuit definitions](../LLVQM/DSL.lean), [entry commands](../LLVQM.lean), and [module checks](../Main.lean) | `test_generic_entry`, `test_import_chain`, and `test_bad_source` cover type arguments, dependent types, functions, external imports, entry overrides, and rejection of the legacy syntax. |
+| 3. Measurement and typed output | [Simulator](../LLVQM/Simulator.lean), `Readout`, and `measureAll` | The Lean tests and `test_readout` cover measurement paths, absent values, sample consumption, a 32-bit terminal readout, and branch limits. `test_order_and_reset` covers resets. |
+| 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../python/llvqm/source.py) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
+| 5. Backends | [QIR and ORC](../python/llvqm/qir.py), [C runtime](../native/runtime.c), [OpenQASM and QPY](../python/llvqm/qiskit_io.py), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 30 gates, measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
+| 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
+| 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
+
+## Coverage of legacy features
+
+### Circuit execution and proofs
+
+| Area | Current implementation and evidence |
+| --- | --- |
+| LLQ and numerical execution | The new DSL and IR support state-vector simulation, measurement, and reset. `Tests.lean` executes all gates. Floating-point error can affect branch selection when a sample is close to a measurement threshold. |
+| Coefficient theories and exact matrices | The core definitions in [LLVQM/IR](../LLVQM/IR) and the [proof modules](../proofs/LLVQMProofs) support `IR.read_unitary`, `IR.probability_sum`, and `IR.Exact.call_eval_complex`. Checking the syntax of a theory does not establish that a model satisfies its assumptions. |
+| `Quantum` and measurement paths | [Dynamic](../proofs/LLVQMProofs/Dynamic.lean) interprets states, measurements, branches, and public outputs in the standard complex model. `Dynamic.normalized` proves that the sum of all path weights is one. Execution tests check that skipped branches consume no measurement samples. |
+| `IR/Verified`, passes, and rules | In [Optimization](../proofs/LLVQMProofs/Optimization.lean), `Dynamic.cancel_preserves_walk` proves that cancelling adjacent pairs of X, CX, or CCX gates preserves execution paths. In [Rules](../proofs/LLVQMProofs/Rules.lean), `IR.Rule.collectedRz` proves that merging adjacent Rz rotations preserves the operator. |
+| `QJIT/Proof` and circuit composition | `IR.Rule.circuit_append` and `Dynamic.code_append` establish the semantics of concatenating gate sequences and dynamic instruction sequences. `Family.link` requires a common signature. An executable example checks the path from typed linking to native execution. |
+
+### External formats and optimization tools
+
+| Area | Current implementation and evidence |
+| --- | --- |
+| Static OpenQASM expansion | [Target tests](../tests/test_targets.py) exercise finite loops, constants, gate definitions, `inv`, `pow`, `ctrl`, `negctrl`, initialization by measurement, and bit copies. Runtime classical arithmetic, timing, calibration, and `switch` are outside the supported subset. |
+| Physical ISA checks and IBM gate decomposition | [ISA](../LLVQM/ISA.lean) and [PiSign](../proofs/LLVQMProofs/PiSign.lean) cover physical constraints and angle comparisons. The `Controlled`, `ControlledPhase`, `Toffoli`, and `Period` modules cover gate decompositions and angle periods. The checker reproduced six violations in the 60 instructions of the legacy `qft4-cp.qasm` example. Logical decomposition and physical placement are checked separately. |
+| Qiskit | The QPY reader handles nested conditions, reuse of measurement results, and classical stores. Aer produced `000`, `100`, and `111` over 120 shots. The compiler turns DSL conditions involving multiple bits into a sequence of single-bit tests. |
+| LLVM | LLVQM imports a subset of QIR with constant resource handles and runs regenerated code through ORC. Tests cover static and adaptive QIR. The legacy `bell.ll` and `feedback.ll` examples also ran successfully. |
+| Pass ordering and rule discovery | The Gymnasium environment supports seeded runs. The corpus tools count adjacent instruction pairs and record input hashes and instruction changes for replay. Small seeded runs were tested. A user-supplied rule still needs an operator proof after structural validation. |
+
+## Local verification results
+
+The full `ci/check.sh all` run used macOS arm64, Lean 4.36.0, Python 3.12, LLVM 23, Qiskit 2.6.3, and Aer 0.18.4. The root Lake project has no external packages.
+
+A second run used the source archive extracted into a separate directory. Both the LLVQM core and the proofs were rebuilt there. The run reused the Python environment and the external dependency cache in `proofs/.lake/packages`.
+
+| Check | Result |
+| --- | --- |
+| Lean core build and `lake test` | Passed |
+| Proof project build | Passed |
+| Axiom dependencies of 18 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
+| Python core | 12 tests passed |
+| OpenQASM, Qiskit, and the optimization environment | 9 tests passed |
+| QIR and native execution | 6 tests passed |
+| Typed linking and qJIT | Returned `#v[true, true, false]` |
+
+## Scope and limitations
+
+- **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
+- **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
+- **Formal guarantees.** The proofs apply to the definitions in Lean. They do not establish end-to-end correctness for external parsers, file conversion, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
+- **Distribution.** The distribution is a source archive. The Linux jobs on GitHub Actions, a fresh setup that downloads every dependency, and Linux binary distributions have not been verified.
