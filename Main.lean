@@ -4,6 +4,7 @@ import LLVQM.ISA
 import LLVQM.Target
 import LLVQM.Target.Model
 import LLVQM.Placement
+import LLVQM.Target.Phase
 import Lean
 
 open LLVQM Lean
@@ -46,6 +47,7 @@ private structure Request where
   placement : Option (List Nat) := none
   capacity : Option Nat := none
   entries : Option (List (List Nat)) := none
+  initialZero : Option Bool := none
   deriving FromJson
 
 private def kernel (input : String) : LLVQM.Result String := do
@@ -58,6 +60,11 @@ private def kernel (input : String) : LLVQM.Result String := do
     let revision := r.revision.getD ""
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (Target.identity p device revision)).compress
+  | "phasePlan" =>
+    let some capacity := r.capacity | throw "missing capacity"
+    let some device := r.device | throw "missing device"
+    return (← Target.Phase.preview p r.bindings device capacity
+      (r.initialZero.getD false) r.placement).compress
   | "place" =>
     let some labels := r.placement | throw "missing placement"
     let some capacity := r.capacity | throw "missing capacity"

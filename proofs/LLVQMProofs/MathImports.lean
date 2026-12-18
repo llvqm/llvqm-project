@@ -4,6 +4,7 @@ module
 -- Mathlib boundary for modules sharing the existing LLVQM machine types.
 public import Mathlib.Algebra.MonoidAlgebra.Lift
 public import Mathlib.Analysis.Complex.Basic
+public import Mathlib.Analysis.Real.Pi.Irrational
 public import Mathlib.CategoryTheory.Limits.Preserves.Finite
 public import Mathlib.CategoryTheory.Limits.Shapes.FiniteProducts
 public import Mathlib.CategoryTheory.Limits.Types.Products

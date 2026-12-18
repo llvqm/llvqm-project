@@ -1,5 +1,6 @@
 import LLVQM
 import LLVQM.Placement
+import LLVQM.Target.Phase
 
 open LLVQM
 
@@ -82,6 +83,10 @@ private def testPath (samples : Array Float) (expected : Option Bool × Bool) : 
 
 def main : IO Unit := do
   testPlacement
+  let failed := Target.Phase.allocate .forte [0] 2 true false [Target.Phase.pi (-1/4)]
+  requireTest (!failed.isOk) "unproved auxiliary restoration"
+  let cancelled ← IO.ofExcept (Target.Phase.allocate .forte [0] 1 false false [Target.Phase.zero])
+  requireTest cancelled.wire.isNone "unnecessary auxiliary"
   testPath #[0.25,0.25,0.25] (none, false)
   testPath #[0.75,0.75,0.25] (none, false)
   testPath #[0.75,0.25,0.75,0.25] (some false, false)
