@@ -10,7 +10,7 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | --- | --- | --- |
 | 1. Common IR | [Flow](../LLVQM/Flow.lean) validates data dependencies, qubits, angles, coefficients, branches, and outputs. | Run `ci/check.sh core`. The Python test `test_bad_graph` also checks that the validator rejects invalid wires, cycles, and reads of results defined on only one incoming path. |
 | 2. Lean DSL | [Circuit definitions](../LLVQM/DSL.lean), [entry commands](../LLVQM.lean), and [module checks](../Main.lean) | `test_generic_entry`, `test_import_chain`, and `test_bad_source` cover type arguments, dependent types, functions, external imports, entry overrides, and rejection of the legacy syntax. |
-| 3. Measurement and typed output | [Simulator](../LLVQM/Simulator.lean), `Readout`, and `measureAll` | The Lean tests and `test_readout` cover measurement paths, absent values, sample consumption, a 32-bit terminal readout, and branch limits. `test_order_and_reset` covers resets. |
+| 3. Measurement and typed output | [Simulator](../LLVQM/Simulator.lean), `Readout`, `measureAll`, and `measureWith` | The Lean tests and `test_readout` cover measurement paths, absent values, sample consumption, and branch limits. `test_reordered_terminal_readout` and `test_projected_terminal_readout` recompile exported circuits with reordered, repeated, omitted, and constant bits. |
 | 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../python/llvqm/source.py) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
 | 5. Backends | [QIR and ORC](../python/llvqm/qir.py), [C runtime](../native/runtime.c), [OpenQASM and QPY](../python/llvqm/qiskit_io.py), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 30 gates, measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
 | 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
@@ -49,8 +49,8 @@ A second run used the source archive extracted into a separate directory. Both t
 | Lean core build and `lake test` | Passed |
 | Proof project build | Passed |
 | Axiom dependencies of 18 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
-| Python core | 12 tests passed |
-| OpenQASM, Qiskit, and the optimization environment | 14 tests passed |
+| Python core | 14 tests passed |
+| OpenQASM, Qiskit, and the optimization environment | 15 tests passed |
 | QIR and native execution | 9 tests passed |
 | Typed linking and qJIT | Returned `#v[true, true, false]` |
 

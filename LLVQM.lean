@@ -17,7 +17,7 @@ def emitEntry {α} [Readout α] (c : Circuit α) (config : Config := {}) : IO Un
 
 end LLVQM
 
-export LLVQM (Circuit Qubit Readout qubit reset barrier measure measureAll applyGate gate cx)
+export LLVQM (Circuit Qubit Readout qubit reset barrier measure measureAll measureWith applyGate gate cx)
 
 open Lean Elab Command in
 elab "#run " value:term : command => do

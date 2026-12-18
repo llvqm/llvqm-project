@@ -18,7 +18,17 @@ A Lean function that builds a `Circuit α` can take types, values, dependent typ
 
 The compiler expands the continuation for each possible `Bool` returned by a measurement and shares identical blocks. The default limit is 65,536 branch expansions. You can change it with `#circuit body with { maxBranches := 128 }`.
 
-To return many measurement results unchanged, end the circuit with `measureAll qs`. The compiler can then emit one measurement per wire without enumerating all possible bit strings. Passing the vector to another Lean function may require enumerating outcomes to generate the branches that function selects.
+End a circuit with `measureAll qs` to return each measurement in wire order. Use `measureWith qs Vector.reverse` to return the results in reverse order while consuming samples in the original order. Both forms compile without enumerating the possible bit strings.
+
+The function passed to `measureWith` selects references to measurements. It can repeat or omit results and insert known bits with `.fixed`. The following circuit measures all three wires in order, keeps the second result private, and returns four bits.
+
+```lean
+def selected : Circuit (Vector Bool 4) := do
+  let qs ← (Vector.range 3).mapM fun _ => qubit
+  measureWith qs fun bits => #v[bits[2], bits[0], bits[2], .fixed true]
+```
+
+Exporting to `.llq` preserves this distinction between measurement order and public output order. Binding the returned vector with `←` and passing its Boolean values to a continuation can still require branch expansion.
 
 ## Operations and output
 

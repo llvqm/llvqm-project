@@ -60,6 +60,11 @@ structure Qubit where
   index : Nat
   deriving BEq, Repr
 
+/-- A reference to one of the final n measurements, or an already known bit. -/
+inductive ReadoutBit (n : Nat) where
+  | measured (index : Fin n)
+  | fixed (value : Bool)
+
 /-- Measurement holds a typed continuation. It is evaluated in the compiler
     for each outcome, never in a backend. -/
 inductive Circuit (α : Type) where
@@ -67,16 +72,18 @@ inductive Circuit (α : Type) where
   | alloc (next : Qubit → Circuit α)
   | step (op : Op) (next : Circuit α)
   | sample (wire : Nat) (next : Bool → Circuit α)
-  | terminal {n : Nat} (wires : Vector Nat n) (direct : Vector Bool n = α)
+  | terminal {n m : Nat} (wires : Vector Nat n) (layout : Vector (ReadoutBit n) m)
+      (direct : Vector Bool m = α)
   | fail (message : String)
 
 namespace Circuit
 
 variable {α β : Type}
 
-private def sampleList (k : List Bool → Circuit β) : List Nat → Circuit β
-  | [] => k []
-  | q :: qs => .sample q fun b => sampleList (fun bs => k (b::bs)) qs
+private def sampleVector : {n : Nat} → Vector Nat n → (Vector Bool n → Circuit β) → Circuit β
+  | 0, _, k => k #v[]
+  | n+1, qs, k => .sample qs[0] fun b =>
+    sampleVector qs.tail fun bs => k ((#v[b] ++ bs).cast (Nat.add_comm 1 n))
 
 def bind (c : Circuit α) (k : α → Circuit β) : Circuit β :=
   match c with
@@ -84,8 +91,10 @@ def bind (c : Circuit α) (k : α → Circuit β) : Circuit β :=
   | .alloc f => .alloc fun q => bind (f q) k
   | .step op next => .step op (bind next k)
   | .sample q f => .sample q fun b => bind (f b) k
-  | .terminal qs direct => sampleList
-    (fun bs => k (cast direct (Vector.ofFn fun i => bs[i.val]?.getD false))) qs.toArray.toList
+  | .terminal qs layout direct => sampleVector qs fun bs =>
+    k (cast direct (layout.map fun
+      | .measured i => bs.get i
+      | .fixed b => b))
   | .fail msg => .fail msg
 
 instance : Monad Circuit where
@@ -100,9 +109,14 @@ def reset (q : Qubit) : Circuit Unit := .step ⟨"reset",[q.index],[],0⟩ (.don
 def barrier (qs : List Qubit) : Circuit Unit :=
   .step ⟨"barrier",qs.map Qubit.index,[],0⟩ (.done ())
 
+/-- Measure in wire order and select public bits without inspecting their values. -/
+def measureWith {n m} (qs : Vector Qubit n)
+    (select : Vector (ReadoutBit n) n → Vector (ReadoutBit n) m) : Circuit (Vector Bool m) :=
+  .terminal (qs.map Qubit.index) (select (Vector.ofFn .measured)) rfl
+
 /-- A terminal vector is emitted as slots, with no enumeration of its values. -/
 def measureAll {n} (qs : Vector Qubit n) : Circuit (Vector Bool n) :=
-  .terminal (qs.map Qubit.index) rfl
+  measureWith qs id
 
 def applyGate (g : Gate) (qs : List Qubit) (angles : List String := []) : Circuit Unit :=
   .step ⟨g.name, qs.map Qubit.index, angles, 0⟩ (.done ())
@@ -171,15 +185,14 @@ private def expand {α : Type} [Readout α] (c : Circuit α) (n : Nat)
     let one ← expand yes n []
     let other ← expand no n []
     intern { ops, test := id, one, zero := other }
-  | .terminal qs _ =>
-    let mut ops := rev
-    let mut out := []
-    for q in qs.toArray do
+  | .terminal qs layout _ =>
+    let measurements ← qs.mapM fun q => do
       if q >= n then throw "terminal measurement on unallocated wire"
-      let id ← fresh
-      ops := Op.mk "measure" [q] [] id :: ops
-      out := Int.ofNat id :: out
-    intern {ops := ops.reverse, output := out.reverse}
+      return Op.mk "measure" [q] [] (← fresh)
+    let output := layout.toList.map fun
+      | .measured i => Int.ofNat (measurements.get i).slot
+      | .fixed b => constant b
+    intern {ops := rev.reverse ++ measurements.toList, output}
 
 end Compiler
 

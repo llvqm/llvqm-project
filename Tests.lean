@@ -35,6 +35,13 @@ private def wide (n : Nat) : Circuit (Vector Bool n) := do
   let qs ← (Vector.range n).mapM fun _ => qubit
   measureAll qs
 
+private def projected : Circuit (Vector Bool 4) := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  gate h b
+  measureWith #v[a, b] fun bits => #v[bits[1], .fixed true, bits[0], bits[1]]
+
 private def testPath (samples : Array Float) (expected : Option Bool × Bool) : IO Unit := do
   let draw := fun i => samples[i]?.getD (0.0 / 0.0)
   let p ← IO.ofExcept (compile adaptive)
@@ -63,6 +70,12 @@ def main : IO Unit := do
         "control and target order"
   let w ← IO.ofExcept (compile (wide 32))
   requireTest (w.flow.blocks.size == 1 && w.flow.blocks[0]!.ops.length == 32) "terminal enumeration"
+  let p ← IO.ofExcept (compile projected { maxBranches := 0 })
+  requireTest (p.flow.blocks.size == 1 && p.flow.blocks[0]!.output == [1,-2,0,1]) "readout layout"
+  let draw := fun i : Nat => if i == 0 then 0.25 else 0.75
+  let direct ← IO.ofExcept (runTyped projected draw)
+  let bound ← IO.ofExcept (runTyped (projected >>= fun v => pure v[2]) draw)
+  requireTest (direct == #v[false,true,true,false] && bound == direct[2]) "bound readout layout"
   requireTest ((compile adaptive { maxBranches := 1 }).isOk == false) "branch budget"
   requireTest ((compile (measure ⟨0⟩)).isOk == false) "bad wire"
   for g in Gate.all do

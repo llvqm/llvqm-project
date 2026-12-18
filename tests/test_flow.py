@@ -53,6 +53,31 @@ class Core(unittest.TestCase):
         self.assertEqual(len(wide["blocks"]), 1)
         self.assertEqual(wide["blocks"][0]["output"], list(range(32)))
 
+    def test_reordered_terminal_readout(self):
+        # Reordering the measurements themselves would change sample consumption.
+        ops = [op("measure", i, slot=i) for i in range(17)]
+        ir = flow(17, [block(ops, list(reversed(range(17))))], 17)
+        self.assertEqual(roundtrip(ir, "llq"), ir)
+
+        # The consecutive measurements span a jump and the public order is cyclic.
+        ops = [op("measure", (i + 2) % 129, slot=i) for i in range(129)]
+        output = list(range(1, 129)) + [0]
+        ir = flow(129, [block(ops[65:], output), block(ops[:65], test=-2)], 129)
+        self.assertEqual(roundtrip(ir, "llq")["blocks"], [block(ops, output)])
+
+    def test_projected_terminal_readout(self):
+        ops = [op("h", 0), op("h", 1), op("measure", 0, slot=9),
+               op("measure", 1, slot=4), op("measure", 0, slot=7)]
+        for output in ([4, 9, 4, -1, -2], [-1] * 64 + [9, -2], []):
+            with self.subTest(output=output):
+                ir = flow(2, [block(ops, output)], len(output))
+                restored = roundtrip(ir, "llq")
+                self.assertEqual(len(restored["blocks"]), 1)
+                samples = [.25, .75, .75]
+                expected, actual = (l.run(p, samples) for p in (ir, restored))
+                self.assertEqual(actual["bits"], expected["bits"])
+                self.assertEqual([b for _, b in actual["measurements"]], [True, False, True])
+
     def test_generic_entry(self):
         self.assertEqual(word(l.run(l.load(EX / "dependent.llq"), [.25])), "0")
         self.assertEqual(word(l.run(l.load(EX / "choose.llq", "choose id"), [.25,.75])), "10")
