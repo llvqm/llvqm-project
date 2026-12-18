@@ -30,3 +30,20 @@ the output unit, after any declared axis reduction.
 A successful comparison covers the encoded value. It gives no bound on
 the device's analog implementation or noise. The serialized forms are
 individually inspected outside the Lean proof boundary.
+
+## IonQ native input
+
+The JSON file contains the `input` object for an
+[IonQ v0.4 single-circuit job](https://docs.ionq.com/api-reference/v0.4/jobs/create-job).
+It has only `qubits`, `gateset` and `circuit`. Job settings and the
+LLVQM envelope are separate. The two GPi axes are periodic in turns.
+ZZ uses a bounded interaction angle in turns. The reader rejects extra
+keys, duplicated fields, undefined gates, nonfinite numbers, invalid
+arities and out-of-range physical addresses.
+
+The file has implicit terminal measurement. Its receipt links the
+file hash and exact target hash to the logical output addresses and
+the measurement records. Use `llvqm.ionq.decode(program, path, receipt,
+raw, encoding="wire-order")` to recheck these together, or pass
+`encoding="decimal"` for decimal histogram keys. A wire-order string
+begins at wire zero. Decoding in the absence of an encoding is unverified.

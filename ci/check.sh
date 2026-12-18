@@ -22,7 +22,7 @@ case "$suite" in
   all|proofs) (cd proofs && lake build && lake env lean Audit.lean) ;;
 esac
 case "$suite" in
-  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement test_artifacts ;;
+  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq ;;
 esac
 case "$suite" in
   all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing test_kingston test_kingston_codec test_forte ;;
