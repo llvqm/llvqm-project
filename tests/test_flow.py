@@ -128,6 +128,19 @@ class Core(unittest.TestCase):
         with self.assertRaises(l.Error):
             l.run(self.rot, [.2],bindings=[["theta","1/0"]])
 
+    def test_numeric_lowering_is_idempotent(self):
+        from fractions import Fraction
+        import sys
+
+        angles = [str(2**80), str(-2**80), "1/10", "-1/3", "pi/4", "0",
+                  "1/" + str(2**1074), str(int(sys.float_info.max))]
+        ops = [op("rx", 0, angles=[angle]) for angle in angles]
+        lowered = l.kernel(flow(1, [block(ops)], 0), "lower")
+        for gate in lowered["blocks"][0]["ops"]:
+            angle, = gate["angles"]
+            self.assertEqual(Fraction(angle), Fraction.from_float(float(angle)))
+        self.assertEqual(l.kernel(lowered, "lower"), lowered)
+
     def test_fences(self):
         x = op("x",0)
         ops = [x, x, x, op("measure",0), x, op("barrier",0), x, op("reset",0), x]

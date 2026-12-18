@@ -180,7 +180,12 @@ def Checked.numeric (p : Checked) (bindings : IR.Bindings := []) : Result Checke
       let mut args := #[]
       for a in call.args, i in [:call.args.length] do
         let (r,k) ← IR.coefficients env a
-        args := args.push (Number.render (← IR.lowerAngle call.gate i r k))
+        let value ← IR.lowerAngle call.gate i r k
+        -- A subsequent lowering reads the literal as an exact rational before
+        -- reducing angles. Preserve the entire binary64 value at this boundary.
+        let some literal := Number.terminatingDecimal (IR.dyadic value)
+          | throw "cannot serialize a lowered angle"
+        args := args.push literal
       return {op with angles := args.toList}
     return {b with ops}
   Flow.validate { c with blocks, params := [] }

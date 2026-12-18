@@ -30,6 +30,7 @@ esac
 case "$suite" in
   all|native)
     "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_targets.Backend
+    lake env lean --run tests/Native.lean
     lake env lean --run examples/Linked.lean
     ;;
 esac

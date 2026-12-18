@@ -112,9 +112,8 @@ def llvmDouble : Parser Float := do
   let x ← decimal
   return if neg.isSome then -x else x
 
-/-- Lean's default Float printer rounds to six fractional places. Instead,
-convert the exact dyadic value to decimal and round to 17 significant digits
-to preserve binary64 values across both textual formats. -/
+/-- Print 17 significant digits for consumers that parse directly to binary64,
+    such as the CLI sample reader. Exact rational IR needs `terminatingDecimal`. -/
 def render (x : Float) : String := Id.run do
   let bits := x.toBits.toNat
   let sign := if bits ≥ 2^63 then "-" else ""
