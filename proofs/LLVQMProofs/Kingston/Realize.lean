@@ -44,11 +44,18 @@ theorem call_acts (θ : String → ℝ) (ps : List String) (op : Op) (c : Call)
   simp [Dynamic.code, step, hm, hr, h, Exact.call_eval_complex, Quantum.Channel.evolve,
     Quantum.Channel.outcome, Quantum.Channel.ofUnitary]
 
+/-- Read back the concrete, serialized unitary segment, treating barriers
+as identities. A malformed angle or unrecognized gate fails the read. -/
+def decode (op : Op) : Result Inst := do
+  if op.name = "barrier" then return .barrier op.wires
+  return .gate (← op.asCall [])
+
 theorem emit_acts (θ : String → ℝ) (u : Inst) (op : Op) (ok : u.emit = .ok op) :
-    Acts θ [] [op] (matrix (standard θ) n u) := by
+    decode op = .ok u ∧ Acts θ [] [op] (matrix (standard θ) n u) := by
   cases u with
   | barrier wires =>
     cases ok
+    refine ⟨rfl, ?_⟩
     intro p
     have h : (Op.mk "barrier" wires [] 0).asCall [] = .error "unknown gate barrier" := by rfl
     simp [Dynamic.code, step, h, matrix]
@@ -66,6 +73,10 @@ theorem emit_acts (θ : String → ℝ) (u : Inst) (op : Op) (ok : u.emit = .ok 
         simp only [bind, Except.bind, ↓reduceIte] at ok
         have eo : o = op := Except.ok.inj ok
         rw [← eo]
+        constructor
+        · have hb : o.name ≠ "barrier" := by change c.gate.name ≠ _; cases c.gate <;> decide
+          simp only [decode, hb, ↓reduceIte, h]
+          rfl
         exact call_acts θ [] o c (by change c.gate.name ≠ _; cases c.gate <;> decide)
           (by change c.gate.name ≠ _; cases c.gate <;> decide) h
       · simp only [bind, Except.bind, eq, ↓reduceIte] at ok
@@ -73,10 +84,11 @@ theorem emit_acts (θ : String → ℝ) (u : Inst) (op : Op) (ok : u.emit = .ok 
 
 theorem product_acts (θ : String → ℝ) (xs : List Inst) (ops : List Op)
     (h : xs.mapM Inst.emit = .ok ops) :
-    Acts θ [] ops (product (standard θ) n xs) := by
+    ops.mapM decode = .ok xs ∧ Acts θ [] ops (product (standard θ) n xs) := by
   induction xs generalizing ops with
   | nil =>
     cases h
+    refine ⟨rfl, ?_⟩
     intro p
     exact ⟨p, rfl, rfl, by simp [product]⟩
   | cons u us ih =>
@@ -89,28 +101,25 @@ theorem product_acts (θ : String → ℝ) (xs : List Inst) (ops : List Op)
       | ok rest =>
         rw [hu, hs] at h
         cases h
-        exact (emit_acts θ u op hu).append (ih rest hs)
+        obtain ⟨head, hhead⟩ := emit_acts (n := n) θ u op hu
+        obtain ⟨tail, htail⟩ := ih rest hs
+        refine ⟨?_, hhead.append htail⟩
+        rw [List.mapM_cons, head, tail]
+        rfl
 
 end Kingston
 open Kingston
 
-
-/-- A successful realization preserves the path including its state and private
-measurement bits. The target angles are closed, so θ can be arbitrary. -/
-theorem realize_preserves (env : Env) (ps : List String) (op : Op) (ops : List Op)
-    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) (p : Path n) :
-    code θ [] ops [p] = code (assignment env) ps [op] [p] := by
+/-- Reparse the actual output of realize and compare matrices before passing
+to density matrices. The equality includes global phase. -/
+theorem realize_matrix (env : Env) (ps : List String) (op : Op) (ops : List Op)
+    (name : ¬["measure","barrier","reset"].contains op.name = true)
+    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) :
+    ∃ c us, op.asCall ps = .ok c ∧ ops.mapM decode = .ok us ∧
+      product (standard θ) n us = Exact.denote (standard (assignment env)) n c ∧
+      Acts θ [] ops (Exact.denote (standard (assignment env)) n c) := by
   unfold realize at ok
-  split at ok
-  · rename_i name
-    cases ok
-    simp at name
-    have bar (params : List String) (wires : List ℕ) (angles : List String) (slot : ℕ) :
-        (Op.mk "barrier" wires angles slot).asCall params = .error "unknown gate barrier" := rfl
-    rcases op with ⟨g,qs,as,s⟩
-    rcases name with h|h|h <;> simp_all [Dynamic.code, step]
-  rename_i name
-  simp at name
+  rw [ite_eq_right name] at ok
   cases hc : op.asCall ps with
   | error e => rw [hc] at ok; contradiction
   | ok c =>
@@ -127,9 +136,28 @@ theorem realize_preserves (env : Env) (ps : List String) (op : Op) (ops : List O
         | error e => rw [hs] at ok; contradiction
         | ok us =>
           rw [hs] at ok
-          have he := product_acts (n := n) θ us ops ok
-          rw [decompose_sound θ _ _ _ _ hw hs, reduce_sound n env c xs hx θ] at he
-          exact he.same (call_acts _ _ _ _ name.1 name.2.2 hc) p
+          obtain ⟨parsed,he⟩ := product_acts (n := n) θ us ops ok
+          have eq := (decompose_sound θ _ _ _ _ hw hs).trans (reduce_sound n env c xs hx θ)
+          rw [eq] at he
+          exact ⟨c, us, rfl, parsed, eq, he⟩
     · contradiction
+
+/-- A successful realization preserves the path including its state and private
+measurement bits. The target angles are closed, so θ can be arbitrary. -/
+theorem realize_preserves (env : Env) (ps : List String) (op : Op) (ops : List Op)
+    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) (p : Path n) :
+    code θ [] ops [p] = code (assignment env) ps [op] [p] := by
+  by_cases name : ["measure","barrier","reset"].contains op.name = true
+  · unfold realize at ok
+    rw [ite_eq_left name] at ok
+    cases ok
+    simp at name
+    have bar (params : List String) (wires : List ℕ) (angles : List String) (slot : ℕ) :
+        (Op.mk "barrier" wires angles slot).asCall params = .error "unknown gate barrier" := rfl
+    rcases op with ⟨g,qs,as,s⟩
+    rcases name with h|h|h <;> simp_all [Dynamic.code, step]
+  obtain ⟨c, _, hc, _, _, he⟩ := realize_matrix env ps op ops name ok θ
+  simp at name
+  exact he.same (call_acts _ _ _ _ name.1 name.2.2 hc) p
 
 end LLVQM.OpenQASM
