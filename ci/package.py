@@ -1,19 +1,127 @@
-"""Build a source archive with the locked manifests and no toolchain caches."""
-from pathlib import Path
-import hashlib
-import sys
-import tarfile
+"""Create or verify a reproducible LLVQM source distribution."""
+from __future__ import annotations
 
-base = Path(__file__).resolve().parents[1]
-out = Path(sys.argv[1])
-root = "llvqm-1.0.0"
-with tarfile.open(out,"w:gz") as archive:
-    for name in ["LLVQM","LLVQM.lean","Main.lean","Tests.lean","LICENSE","NOTICE","README.md",
-                 "lean-toolchain","lakefile.toml","lake-manifest.json","python","bin","examples",
-                 "tests","native","ci","proofs","docs"]:
-        def include(entry):
-            if {".lake","__pycache__",".DS_Store"} & set(Path(entry.name).parts):
-                return None
-            return entry
-        archive.add(base/name, arcname=f"{root}/{name}", filter=include)
-print(hashlib.sha256(out.read_bytes()).hexdigest(),out)
+import argparse
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path, PurePosixPath
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+
+BASE = Path(__file__).resolve().parents[1]
+VERSION = tomllib.loads((BASE/"lakefile.toml").read_text())["version"]
+ROOT = "llvqm-" + VERSION
+NAME = ROOT + ".tar.gz"
+MANIFEST = "SOURCE.json"
+EXECUTABLES = {"bin/llvqm", "ci/check.sh"}
+TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Tests.lean", "README.md",
+       "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml"}
+FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
+REQUIRED = TOP | EXECUTABLES | {
+    "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
+    "python/requirements.txt", "python/requirements-h2.txt", "python/requirements-metrics.txt",
+    "proofs/Audit.lean", "proofs/lake-manifest.json", "proofs/lean-toolchain", "native/runtime.c",
+    "python/llvqm/report.py", "python/llvqm/artifacts.py", "python/llvqm/build.py",
+    "tests/test_package.py", "tests/test_release.py", "tests/ux/paths.json", "examples/order.llq", "examples/bell.llq",
+    *("python/llvqm/web/report."+ext for ext in ["html", "js", "css"]),
+    *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
+}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def allowed(name):
+    path = PurePosixPath(name)
+    return (not path.is_absolute() and path.as_posix() == name and "\\" not in name
+            and bool(path.parts) and not {"..", ".lake", ".venv", ".git", "__pycache__"} & set(path.parts)
+            and (name in TOP or path.parts[0] in FOLDERS)
+            and path.parts[:2] != ("docs", "releases"))
+
+
+def source_names():
+    if (BASE/".git").exists():
+        raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=BASE)
+        names = {p.decode() for p in raw.split(b"\0") if p and allowed(p.decode())}
+    else:
+        # Repack an extracted candidate without including builds, logs or local outputs.
+        names = set(json.loads((BASE/MANIFEST).read_text())["files"])
+    if not REQUIRED <= names:
+        raise ValueError(f"missing required sources: {sorted(REQUIRED - names)}")
+    return sorted(names)
+
+
+def source_files():
+    files = {}
+    for name in source_names():
+        path = BASE/name
+        if not allowed(name) or path.is_symlink() or path.resolve() != path or not path.is_file():
+            raise ValueError(f"expected regular source file: {name}")
+        files[name] = path.read_bytes()
+    manifest = dict(schema="llvqm.source/1", version=VERSION, ir="llvqm.ir/1",
+                    files={name: sha(data) for name, data in files.items()})
+    files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+    if not (BASE/".git").exists() and (BASE/MANIFEST).read_bytes() != files[MANIFEST]:
+        raise ValueError("extracted source inventory mismatch")
+    return files
+
+
+def _mode(name):
+    return 0o755 if name in EXECUTABLES else 0o644
+
+
+def write(dest):
+    files = source_files()
+    if dest.suffixes[-2:] != [".tar", ".gz"]:
+        raise ValueError("expected an output ending in .tar.gz")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        staged = Path(tmp)/NAME
+        with staged.open("wb") as out, gzip.GzipFile(filename="", mode="wb", mtime=0, fileobj=out) as stream:
+            with tarfile.open(mode="w", fileobj=stream, format=tarfile.PAX_FORMAT) as tar:
+                for name, data in sorted(files.items()):
+                    entry = tarfile.TarInfo(ROOT+"/"+name)
+                    entry.size, entry.mode = len(data), _mode(name)
+                    tar.addfile(entry, io.BytesIO(data))
+        check(staged)
+        staged.replace(dest)
+    return sha(dest.read_bytes())
+
+
+def check(archive):
+    """Match every path, mode and byte to this source tree, including the inventory."""
+    expected = source_files()
+    seen = set()
+    with tarfile.open(archive, "r:gz") as tar:
+        for entry in tar:
+            name = entry.name.removeprefix(ROOT+"/")
+            if (entry.name != ROOT+"/"+name or name in seen or name not in expected
+                    or not entry.isfile() or entry.mode != _mode(name) or entry.size != len(expected[name])):
+                raise ValueError(f"unexpected source archive member: {entry.name}")
+            if tar.extractfile(entry).read() != expected[name]:
+                raise ValueError(f"archive content mismatch: {name}")
+            seen.add(name)
+    if seen != expected.keys():
+        raise ValueError(f"missing archive files: {sorted(expected.keys() - seen)}")
+    return sha(archive.read_bytes())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path, nargs="?", default=BASE/"dist"/NAME)
+    parser.add_argument("--check", action="store_true", help="compare an existing archive to these sources")
+    args = parser.parse_args()
+    try:
+        checksum = (check if args.check else write)(args.path)
+        print(checksum, args.path)
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

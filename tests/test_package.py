@@ -1,0 +1,75 @@
+"""Check distribution identity independently of local build and virtualenv caches."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import llvqm
+from llvqm.core import ROOT
+
+spec = importlib.util.spec_from_file_location("packaging_script", ROOT/"ci/package.py")
+package = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(package)
+
+
+class Distribution(unittest.TestCase):
+    def test_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            archive = folder/package.NAME
+            digest = package.write(archive)
+            self.assertEqual(package.check(archive), digest)
+            self.assertEqual(archive.name, "llvqm-" + llvqm.__version__ + ".tar.gz")
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            root = folder/package.ROOT
+            index = json.loads((root/package.MANIFEST).read_text())
+            self.assertEqual(index["version"], llvqm.__version__)
+            self.assertEqual(index["ir"], "llvqm.ir/1")
+            self.assertEqual(index["schema"], "llvqm.source/1")
+            self.assertEqual(set(index["files"]), set(package.source_names()))
+            for name, sha in index["files"].items():
+                self.assertEqual(package.sha((root/name).read_bytes()), sha)
+            for relative in ("ci/check.sh", "bin/llvqm"):
+                self.assertTrue((root/relative).stat().st_mode & 0o111)
+            self.assertFalse((root/".git").exists())
+            (root/"examples"/"user.llq").write_text("-- private\n")
+            with patch.object(package, "BASE", root):
+                repacked = folder/"repacked.tar.gz"
+                self.assertEqual(package.write(repacked), digest)
+                self.assertEqual(archive.read_bytes(), repacked.read_bytes())
+                checksum_list = (root/package.MANIFEST).read_bytes()
+                (root/package.MANIFEST).write_bytes(checksum_list + b" ")
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                    package.check(archive)
+                (root/package.MANIFEST).write_bytes(checksum_list)
+                (root/"profiles/forte.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError, "mismatch"):
+                    package.check(archive)
+
+    def test_incomplete_sources(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(package, "BASE", Path(tmp)):
+            (Path(tmp)/package.MANIFEST).write_text('{"files":{}}')
+            with self.assertRaisesRegex(ValueError, "missing required"):
+                package.source_files()
+        for name in ("profiles/../../outside", "/python/x", "python//module", "proofs/.lake/p",
+                     "docs/releases/v0.1.0.md", "evaluation/records.json", "output.bin", "ci\\other"):
+            self.assertFalse(package.allowed(name), name)
+
+    def test_version(self):
+        self.assertEqual(package.VERSION, llvqm.__version__)
+        help_text = subprocess.check_output([ROOT/"bin/llvqm", "--help"], text=True)
+        self.assertIn("LLVQM " + llvqm.__version__, help_text)
+        self.assertIn("verify-build bell.json", help_text)
+        self.assertEqual(subprocess.check_output([ROOT/"bin/llvqm", "--version"], text=True).strip(),
+                         "llvqm " + llvqm.__version__)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,11 +3,10 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 import random
-import tomllib
 
 from . import h2, ionq, kingston
 from .artifacts import Verified, compare
-from .core import Error, PASSES, ROOT, digest, kernel, replay, trace
+from .core import Error, PASSES, VERSION, digest, kernel, replay, trace
 from .metrics import metrics
 from .native import THEOREM, lower
 from .profiles import UnknownCapability, profile, require
@@ -232,8 +231,7 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
     if ir["qubits"] > data["qubits"]:
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
     bindings = [list(pair) for pair in bindings]
-    version = tomllib.loads((ROOT/"lakefile.toml").read_text())["version"]
-    report = dict(device=name, revision=data["revision"], compiler=version, seed=seed,
+    report = dict(device=name, revision=data["revision"], compiler=VERSION, seed=seed,
                   budget=budget, objective=objective, unit=UNITS[name], selected=None,
                   order=["ancillas", *OBJECTIVES[objective], "id"], candidates=[])
     trials = report["candidates"]

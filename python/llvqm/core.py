@@ -9,12 +9,14 @@ import random
 import re
 import subprocess
 import tempfile
+import tomllib
 from decimal import Decimal
 from itertools import groupby
 from pathlib import Path
 from time import perf_counter_ns
 
 ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
+VERSION = tomllib.loads((ROOT / "lakefile.toml").read_text())["version"]
 BUILD = ROOT / ".lake/build"
 KERNEL = BUILD / "bin/llvqm"
 PASSES = ("x", "cx", "ccx", "merge-rz")

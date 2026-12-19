@@ -1,5 +1,31 @@
 # LLQ 1 and LLVQM user guide
 
+## Migration to 0.1.0
+
+Check `bin/llvqm --version` after `lake build` and `llvqm.__version__` in Python. The previous development tree displayed `1.0.0`. Install the source candidate in a fresh directory, recreate its Python environment, and point `PYTHONPATH` at that directory's `python/`. Clear an old `LLVQM_ROOT` or `LLVQM_PYTHON` override. Compile and verify again for a release decision. Keep older manifests with their own binaries and output files.
+
+- The standalone IR still uses `llvqm.ir/1`. Validate existing data with `bin/llvqm verify input.llqir`. A legacy line-oriented LLQ program must be rewritten as a Lean DSL file with `llq 1` and an entry point. See [the first example](../examples/choose.llq).
+- Keep `verify` for source or data validation and `check-isa` for a supplied physical circuit. `export --target ibm-kingston-composer-v1` remains the logical Composer route. For physical placement, constraints and per-file checks, use `build --target kingston`, `forte`, `h2` or `all`.
+- Preserve the existing `u3` scalar phase in imported or hand-written gates. See [phase corrections](Phase.md). Bind all free parameters before a device build. The compiler uses at most one initially zero auxiliary wire when its determinant test establishes necessity. Failure to find a short route alone cannot authorize this allocation.
+- For older Lean or Python integrations, migrate to the [typed linking example](../examples/Linked.lean) or the [public build API](Build.md). A successful simulator run alone gives no verdict on physical files.
+
+## From build to diagnosis
+
+With the [full dependencies](../README.md#compile-for-three-devices), use the same draws to compare the original and optimized circuit with LLVM. These commands also exercise a feedback circuit that H2 accepts.
+
+```sh
+bin/llvqm build examples/adaptive.llq --target h2 --samples .25,.75,.25,.75 \
+  --jit --report adaptive.html --json > adaptive.json
+bin/llvqm verify-build adaptive.json
+bin/llvqm debug examples/adaptive.llq --samples .25,.75,.25,.75 --break measure --occurrence 3
+bin/llvqm debug examples/adaptive.llq --samples .25,.75,.25,.75 --diff --jit
+bin/llvqm report adaptive.json --path-samples .25,.25,.25 -o paths.html
+```
+
+Select a measurement in [the HTML report](Reports.md) to see the mapped source and draw. To compare all devices, replace `--target h2` with `--target all`. Expect exit 1 for this example. The H2 file remains available even when Kingston and Forte reject features. Keep the original exit code in CI.
+
+Use [build and recheck](Build.md) for status handling and Python, [constraint profiles](../profiles/README.md) for the supported subsets, [metrics](Metrics.md) for candidate selection and [debugging](Debugging.md) for replay, stepping, comparison and reduction.
+
 ## How compilation works
 
 LLVQM replaces the first line, `llq 1`, with `import LLVQM` and passes the remaining lines to Lean unchanged. Lean looks for modules in the project's `.lake/build/lib/lean` directory, directories supplied with `-I`, and `LEAN_PATH`. LLVQM follows the dependencies of compiled `.olean` files and reports the import chain if it reaches `Mathlib`.
@@ -94,10 +120,16 @@ The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and 
 
 ## Command-line interface
 
-Run `bin/llvqm COMMAND INPUT` from the project root. LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
+Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
 
 | Command | Purpose |
 | --- | --- |
+| `build` | Choose checked device files. Use `--target all`, `--report PATH` and `--json` to keep the report and manifest. |
+| `verify-build` | Reconstruct the selected proposals and recheck a manifest's actual files. |
+| `report` | Render a saved build with additional `--path-samples` or `--debug` records. |
+| `debug` | Inspect a sampled state, stop at a source event or compare runs with `--diff --jit`. |
+| `reduce` | Shrink a failing input while preserving its symptom. Write a separate investigation record. |
+| `reproduce` | Recheck a reduced circuit against its investigation record. |
 | `verify` | Validate a circuit. With `--target` or `--isa`, perform the same checks as `check-isa`. |
 | `compile` | Emit the specialized IR. |
 | `inspect` | Report block, gate, and measurement counts and an upper bound on depth. |
@@ -107,7 +139,7 @@ Run `bin/llvqm COMMAND INPUT` from the project root. LLVQM infers the input form
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
-Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA check returns 3 when the available constraints or angle bounds are insufficient for a decision.
+Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA check can return 3 if the available constraints or angle bounds are insufficient. A build, recheck or report preserves an unverified result as 3 unless there is a definite failure. See [status handling](Build.md).
 
 ## External formats
 
