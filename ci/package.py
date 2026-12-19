@@ -17,12 +17,13 @@ VERSION = tomllib.loads((BASE/"lakefile.toml").read_text())["version"]
 ROOT = "llvqm-" + VERSION
 NAME = ROOT + ".tar.gz"
 MANIFEST = "SOURCE.json"
+INDEX = "ci/source-files.txt"
 EXECUTABLES = {"bin/llvqm", "ci/check.sh"}
 TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Tests.lean", "README.md",
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml"}
 FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
 REQUIRED = TOP | EXECUTABLES | {
-    "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
+    INDEX, "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
     "python/requirements.txt", "python/requirements-h2.txt", "python/requirements-metrics.txt",
     "proofs/statement_hashes.py", "proofs/statements.json",
     "proofs/Audit.lean", "proofs/lake-manifest.json", "proofs/lean-toolchain", "native/runtime.c",
@@ -41,6 +42,7 @@ def allowed(name):
     path = PurePosixPath(name)
     return (not path.is_absolute() and path.as_posix() == name and "\\" not in name
             and bool(path.parts) and not {"..", ".lake", ".venv", ".git", "__pycache__"} & set(path.parts)
+            and path.suffix not in {".pyc", ".pyo"}
             and (name in TOP or path.parts[0] in FOLDERS)
             and path.parts[:2] != ("docs", "releases"))
 
@@ -49,9 +51,19 @@ def source_names():
     if (BASE/".git").exists():
         raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=BASE)
         names = {p.decode() for p in raw.split(b"\0") if p and allowed(p.decode())}
-    else:
-        # Repack an extracted candidate without including builds, logs or local outputs.
+    elif (BASE/MANIFEST).exists():
+        # Preserve the original manifest even after building in the extracted tree.
         names = set(json.loads((BASE/MANIFEST).read_text())["files"])
+    elif (BASE/INDEX).is_file():
+        # GitHub's automatic archives have no Git database or generated manifest.
+        # Only collect known sources, even if new files have appeared in the tree.
+        paths = (BASE/INDEX).read_text(encoding="utf-8").splitlines()
+        if paths != sorted(set(paths)) or not all(map(allowed, paths)):
+            raise ValueError(f"invalid export file list in {INDEX}")
+        names = set(paths)
+    else:
+        raise ValueError(f"expected a Git checkout, a distribution with {MANIFEST}, "
+                         f"or an exported tree with {INDEX}")
     if not REQUIRED <= names:
         raise ValueError(f"missing required sources: {sorted(REQUIRED - names)}")
     return sorted(names)
@@ -67,7 +79,8 @@ def source_files():
     manifest = dict(schema="llvqm.source/1", version=VERSION, ir="llvqm.ir/1",
                     files={name: sha(data) for name, data in files.items()})
     files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
-    if not (BASE/".git").exists() and (BASE/MANIFEST).read_bytes() != files[MANIFEST]:
+    if (not (BASE/".git").exists() and (BASE/MANIFEST).exists()
+            and (BASE/MANIFEST).read_bytes() != files[MANIFEST]):
         raise ValueError("extracted source inventory mismatch")
     return files
 
@@ -117,9 +130,14 @@ def check(archive):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, nargs="?", default=BASE/"dist"/NAME)
-    parser.add_argument("--check", action="store_true", help="compare an existing archive to these sources")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare an existing archive to these sources")
+    mode.add_argument("--list", action="store_true", help="print the source paths for an exported tree")
     args = parser.parse_args()
     try:
+        if args.list:
+            print(*source_names(), sep="\n")
+            return
         checksum = (check if args.check else write)(args.path)
         print(checksum, args.path)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as exc:
