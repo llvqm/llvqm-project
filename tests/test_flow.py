@@ -260,6 +260,29 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaisesRegex(l.Error, "Forte register width"):
             terminal(dict(flow=empty, angleUnit="radian", revision=profile("forte")["revision"]))
 
+    def test_phase_family(self):
+        path = EX / "phase-family.llq"
+        for n in (0, 1, 4, 8):
+            with self.subTest(n=n):
+                payload = [i % 3 == 0 for i in range(n)]
+                data = ",".join(str(b).lower() for b in payload)
+                ir = l.load(path, f"measured {n} #v[{data}] with stage 3 {n}")
+                self.assertEqual(ir["coefficients"]["name"], "llvqm.dyadic/3")
+                self.assertEqual(ir["blocks"][0]["output"], list(range(n)))
+                self.assertEqual(l.run(l.optimize(ir), [.25]*n)["bits"], payload)
+                coherent = l.load(path, f"coherent {n}")
+                one = lambda q: [op("t", q), op("t", q), op("h", q)] * 3
+                expected = [item for q in range(n) for item in one(q)]
+                self.assertEqual(coherent["blocks"], [block(expected)])
+                self.assertEqual(ir["blocks"][0]["ops"][sum(payload):sum(payload)+9*n], expected)
+        ctrl = l.load(path, "controlled 4")
+        self.assertEqual(word(l.run(l.optimize(ctrl), [.75])), "1")
+        # Replacing the controlled body by I would invert the result.
+        ctrl["blocks"][0]["ops"] = [op("h", 0), op("h", 0), op("measure", 0)]
+        self.assertEqual(word(l.run(ctrl, [.75])), "0")
+        with self.assertRaisesRegex(l.Error, "differs from the declared program"):
+            l.load(path, "{ (coherent 1) with reference := some (fun _ => #[{}]) }")
+
     def test_bad_source(self):
         cases = ("llq 1\nqubit a\nmeasure a", "llq 2\n", "llq 3\n", "llq 1\n#run (pure 5 : Circuit Nat)",
                  "llq 1\n#run", "llq 1\n#run qubit", "llq 1\nimport Mathlib\n#run qubit",
