@@ -19,7 +19,13 @@ case "$suite" in
     ;;
 esac
 case "$suite" in
-  all|proofs) (cd proofs && lake build && lake env lean Audit.lean) ;;
+  all|proofs)
+    LLVQM_AUDIT_OUTPUT=$(mktemp "$PWD/.lake/llvqm-audit.XXXXXX")
+    export LLVQM_AUDIT_OUTPUT
+    (cd proofs && lake build && lake env lean Audit.lean)
+    test -s "$LLVQM_AUDIT_OUTPUT"
+    printf 'Proof audit %s\n' "$LLVQM_AUDIT_OUTPUT"
+    ;;
 esac
 case "$suite" in
   all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking test_build.Batch test_debug.Steps test_debug.Differential test_debug.Reduction test_report.Reports ;;
@@ -34,3 +40,6 @@ case "$suite" in
     lake env lean --run examples/Linked.lean
     ;;
 esac
+if [ "$suite" = all ]; then
+  "$LLVQM_PYTHON" -m unittest -v test_release
+fi

@@ -39,9 +39,20 @@ run_cmd do
     ``Routing.Transport.exchange_lift, ``Routing.Transport.stream_lift, ``Routing.Transport.observes,
     ``Routing.Transport.walk_lift]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
+  let pipeline := ``Target.Check.rebuild_sound
+  unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do
+    throwError "kernel result names a theorem outside the audited pipeline"
   for thm in targets do
     let axioms ← Lean.collectAxioms thm
     let unexpected := axioms.filter (!allowed.contains ·)
     unless unexpected.isEmpty do
       throwError "{thm} depends on unapproved axioms {unexpected}"
+  if let some path ← IO.getEnv "LLVQM_AUDIT_OUTPUT" then
+    let record := Lean.Json.mkObj [
+      ("schema", Lean.toJson "llvqm.audit/1"),
+      ("pipeline", Lean.toJson pipeline.toString),
+      ("passes", Lean.toJson Optimize.registered),
+      ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
+      ("results", Lean.toJson (targets.map (·.toString)))]
+    IO.FS.writeFile path (record.compress ++ "\n")
   Lean.logInfo m!"Checked dependencies of {targets.length} LLVQM results"

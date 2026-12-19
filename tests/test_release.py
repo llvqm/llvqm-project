@@ -1,0 +1,201 @@
+"""End-to-end checks requiring the proof audit, all adapters and native LLVM."""
+from copy import deepcopy
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import llvqm
+from llvqm import h2, ionq, kingston, qir, search
+from llvqm.artifacts import verify
+from llvqm.core import PASSES, ROOT, block, digest, flow, instruction as op
+from llvqm.profiles import DEVICES, PINS
+from test_build import EX, launch
+from test_report import model
+
+FILES = ["kingston.qasm", "forte.json", "h2.bc"]
+
+
+class Integration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        if "LLVQM_AUDIT_OUTPUT" in os.environ:
+            path = Path(os.environ["LLVQM_AUDIT_OUTPUT"])
+        else:
+            path = cls.root/"audit.json"
+            subprocess.run(["lake", "build"], cwd=ROOT/"proofs", check=True)
+            subprocess.run(["lake", "env", "lean", "Audit.lean"], cwd=ROOT/"proofs", check=True,
+                           env=dict(os.environ, LLVQM_AUDIT_OUTPUT=str(path)))
+        cls.audit = json.loads(path.read_text())
+
+    def build(self, name, samples, status, files):
+        page = self.root/(name+".html")
+        command = launch("build", EX/(name+".llq"), "--target", "all", "--budget", "2",
+                         "--samples", samples, "--jit", "--report", page, "-o", self.root, "--json")
+        self.assertEqual(command.returncode, status, command.stderr+command.stdout[:200])
+        saved = json.loads(command.stdout)
+        view = model(page.read_text())
+        self.assertEqual((saved["status"], saved["files"]), (status, files))
+        folder = Path(saved["directory"])
+        self.assertCountEqual([p.name for p in folder.iterdir()], files)
+        self.assertEqual(saved["input"]["hash"], digest(saved["input"]["ir"]))
+        self.assertTrue(saved["execution"]["matches"])
+        for field in ("files", "status", "verdict", "targets", "optimization", "diagnostics"):
+            self.assertEqual(saved[field], view[field])
+        for name in DEVICES:
+            item = saved["devices"][name]
+            self.assertEqual(item["profileHash"], PINS[name])
+            for field in ("status", "verdict", "diagnostics", "search", "revision"):
+                self.assertEqual(item[field], view["devices"][name][field])
+            if item["status"]:
+                self.assertNotIn("artifact", item)
+                continue
+            self.assertEqual(item["artifact"], view["devices"][name]["artifact"])
+            report = item["search"]
+            self.assertEqual(report["objective"], "two-qubit")
+            winner = report["candidates"][report["selected"]]
+            self.assertEqual(winner["rank"], 1)
+            fields = winner["evidence"]["fields"]
+            self.assertEqual(fields["source"], saved["input"]["hash"])
+            self.assertEqual(fields["profile"], PINS[name])
+            self.assertEqual(fields["proposal"], digest(winner["plan"]))
+            self.assertEqual(item["transformation"]["theorem"], self.audit["pipeline"])
+            self.assertEqual(winner["theorem"], self.audit["pipeline"])
+            self.assertEqual(fields["transformation"], digest(item["transformation"]))
+            self.assertEqual(fields["readback"], item["artifact"]["readbackHash"])
+            path = folder/item["artifact"]["file"]
+            self.assertEqual(fields["artifact"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertTrue(all(v == "checked" for v in winner["checks"].values()))
+        self.assertEqual(llvqm.recheck_build(saved), dict(status=status, files=files, rechecked=len(files)))
+        manifest = folder.with_suffix(".json")
+        manifest.write_text(command.stdout)
+        proc = launch("verify-build", manifest, "--json")
+        self.assertEqual(proc.returncode, status)
+        self.assertEqual(json.loads(proc.stdout)["files"], files)
+        return saved, folder
+
+    def test_audit_registry(self):
+        self.assertEqual(self.audit["schema"], "llvqm.audit/1")
+        self.assertEqual(self.audit["pipeline"], search.THEOREM)
+        self.assertEqual(self.audit["passes"], list(PASSES))
+        self.assertEqual(set(self.audit["allowedAxioms"]), {"propext", "Classical.choice", "Quot.sound"})
+        for theorem in (search.THEOREM, "LLVQM.Target.Check.project_sound",
+                        "LLVQM.Target.Native.compile_sound", "LLVQM.Target.Phase.allocation_sound",
+                        "LLVQM.Target.Forte.terminal_sound", "LLVQM.Target.H2.pack_sound",
+                        "LLVQM.Routing.Transport.walk_lift", "LLVQM.Dynamic.optimize_preserves_walk",
+                        "LLVQM.OpenQASM.Kingston.decompose_sound"):
+            self.assertIn(theorem, self.audit["results"])
+
+    def test_bell_and_physical_mutations(self):
+        saved, folder = self.build("bell", ".25,.25", 0, FILES)
+        self.assertEqual(saved["execution"]["original"]["bits"], [True, True])
+        # Valid syntax with changed wiring or angle must fail independent readback.
+        qasm = (folder/FILES[0]).read_bytes()
+        altered = re.sub(rb"sx \$(\d+);", lambda m: b"sx $1;" if m[1] == b"0" else b"sx $0;", qasm, count=1)
+        self.assertNotEqual(altered, qasm)
+        tape = json.loads((folder/FILES[1]).read_bytes())
+        pulse = next(op for op in tape["circuit"] if "phase" in op)
+        pulse["phase"] = .25 if pulse["phase"] != .25 else .5
+        for name, data in [("kingston", altered), ("forte", json.dumps(tape).encode())]:
+            item = saved["devices"][name]
+            with self.subTest(name=name), self.assertRaises(llvqm.Error):
+                verify(item["transformation"]["program"], search.CODECS[name], data)
+        old = {p: p.read_bytes() for p in folder.iterdir()}
+        second = llvqm.build(EX/"adaptive.llq", output_dir=self.root, budget=1)
+        self.assertEqual(second["files"], ["h2.bc"])
+        self.assertNotEqual(second["directory"], saved["directory"])
+        self.assertEqual({p: p.read_bytes() for p in folder.iterdir()}, old)
+
+    def test_asymmetric(self):
+        saved, folder = self.build("order", ".25,.25", 0, FILES)
+        self.assertEqual(saved["execution"]["jit"]["bits"], [True, False])
+        expected = [op("x", 0), op("measure", 0), op("measure", 1, slot=1)]
+        self.assertEqual(kingston.read((folder/FILES[0]).read_bytes())["body"], expected)
+        self.assertEqual(h2.read((folder/FILES[2]).read_bytes())["blocks"], [block(expected, [0, 1])])
+        item = saved["devices"]["forte"]
+        full = folder/FILES[1]
+        self.assertEqual(ionq.read(full.read_bytes())["pulses"][0]["wires"], [0])
+        outcome = ionq.decode(item["transformation"]["program"], full, item["artifact"], "10",
+                              encoding="wire-order")
+        self.assertEqual(outcome, "10")
+
+    def test_branch_tamper(self):
+        saved, folder = self.build("adaptive", ".25,.75,.25,.75", 1, ["h2.bc"])
+        self.assertEqual(saved["execution"]["original"]["bits"], [True]*3)
+        text = qir.disassemble((folder/"h2.bc").read_bytes())
+        changed = re.sub(r"(br i1 %\w+, label %)(\w+)(, label %)(\w+)",
+                         r"\g<1>\g<4>\g<3>\g<2>", text, count=1)
+        self.assertNotEqual(text, changed)
+        payload = qir.assemble(changed)
+        item = saved["devices"]["h2"]
+        with self.assertRaises(llvqm.Error):
+            verify(item["transformation"]["program"], h2.CODEC, payload)
+
+    def test_reject_missing_proof(self):
+        ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)
+        original = search.lower
+        for field in ("theorem", "hints", "parts", "constraints", "terminal"):
+            def drop(*args, **kwargs):
+                result = original(*args, **kwargs)
+                result.pop(field)
+                return result
+
+            with self.subTest(field=field), patch("llvqm.search.lower", drop):
+                saved = llvqm.build(ir, output_dir=self.root, targets="forte", budget=1)
+                self.assertEqual(saved["status"], 3)
+                self.assertEqual(saved["files"], [])
+                self.assertFalse(list(Path(saved["directory"]).iterdir()))
+        good = llvqm.build(ir, output_dir=self.root, targets="forte", budget=1)
+        for key in ("theorem", "allocation", "trace", "parts", "hints", "terminal"):
+            bad = deepcopy(good)
+            bad["devices"]["forte"]["transformation"].pop(key)
+            with self.subTest(field=key), self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(bad)
+        item = good["devices"]["forte"]
+        candidate = item["search"]["candidates"][0]
+        candidate["theorem"] = "unregistered"
+        self.assertFalse(search.rank([candidate]))
+        with self.assertRaises(llvqm.Error):
+            llvqm.recheck_build(good)
+
+    def test_phase_conditions(self):
+        ir = flow(1, [block([op("u3", 0, angles=["pi/2", "0", "0"]), op("measure", 0)], [0])], 1)
+        result = llvqm.build(ir, targets="forte", output_dir=self.root, budget=2)
+        candidate = result["devices"]["forte"]["transformation"]
+        self.assertEqual(candidate["allocation"]["wire"], 1)
+        self.assertEqual(candidate["program"]["ancilla"], 1)
+        self.assertEqual(llvqm.recheck_build(result)["files"], ["forte.json"])
+        bad = dict(search.profile("forte"), initial_zero=False)
+        with self.assertRaises(llvqm.Error):
+            search.lower(ir, bad)
+        candidate["program"]["ancilla"] = 0
+        with self.assertRaises(llvqm.Error):
+            llvqm.recheck_build(result)
+
+    def test_exit_codes(self):
+        wide = flow(157, [block([])], 0)
+        full = flow(36, [block([op("gphase", angles=["pi/3"])])], 0)
+        unknown = flow(9, [block([op("gphase", angles=["pi/256"])])], 0)
+        for ir, target, status, code in [(wide, "all", 1, "capacity"),
+                                         (full, "forte", 1, "phase-capacity"),
+                                         (unknown, "forte", 3, "phase-unverified")]:
+            source = self.root/"test.llqir"
+            source.write_bytes(llvqm.export(ir, "llqir"))
+            page = self.root/"unavailable.html"
+            proc = launch("build", source, "--target", target, "--budget", "1", "--json",
+                          "-o", self.root, "--report", page)
+            result = json.loads(proc.stdout)
+            self.assertEqual(proc.returncode, status)
+            self.assertEqual((result["files"], result["status"]), ([], status))
+            self.assertEqual(model(page.read_text())["status"], status)
+            self.assertFalse(list(Path(result["directory"]).iterdir()))
+            for v in result["devices"].values():
+                self.assertEqual(v["diagnostics"][0]["code"], code)

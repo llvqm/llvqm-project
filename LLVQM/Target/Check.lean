@@ -55,10 +55,13 @@ def rebuild (p : Checked) (s : Proposal) : Result Output := do
   let v ← project r.native.program f
   return ⟨q,r,v⟩
 
+/-- Audit.lean checks this exported name against the actual composition theorem. -/
+def theoremName := "LLVQM.Target.Check.rebuild_sound"
+
 def Output.json (r : Output) : Lean.Json :=
   let base := (r.candidate.json.setObjVal! "program" (Lean.toJson r.program)).setObjVal!
     "optimized" (Lean.toJson r.optimized.flow)
-  let base := base.setObjVal! "theorem" (Lean.toJson "LLVQM.Target.Check.rebuild_sound")
+  let base := base.setObjVal! "theorem" (Lean.toJson theoremName)
   match r.view with
   | .kingston => base
   | .forte t => base.setObjVal! "terminal" (Lean.toJson t)
