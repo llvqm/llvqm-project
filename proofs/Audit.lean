@@ -118,7 +118,11 @@ run_cmd do
     ``IR.FiniteStage.root_primitive, ``IR.FiniteStage.constants,
     ``IR.FiniteStage.phase_embed, ``IR.FiniteStage.phase_add,
     ``IR.FiniteStage.phase_star, ``IR.FiniteStage.phase_norm, ``IR.FiniteStage.Model.laws,
-    ``IR.FiniteStage.rule]
+    ``IR.FiniteStage.rule,
+    ``QJIT.EntryV1.compile_spec, ``PhaseFamily.one_wire, ``PhaseFamily.stage_one_wire,
+    ``PhaseFamily.ζ_norm, ``PhaseFamily.tensor_power, ``PhaseFamily.stage_family,
+    ``PhaseFamily.special_sizes, ``PhaseFamily.gates_step, ``PhaseFamily.specialization,
+    ``PhaseFamily.coherent_specialization]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do

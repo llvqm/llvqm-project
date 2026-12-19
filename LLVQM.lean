@@ -1,4 +1,4 @@
-import LLVQM.Family
+import LLVQM.PhaseFamily
 import LLVQM.Optimize
 import Lean.Elab.BuiltinCommand
 

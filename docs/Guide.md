@@ -106,6 +106,30 @@ such as Forte still requires positive width. Execution limits, including
 is serialized to data-only `.llqir`. Source and selection expressions must
 both be trusted.
 
+### Check the operator before reading it out
+
+[phase-family.llq](../examples/phase-family.llq) prepares a Boolean vector
+with X gates, applies C_N and reads wire i into bit i. Its coherent entry
+contains just C_N. The source applies T, T, H three times per wire, giving
+the product (HT²)³ in matrix order. The empty product is the identity.
+
+```sh
+bin/llvqm compile examples/phase-family.llq --entry 'coherent 1' -o scalar.llqir
+bin/llvqm run examples/phase-family.llq \
+  --entry 'measured 4 #v[true,false,true,false] with stage 3 4' --seed 1
+bin/llvqm run examples/phase-family.llq --entry 'controlled 4' --seed 1
+```
+
+An `EntryV1` can provide a reference graph in addition to its generator.
+The compiler compares all of the actual blocks, classical edges, allocation,
+coefficient declaration, register order and output slots before returning.
+The [specialization theorems](../proofs/LLVQMProofs/PhaseFamily.lean) use
+this check to relate a successful compilation to the generator's declared
+program. For every N, the body multiplies the incoming operator by ζ₈^N.
+The result of the second example is `1010`. In the third, the controlled
+minus sign produces `1` in the X basis. The unmeasured operator theorem
+distinguishes phases that sampling the second example alone cannot detect.
+
 ### Control branch expansion
 
 A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.

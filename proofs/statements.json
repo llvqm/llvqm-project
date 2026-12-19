@@ -102,6 +102,16 @@
   ["LLVQM.IR.FiniteStage.phase_norm", "3f4e95d115a5272a79c6a69dd0013ef27bae73b4d99989f2f32521de64fb5cf0"],
   ["LLVQM.IR.FiniteStage.Model.laws", "fe8aec9bfc73a2c35dd15f4a938a6eb5e4ecc6b48c123ac17079892395fec887"],
   ["LLVQM.IR.FiniteStage.rule", "6a798aa0e38adeb3d3b216cc7a06ae2a3acb5c1babcecac58eabb70402cb9664"],
+  ["LLVQM.QJIT.EntryV1.compile_spec", "e9f4de918e65079c76f77c507a0dca325668f9ba323fad97fc046dcc6232fb81"],
+  ["LLVQM.PhaseFamily.one_wire", "9e168d38620d3b008093d98b083a704c1d2cb03b1f081f8c99ddf4d2e853c31b"],
+  ["LLVQM.PhaseFamily.stage_one_wire", "7c79a281410cc18319170e4834cac682f74bd32ec510a5a576e458784ea255d0"],
+  ["LLVQM.PhaseFamily.\u03b6_norm", "4e9de7fe1e98b6f6ac9ad9ae24b52b58cfd2914ef0d32d1d030a26fb8bf55802"],
+  ["LLVQM.PhaseFamily.tensor_power", "385e6a485bf86884d2304f95e4a7e8d6db5fc1bbd68fc81ebdd256c9040fc4d0"],
+  ["LLVQM.PhaseFamily.stage_family", "a63d5ee15a4787b0acb78ad63a33b0b84b7c6eb6cac814a1a8b91b1492599609"],
+  ["LLVQM.PhaseFamily.special_sizes", "6f2bf02d99bcdc2a94b7ddeab5b33395abd1721baca63ec0aff9a302de63140c"],
+  ["LLVQM.PhaseFamily.gates_step", "5f9931a914c8f619b9e8f9362c540f7bf2f527819066167a6addd01852066012"],
+  ["LLVQM.PhaseFamily.specialization", "1c9e1a5ed061c21ee09bcccc9256ec34cc70d18d7eaf5eb7a54f5efeb6417235"],
+  ["LLVQM.PhaseFamily.coherent_specialization", "6f95156b78087e4fb78a6e9218995390f35f88b549d67381f2ecccfd565f9cb2"],
   ["LLVQM.Dynamic.inverse_product", "5ac8f8f0e58f46575dccef6858f29e5d812ee2c18bd69e90b69137a53767ed7e"],
   ["LLVQM.IR.Rule.collectedRz", "6c8c73e5ea48e0bebfe4fa38f9e8cebd916e519a63ba5d43e0b29d2c453578a1"]
 ]

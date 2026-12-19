@@ -22,12 +22,12 @@ structure Block where
   one : Nat := 0
   zero : Nat := 0
   output : List Int := []
-  deriving Repr, Inhabited, BEq, Hashable, ToJson, FromJson
+  deriving Repr, Inhabited, BEq, DecidableEq, Hashable, ToJson, FromJson
 
 structure Register where
   name : String
   width : Nat
-  deriving Repr, BEq, ToJson, FromJson
+  deriving Repr, BEq, DecidableEq, ToJson, FromJson
 
 deriving instance ToJson, FromJson for IR.Equation
 
@@ -37,7 +37,7 @@ structure Coefficients where
   symbols : List (String × Nat) := []
   equations : List IR.Equation := []
   hadamard : List String := ["h"]
-  deriving Repr, ToJson, FromJson
+  deriving Repr, DecidableEq, ToJson, FromJson
 
 structure Flow where
   format : String := "llvqm.ir/1"
@@ -46,7 +46,7 @@ structure Flow where
   registers : List Register
   params : List String := []
   coefficients : Coefficients := {}
-  deriving Repr, ToJson, FromJson
+  deriving Repr, DecidableEq, ToJson, FromJson
 
 def Flow.width (c : Flow) : Nat := (c.registers.map (·.width)).sum
 

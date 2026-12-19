@@ -1,0 +1,9 @@
+llq 1
+import LLVQM.PhaseFamily
+
+open LLVQM LLVQM.PhaseFamily
+
+def stage (k n : Nat) : Config :=
+  { coefficients := .dyadic k, registers := some [⟨"bits", n⟩] }
+
+#circuit measured 4 #v[false,false,false,false] with stage 3 4
