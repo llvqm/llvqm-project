@@ -727,6 +727,28 @@ class Interop(unittest.TestCase):
         _, reward, _, _, _ = env.step(env.actions.index("ccx"))
         self.assertEqual(reward, 8)
 
+    def test_model_dependent_actions(self):
+        from llvqm.env import PassOrderEnv
+        ir = flow(1, [block([op("x", 0)] * 2)], 0)
+        ir["coefficients"]["name"] = "bare"
+        env = PassOrderEnv([ir, self.bell], budget=2)
+        h, x = (env.actions.index(p) for p in ("h", "x"))
+        _, info = env.reset(options={"index": 0})
+        self.assertEqual(info["action_mask"][h], 0)
+        self.assertEqual(info["action_mask"][x], 1)
+        self.assertEqual(info["action_mask"][-1], 1)
+        _, reward, stop, done, info = env.step(h)
+        self.assertEqual((reward, stop, done, info["unavailable"]), (0, False, False, "h"))
+        self.assertEqual(info["trace"], [])
+        self.assertEqual(env.ir, ir)
+        _, reward, _, done, info = env.step(x)
+        self.assertGreater(reward, 0)
+        self.assertTrue(done)
+        self.assertEqual(l.replay(ir, info["trace"]), env.ir)
+        _, info = env.reset(options={"index": 1})
+        self.assertEqual(info["action_mask"][h], 1)
+        self.assertNotIn("unavailable", env.step(h)[-1])
+
     def test_seeded_env(self):
         from llvqm.env import PassOrderEnv
         env = PassOrderEnv([self.ir, self.bell])

@@ -353,6 +353,11 @@ obs, reward, stopped, truncated, info = env.step(env.actions.index("merge-rz"))
 The cost is the total gate count across all blocks, plus twice the number of gates acting on at least two qubits (`multi_qubit`), plus an upper bound on the depth of the longest path. The `two_qubit` field still counts exactly two wires. Within each block, LLVQM tracks time per wire. Barriers synchronize the affected wires. At a branch, the depth calculation uses the larger of the two successor depths.
 
 The reward is the drop in cost for that step. The `stop` action ends the episode. Exhausting the budget truncates it.
+Across a mixed corpus, action indices stay fixed. Use
+`env.action_space.sample(mask=np.asarray(info["action_mask"], dtype=np.int8))`
+with NumPy to sample available actions. An unavailable action consumes a step,
+leaves the circuit and trace unchanged, and returns zero reward with the pass
+name in `info["unavailable"]`.
 
 The kernel selects rules from the coefficient declaration. For a named
 model, `h` and `ch` require a normalized Hadamard witness. Its equation
