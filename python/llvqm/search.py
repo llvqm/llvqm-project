@@ -89,8 +89,14 @@ def _layout(ir, data):
     return [assigned[q] for q in range(n)]
 
 
+def check_capacity(ir, data):
+    if ir["qubits"] > data["qubits"]:
+        raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
+
+
 def proposals(ir, data, budget, seed):
     """A stable prefix includes the baseline and varies all four decision types."""
+    check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
     layout = _layout(ir, data)
@@ -228,8 +234,6 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
     data = profile(device) if isinstance(device, str) else require(device)
     name = data["device"]
     ir = kernel(ir)
-    if ir["qubits"] > data["qubits"]:
-        raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
     bindings = [list(pair) for pair in bindings]
     report = dict(device=name, revision=data["revision"], compiler=VERSION, seed=seed,
                   budget=budget, objective=objective, unit=UNITS[name], selected=None,
