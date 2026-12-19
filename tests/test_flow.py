@@ -292,6 +292,38 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaisesRegex(l.Error, "Forte register width"):
             terminal(dict(flow=empty, angleUnit="radian", revision=profile("forte")["revision"]))
 
+    def test_projective_boundary(self):
+        path = EX / "phase-family.llq"
+        for n in (1, 4, 8):
+            payload = [True] + [False]*(n-1)
+            args = ",".join(str(b).lower() for b in payload)
+            ir = l.load(path, f"measured {n} #v[{args}] with stage 3 {n}")
+            ir["blocks"][0]["output"].reverse()
+            preview = l.kernel(ir, "projectivePreview")
+            self.assertEqual((preview["mode"], preview["zeta8Exponent"]), ("projective", n))
+            reduced = preview["expanded"]
+            self.assertEqual([a["name"] for a in reduced["blocks"][0]["ops"]],
+                             ["x"] + ["measure"]*n)
+            self.assertEqual(reduced["blocks"][0]["output"], list(reversed(range(n))))
+            self.assertEqual(l.run(reduced, [.25]*n)["bits"], payload[::-1])
+            self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+10*n)
+            del ir["blocks"][0]["ops"][1]
+            incomplete = l.kernel(ir, "projectivePreview")
+            self.assertEqual(incomplete["zeta8Exponent"], 0)
+            self.assertEqual(incomplete["expanded"], l.kernel(ir, "expand"))
+        control = l.load(path, "controlled 4")
+        observed = l.kernel(control, "projectivePreview")
+        self.assertEqual(observed["zeta8Exponent"], 0)
+        self.assertEqual(observed["expanded"], l.kernel(control, "expand"))
+        self.assertEqual(word(l.run(observed["expanded"], [.75])), "1")
+        m = op("measure", 0)
+        for ir in (self.ir, l.load(path, "coherent 1"),
+                   flow(1, [block([m, op("x", 0)], [0])], 1),
+                   flow(1, [block([op("reset", 0), m], [0])], 1),
+                   flow(1, [block([m], [-1])], 1)):
+            with self.assertRaisesRegex(l.Error, "public terminal measurement"):
+                l.kernel(ir, "projectivePreview")
+
     def test_phase_family(self):
         path = EX / "phase-family.llq"
         for n in (0, 1, 4, 8):

@@ -6,7 +6,7 @@ import LLVQM.Target.Model
 import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Routing
-import LLVQM.Target.Check
+import LLVQM.Target.Projective
 import Lean
 
 open LLVQM Lean
@@ -129,6 +129,7 @@ private def kernel (input : String) : LLVQM.Result String := do
     return (toJson positions).compress
   | "passes" => return (toJson p.defaultPasses).compress
   | "opt" => return (← p.optimize (r.passes.getD p.defaultPasses)).render
+  | "projectivePreview" => return (← Target.Projective.preview p r.bindings).compress
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render
