@@ -12,21 +12,29 @@ Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candid
 
 Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. A pass gives no quantitative evidence about developer performance relative to LLVM.
 
+## Recheck v0.1.1
+
+Use a checkout with the [v0.1.1 assessment](../docs/releases/v0.1.1.md)
+and matching source. The [candidate record](../docs/releases/v0.1.1-candidate.json)
+identifies the two Actions runs. The [agent review](../docs/releases/v0.1.1-review.json)
+applies only to the recorded source archive. These records stay outside the archive.
+
 ## Recheck v0.1.0
 
 The [candidate record](../docs/releases/v0.1.0-candidate.json) captures the two successful GitHub Actions runs for the tested source. The [decision](../docs/releases/v0.1.0.md), the review and this directory stay outside the source archive. Recording a decision leaves the candidate bytes unchanged.
 
-### Reproduce the technical checks
+## Reproduce the technical checks
 
-For the original source decision, use the `v0.1.0` checkout, Python 3.12 and the [full dependencies](../README.md#compile-for-three-devices). Use a matching LLVM and Clang and set `LLVM_BIN` as described there. From the checkout root, run the following in a fresh shell. If you already have a trusted candidate archive, skip the first packaging command and verify its SHA-256 against the candidate record before extraction.
+Use the checkout for the version being assessed, Python 3.12 and the [full dependencies](../README.md#compile-for-three-devices). Use a matching LLVM and Clang and set `LLVM_BIN` as described there. From the checkout root, run the following in a fresh shell. If you already have a trusted candidate archive, skip the first packaging command and verify its SHA-256 against the candidate record before extraction.
 
 ```sh
 python3.12 ci/package.py
-archive="$PWD/dist/llvqm-0.1.0.tar.gz"
+root="$(python3.12 -c 'from ci.package import ROOT; print(ROOT)')"
+archive="$PWD/dist/$root.tar.gz"
 python3.12 ci/package.py --check "$archive"
 work="$(mktemp -d)"
 tar -xzf "$archive" -C "$work"
-export SUITE_ROOT="$work/llvqm-0.1.0"
+SUITE_ROOT="$work/$root"
 python3.12 -m venv "$work/env"
 python="$work/env/bin/python"
 "$python" -m pip install -r "$SUITE_ROOT/python/requirements.txt" \
@@ -34,9 +42,11 @@ python="$work/env/bin/python"
 "$python" -m pip check
 (cd "$SUITE_ROOT/proofs" && lake exe cache get)
 "$python" "$SUITE_ROOT/ci/check_candidate.py" "$archive" --output "$PWD/dist/checks"
-"$python" -m unittest discover -s evaluation -v
+LLVQM_ROOT="$SUITE_ROOT" "$python" -m unittest discover -s evaluation -v
 ```
 
+Keep `SUITE_ROOT` local to the shell. CI exports it when it also builds a Linux bundle.
+For a local source assessment, the Linux bundle tests skip when the archive is absent.
 Use the verification directory printed by the candidate check. Keep its files and run directories together. Substitute that directory for `candidate-ID`.
 
 ```sh
