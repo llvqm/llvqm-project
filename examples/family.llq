@@ -1,0 +1,26 @@
+llq 1
+
+open LLVQM LLVQM.QJIT
+
+def bits : Signature.{1,0,0} where
+  Args _ n := Vector Bool n
+  Output _ n _ := Vector Bool n
+  width _ n _ := n
+  read _ _ _ qs := measureAll qs
+  decode _ _ _ result := .ok result
+
+def loadV1 : FamilyV1 bits where
+  workspace _ := 0
+  family.body _ n payload qs := do
+    let data : Vector Bool n := payload
+    for i in [:n] do
+      if h : i < n then
+        if data[i] then gate .x qs[i]
+
+def request (n : Nat) (payload : Vector Bool n) : Request bits :=
+  ⟨Bool, n, payload⟩
+
+def outputConfig (n : Nat) : Config := { registers := some [⟨"bits", n⟩] }
+
+-- A concrete default can coexist with the open generator.
+#circuit loadV1.measured (request 1 #v[true]) with outputConfig 1

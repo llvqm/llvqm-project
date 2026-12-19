@@ -43,6 +43,46 @@ bin/llvqm run examples/rotations.llq --entry 'interference with { params := ["th
   --bind theta=pi --samples .75
 ```
 
+### Select a circuit family
+
+A trusted `llq 1` producer can expose a [`QJIT.FamilyV1 sig`](../LLVQM/Family.lean).
+The suffix versions the Lean interface. The source retains the generator.
+An ordinary `#run` or `#circuit` can provide a default instance in the same file.
+For example, use [family.llq](../examples/family.llq) unchanged for both requests.
+
+```sh
+bin/llvqm compile examples/family.llq \
+  --entry 'loadV1.measured (request 4 #v[true,false,false,true]) with outputConfig 4' \
+  -o four.llqir
+bin/llvqm opt four.llqir -o short.llqir
+bin/llvqm run short.llqir --samples .25,.25,.25,.25
+bin/llvqm run examples/family.llq \
+  --entry 'loadV1.measured (request 8 #v[false,true,true,false,false,true,false,false]) with outputConfig 8' \
+  --seed 1
+```
+
+The public bits are `1001` and `01100100`. The Lean `Request` carries a type,
+the natural number N and a payload indexed by N. The example uses
+`Vector Bool N`, allocates `Vector Qubit N` and returns `Vector Bool N`.
+The signature determines the public width and decoder. The producer declares
+the additional allocation with `workspace` and can reject unsupported requests
+with `admitRequest` before building the circuit. The compiler checks the actual
+allocation, register widths and concrete flow. Pass `with` at each selection
+to keep the intended coefficient declaration and register names.
+
+Lean callers use `(loadV1.measured r).compile cfg` to obtain a checked program,
+or `loadV1.prepare r cfg` for typed decoding. For reuse, select
+`loadV1.coherent (request 2 #v[true,false])` with zero public bits. This
+entry omits the readout and rejects internal measurements, resets and
+classical branches. Quantum controls remain ordinary gates.
+
+Length and type mismatches fail during Lean elaboration. The empty request
+`request 0 #v[]` produces zero wires and an empty result. A physical format
+such as Forte still requires positive width. Execution limits, including
+`--max-qubits`, apply to each concrete instance. Only the checked instance
+is serialized to data-only `.llqir`. Source and selection expressions must
+both be trusted.
+
 ### Control branch expansion
 
 A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.
