@@ -47,7 +47,9 @@ bin/llvqm run examples/rotations.llq --entry 'interference with { params := ["th
 
 A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.
 
-The compiler expands the continuation for each possible `Bool` returned by a measurement and shares identical blocks. The default limit is 65,536 branch expansions. You can change it with `#circuit body with { maxBranches := 128 }`.
+The compiler compares the two continuations of each `measure` before assigning global measurement IDs. A result that is unused or returned directly adds no conditional. A conditional with gate-only arms can rejoin before a common measurement. For example, [feedback.llq](../examples/feedback.llq) measures the second wire once after a conditional X. Run `bin/llvqm build examples/feedback.llq --target kingston` to check that layout.
+
+An arbitrary Lean function on a measured `Bool` still requires examining both outcomes. The number of cases can be exponential even when their final IR is compact. By default `maxBranches` allows 65,536 distinct conditional blocks. The separate continuation visit limit is the greater of 1,048,575 and 16 times `maxBranches`. Set the budget with `#circuit body with { maxBranches := 128 }`. For a large final readout, prefer the direct vector forms below.
 
 End a circuit with `measureAll qs` to return each measurement in wire order. Use `measureWith qs Vector.reverse` to return the results in reverse order while consuming samples in the original order. Both forms compile without enumerating the possible bit strings.
 
@@ -66,13 +68,19 @@ Exporting to `.llq` preserves this distinction between measurement order and pub
 | Expression | Effect |
 | --- | --- |
 | `qubit` | Allocate a qubit in the computational basis state &#124;0⟩. |
-| `gate h a` | Apply a Hadamard gate to `a`. |
+| `gate .h a` | Apply a Hadamard gate to `a`. |
 | `cx a b` | Use `a` as the control and `b` as the target. |
 | `applyGate .ccx [a,b,c]` | Use `a` and `b` as controls and `c` as the target. |
 | `applyGate .rz [a] ["theta/2+pi/4"]` | Rotate `a` about the Z axis by the specified angle. |
 | `measure q` | Return a classical bit and continue with the post-measurement state. |
 | `reset q` | Measure once and apply X if needed to restore the qubit to zero. The measurement result stays private. |
 | `barrier [a,b]` | Prevent the optimizer from cancelling gates across this point. |
+
+Use the dotted gate names, including `gate .id q`, even when a parameter
+or a proof is named `x` or `h`. For compatibility the terms `h x y z s t sx sdg tdg`
+remain available as abbreviations. They can now be bound in patterns such
+as `(s, t)`. A local `if h : i < n` proof hides the bare term `h`, so
+`gate h qs[i]` there would pass a proof where Lean expects a gate.
 
 ### Define a readout
 
@@ -111,6 +119,12 @@ In the [adaptive circuit](../examples/adaptive.llq), the first two measurements 
 Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. Explicit samples are valid for one shot only. For reproducible repeated runs, use `--shots N --seed S`. One generator seeded with `S` supplies the entire run in order. Each shot starts with a fresh state and consumes one row of draws, including reserved draws for untaken branches. The first shot matches a single shot with the same seed. Later shots differ from v0.1.0's overlapping streams. For exact replay across compiler versions, keep the checked IR and explicit sample rows.
 
 Use `run --shots 1000 --seed 7 --counts` for a sorted table of bitstrings, counts and fractions. Add `--json` for an array with `bits`, `count` and `fraction`. Without `--counts`, each shot still occupies one line.
+
+For a batch of Lean shots, the simulator computes the entry block up to
+the first measurement or reset once. In a single block with a terminal
+measurement sequence, shots with the same measurement outcomes share
+the corresponding state. This preserves the order of draws and the
+per-wire probability sums used for a single shot.
 
 Both local executors default to `--max-qubits 20`. Memory use grows exponentially with the qubit count. For a 21-qubit JIT run use `--jit --max-qubits 21`. qJIT always enforces a maximum of 24 qubits and 1,000,000 result slots.
 

@@ -5,14 +5,14 @@ def adaptive (f : Bool → Bool → Bool) : Circuit (Option Bool × Bool) := do
   let b ← qubit
   let c ← qubit
   let d ← qubit
-  gate h a
-  gate h b
-  gate h c
+  gate .h a
+  gate .h b
+  gate .h c
   let left ← measure a
   let right ← measure b
   let value : Option Bool ← if f left right then do
     let bit ← measure c
-    if bit then gate x d
+    if bit then gate .x d
     pure (some bit)
   else pure none
   return (value, ← measure d)

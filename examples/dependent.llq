@@ -12,7 +12,7 @@ instance : Readout Flag where
 def select (α : Type) (n : Nat) (xs : Vector α n) (i : Fin n)
     (rule : α → Bool → Bool) : Circuit Flag := do
   let q ← qubit
-  gate h q
+  gate .h q
   let b ← measure q
   return if rule xs[i] b then .on else .off
 

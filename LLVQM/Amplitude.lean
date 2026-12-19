@@ -15,7 +15,7 @@ def Amplitude.normSq (z : Amplitude) : Float := z.re * z.re + z.im * z.im
 
 private def real (x : Float) : Amplitude := ⟨x, 0⟩
 private def phase (x : Float) : Amplitude := ⟨x.cos, x.sin⟩
-private def scale (x : Float) (z : Amplitude) : Amplitude := ⟨x*z.re, x*z.im⟩
+def scale (x : Float) (z : Amplitude) : Amplitude := ⟨x*z.re, x*z.im⟩
 
 instance : Add Amplitude where
   add a b := ⟨a.re + b.re, a.im + b.im⟩
@@ -100,6 +100,8 @@ def gate (v : Array Amplitude) (g : Gate) (args : List Float) (qs : List Nat) :=
       else if i.testBit target then m.c * v[i - mask]! + m.d * z
       else m.a * z + m.b * v[i + mask]!
 
+def outcome (sample p0 p1 : Float) : Bool := sample * (p0 + p1) < p1
+
 def measureWithWeights (sample : Nat → Float) (s : State) (q : Nat) :
     State × Bool × Float × Float := Id.run do
   -- Sum both outcomes independently to avoid cancellation when p(1) ≈ 1.
@@ -107,7 +109,7 @@ def measureWithWeights (sample : Nat → Float) (s : State) (q : Nat) :
   let mut p1 := 0.0
   for z in s.amplitudes, i in [:s.amplitudes.size] do
     if i.testBit q then p1 := p1 + z.normSq else p0 := p0 + z.normSq
-  let one : Bool := sample s.draws * (p0 + p1) < p1
+  let one := outcome (sample s.draws) p0 p1
   let norm := 1 / Float.sqrt (if one then p1 else p0)
   let collapsed := s.amplitudes.mapIdx fun i z =>
     if i.testBit q == one then scale norm z else real 0

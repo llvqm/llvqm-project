@@ -41,6 +41,18 @@ class KingstonCodec(unittest.TestCase):
             with self.assertRaises(Error):
                 logical_bits(p, "2")
 
+    def test_join_from_dsl(self):
+        from llvqm import build, recheck_build
+        from qiskit import qasm3
+        with tempfile.TemporaryDirectory() as root:
+            result = build(ROOT/"examples/feedback.llq", targets="kingston", budget=1, output_dir=root)
+            self.assertEqual((result["status"], result["files"]), (0, ["kingston.qasm"]))
+            self.assertEqual(recheck_build(result)["rechecked"], 1)
+            text = (Path(result["directory"])/"kingston.qasm").read_text()
+            self.assertEqual(text.count(" = measure "), 2)
+            self.assertGreater(text.rfind(" = measure "), text.rfind("}"))
+            self.assertEqual(qasm3.loads(text).count_ops()["if_else"], 1)
+
     def test_conditions(self):
         p = lower(adaptive(), "kingston")["program"]
         data = write(p)

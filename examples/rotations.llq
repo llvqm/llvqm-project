@@ -2,10 +2,10 @@ llq 1
 
 def interference : Circuit Bool := do
   let q ← qubit
-  gate h q
+  gate .h q
   applyGate .rz [q] ["theta/2"]
   applyGate .rz [q] ["theta/2"]
-  gate h q
+  gate .h q
   measure q
 
 #circuit interference with {

@@ -66,8 +66,8 @@ llq 1
 def choose (f : Bool → Bool) : Circuit (Option Bool) := do
   let a ← qubit
   let b ← qubit
-  gate h a
-  gate h b
+  gate .h a
+  gate .h b
   let first ← measure a
   if f first then
     return some (← measure b)
