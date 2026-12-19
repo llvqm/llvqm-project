@@ -14,12 +14,12 @@ def loadBits : Family signature where
   body _ n payload qs := do
     for i in [:n] do
       if h : i < n then
-        if payload.2 payload.1[i] then gate x qs[i]
+        if payload.2 payload.1[i] then gate .x qs[i]
 
 def feedback : Family signature where
   body _ n _ qs := do
     if h : 1 < n then
-      if ← measure qs[0] then gate x qs[1]
+      if ← measure qs[0] then gate .x qs[1]
 
 def main : IO Unit := do
   let request : Request signature := ⟨Nat, 3, (#v[2,1,1], fun k => k % 2 == 0)⟩

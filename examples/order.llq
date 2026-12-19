@@ -4,7 +4,7 @@ llq 1
 def firstWire : Circuit (Vector Bool 2) := do
   let a ← qubit
   let b ← qubit
-  gate x a
+  gate .x a
   measureAll #v[a, b]
 
 #run firstWire

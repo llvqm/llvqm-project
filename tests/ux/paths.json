@@ -1,8 +1,8 @@
 [
   {"samples":[0.25,0.25,0.25],      "bits":"000","measurements":[[0,true],[1,true],[2,false]]},
-  {"samples":[0.75,0.75,0.25],      "bits":"000","measurements":[[0,false],[6,false],[10,false]]},
-  {"samples":[0.75,0.25,0.75,0.25], "bits":"100","measurements":[[0,false],[6,true],[7,false],[9,false]]},
+  {"samples":[0.75,0.75,0.25],      "bits":"000","measurements":[[0,false],[5,false],[8,false]]},
+  {"samples":[0.75,0.25,0.75,0.25], "bits":"100","measurements":[[0,false],[5,true],[6,false],[7,false]]},
   {"samples":[0.25,0.75,0.25,0.75], "bits":"111","measurements":[[0,true],[1,false],[3,true],[4,true]]},
-  {"samples":[0.25,0.75,0.75,0.75], "bits":"100","measurements":[[0,true],[1,false],[3,false],[5,false]]},
-  {"samples":[0.75,0.25,0.25,0.25], "bits":"111","measurements":[[0,false],[6,true],[7,true],[8,true]]}
+  {"samples":[0.25,0.75,0.75,0.75], "bits":"100","measurements":[[0,true],[1,false],[3,false],[4,false]]},
+  {"samples":[0.75,0.25,0.25,0.25], "bits":"111","measurements":[[0,false],[5,true],[6,true],[7,true]]}
 ]

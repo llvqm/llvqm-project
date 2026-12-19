@@ -37,4 +37,14 @@ macro_rules
   | `(#llvqm_entry $value with $cfg) => `(#eval LLVQM.emitEntry $value $cfg)
   | `(#llvqm_entry $value) => `(#eval LLVQM.emitEntry $value)
 
-export LLVQM.Gate (h x y z s t sx sdg tdg)
+-- Preserve the original term abbreviations without turning pattern
+-- variables such as (s, t) into constructor patterns.
+abbrev h := LLVQM.Gate.h
+abbrev x := LLVQM.Gate.x
+abbrev y := LLVQM.Gate.y
+abbrev z := LLVQM.Gate.z
+abbrev s := LLVQM.Gate.s
+abbrev t := LLVQM.Gate.t
+abbrev sx := LLVQM.Gate.sx
+abbrev sdg := LLVQM.Gate.sdg
+abbrev tdg := LLVQM.Gate.tdg

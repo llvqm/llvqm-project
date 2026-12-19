@@ -79,6 +79,78 @@ class Core(unittest.TestCase):
                 self.assertEqual(actual["bits"], expected["bits"])
                 self.assertEqual([b for _, b in actual["measurements"]], [True, False, True])
 
+    def test_measurement_sharing(self):
+        source = """llq 1
+def pair : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  cx a b
+  let x ← measure a
+  let y ← measure b
+  return (x, y)
+
+def viaAll : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  cx a b
+  let bits ← measureAll #v[a,b]
+  return (bits[0], bits[1])
+
+def discardFirst : Circuit Bool := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  cx a b
+  let _ ← measure a
+  measure b
+
+def inverted : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  gate h a
+  gate h b
+  let x ← measure a
+  let y ← measure b
+  return (!x, y)
+
+#run pair"""
+        self.assertEqual(l.compile_source(source), self.bell)
+        self.assertEqual(l.compile_source(source, "viaAll"), self.bell)
+        dropped = l.compile_source(source, "discardFirst")
+        self.assertEqual(len(dropped["blocks"]), 1)
+        self.assertEqual(dropped["blocks"][0]["output"], [1])
+        self.assertEqual(l.run(dropped, [.25,.75])["draws"], 2)
+        inverted = l.compile_source(source, "inverted")
+        for a in [.25, .75]:
+            for b in [.25, .75]:
+                self.assertEqual(l.run(inverted, [a,b])["bits"], [a > .5, b < .5])
+
+    def test_dsl_join_and_sites(self):
+        sites = {}
+        ir = l.load(EX/"feedback.llq", locations=sites)
+        self.assertEqual([b["test"] for b in ir["blocks"]], [-1, -2, 0])
+        self.assertEqual(ir["blocks"][0]["output"], [0, 1])
+        self.assertIn("measure target", sites[0, 0]["text"])
+        for a in [.25, .75]:
+            self.assertEqual(l.run(ir, [a,.25])["bits"], [a < .5, a < .5])
+        with self.assertRaisesRegex(l.Error, "branch expansion limit"):
+            l.load(EX/"feedback.llq", "feedback with { maxBranches := 0 }")
+
+    def test_gate_names_and_patterns(self):
+        source = """llq 1
+def swapPair : Nat × Nat → Nat × Nat := fun (x, y) => (y, x)
+def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
+  let qs ← (Vector.range 3).mapM fun _ => qubit
+  for (s, t) in edges do
+    if h : s < 3 then
+      gate .h qs[s]
+      if ht : t < 3 then cx qs[s] qs[t]
+  measureAll qs
+#run chain [(0, 1)]"""
+        self.assertEqual(word(l.run(l.compile_source(source), [.25, .25, .25])), "110")
+
     def test_generic_entry(self):
         self.assertEqual(word(l.run(l.load(EX / "dependent.llq"), [.25])), "0")
         self.assertEqual(word(l.run(l.load(EX / "choose.llq", "choose id"), [.25,.75])), "10")

@@ -41,6 +41,24 @@ private def wide (n : Nat) : Circuit (Vector Bool n) := do
   let qs ← (Vector.range n).mapM fun _ => qubit
   measureAll qs
 
+private def collected (n : Nat) : Circuit (Vector Bool n) := do
+  let qs ← (Vector.range n).mapM fun _ => qubit
+  let mut values := #[]
+  for q in qs do
+    values := values.push (← measure q)
+  return Vector.ofFn fun i => values.getD i.val false
+
+private def syndrome (rounds : Nat) : Circuit (Vector Bool (2 * rounds)) := do
+  let a ← qubit
+  let b ← qubit
+  let mut values := #[]
+  for _ in [:rounds] do
+    values := values.push (← measure a)
+    values := values.push (← measure b)
+    reset a
+    reset b
+  return Vector.ofFn fun i => values.getD i.val false
+
 private def projected : Circuit (Vector Bool 4) := do
   let a ← qubit
   let b ← qubit
@@ -165,6 +183,12 @@ def main : IO Unit := do
         "control and target order"
   let w ← IO.ofExcept (compile (wide 32))
   requireTest (w.flow.blocks.size == 1 && w.flow.blocks[0]!.ops.length == 32) "terminal enumeration"
+  let batch ← IO.ofExcept (compile (collected 17) { maxBranches := 0 })
+  requireTest (batch.flow.blocks.size == 1 && batch.flow.blocks[0]!.output == (List.range 17).map Int.ofNat)
+    "bound measurements became conditionals"
+  let rounds ← IO.ofExcept (compile (syndrome 9) { maxBranches := 0 })
+  requireTest (rounds.flow.blocks.size == 1 && rounds.flow.blocks[0]!.ops.length == 36 &&
+    rounds.flow.blocks[0]!.output == (List.range 18).map Int.ofNat) "repeated readout and reset"
   let p ← IO.ofExcept (compile projected { maxBranches := 0 })
   requireTest (p.flow.blocks.size == 1 && p.flow.blocks[0]!.output == [1,-2,0,1]) "readout layout"
   let draw := fun i : Nat => if i == 0 then 0.25 else 0.75

@@ -32,7 +32,7 @@ async function exercise(browser, locale, width, file) {
   assert.equal(await read.nth(2).evaluate(el => document.activeElement === el), true);
   await page.locator(".operation").first().focus();
   await page.keyboard.press("Enter");
-  assert.match(await page.locator(".here").innerText(), /gate h a/);
+  assert.match(await page.locator(".here").innerText(), /gate \.h a/);
   await page.locator(".findings .line-link").first().press("Enter");
   assert.match(await page.locator(".here").innerText(), /measure b/);
   await page.locator("[data-device=h2]").press("Enter");

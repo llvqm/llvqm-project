@@ -156,6 +156,7 @@ private structure Build where
   slots : Nat := 0
   wires : Nat := 0
   remaining : Nat
+  visits : Nat
 
 private abbrev M := StateT Build Result
 
@@ -167,7 +168,10 @@ private def intern (block : Block) (sites : List Site) : M Nat := do
     set {s with sites := s.sites.set! i merged}
     return i
   let i := s.blocks.size
+  let cost := if block.test >= 0 then 1 else 0
+  if cost > s.remaining then throw "branch expansion limit exceeded, increase maxBranches"
   set { s with
+    remaining := s.remaining-cost
     blocks := s.blocks.push block
     sites := s.sites.push sites
     table := s.table.insert block i }
@@ -184,52 +188,145 @@ def atSite (site : Site) (fallback : String) : String :=
   let (file, line, column) := site
   if file.isEmpty then fallback else s!"{file}:{line}:{column}"
 
-private def expand {α : Type} [Readout α] (c : Circuit α) (n : Nat)
-    (rev : List Op) (loc : List Site) : M Nat := do
+-- Slots in a plan are path-local measurement ordinals. Global IDs are
+-- allocated only once we know which continuations can share a block.
+private abbrev Code := List (Op × Site)
+
+private inductive Plan where
+  | ret (ops : Code) (output : List Int)
+  | fork (ops : Code) (slot : Nat) (yes no : Plan)
+  | join (ops : Code) (slot : Nat) (yes no : Code) (rest : Plan)
+
+private def Plan.code : Plan → Code
+  | .ret ops _ | .fork ops .. | .join ops .. => ops
+
+private def Plan.withCode (p : Plan) (ops : Code) : Plan :=
+  match p with
+  | .ret _ output => .ret ops output
+  | .fork _ slot yes no => .fork ops slot yes no
+  | .join _ slot yes no rest => .join ops slot yes no rest
+
+private def sharedSite (a b : Site) := if a == b then a else nowhere
+
+private def sameCode (xs ys : Code) : Option Code := do
+  guard (xs.length == ys.length)
+  let mut common := []
+  for (x,a) in xs, (y,b) in ys do
+    guard (x == y)
+    common := (x,sharedSite a b) :: common
+  return common.reverse
+
+/-- The one and zero continuations can differ in an output that is just
+    the tested bit. An inverted or computed bit still needs feedback. -/
+private def project (slot : Nat) (xs ys : List Int) : Option (List Int) := do
+  guard (xs.length == ys.length)
+  let mut output := []
+  for x in xs, y in ys do
+    if x == y then output := x :: output
+    else if x == -2 && y == -1 then output := Int.ofNat slot :: output
+    else failure
+  return output.reverse
+
+private def merge (slot : Nat) : Plan → Plan → Option Plan
+  | .ret a xs, .ret b ys => do
+    return .ret (← sameCode a b) (← project slot xs ys)
+  | .fork a i l r, .fork b j u v => do
+    guard (i == j)
+    return .fork (← sameCode a b) i (← merge slot l u) (← merge slot r v)
+  | .join a i l r rest, .join b j u v tail => do
+    guard (i == j)
+    return .join (← sameCode a b) i (← sameCode l u) (← sameCode r v) (← merge slot rest tail)
+  | _, _ => none
+
+private def commonSuffix (xs ys : Code) : Code × Code × Code := Id.run do
+  let mut shared := []
+  for (x,a) in xs.reverse, (y,b) in ys.reverse do
+    if x != y then break
+    shared := (x,sharedSite a b) :: shared
+  return (xs.take (xs.length-shared.length), ys.take (ys.length-shared.length), shared)
+
+/-- Factor a common suffix only across prefixes that write no results.
+    Thus every output reference in the shared tail has one defining op. -/
+private def branch (ops : Code) (slot : Nat) (yes no : Plan) : Plan := Id.run do
+  let (l,r,shared) := commonSuffix yes.code no.code
+  if !(l ++ r).any (fun (op,_) => op.name == "measure" || op.name == "reset") then
+    if let some rest := merge slot (yes.withCode []) (no.withCode []) then
+      if l.isEmpty && r.isEmpty then return rest.withCode (ops ++ shared)
+      return .join ops slot l r (rest.withCode shared)
+  return .fork ops slot yes no
+
+private def expand {α : Type} [Readout α] (c : Circuit α) (n id : Nat)
+    (rev : Code) : M Plan := do
   match c with
   | .done v =>
-    intern { ops := rev.reverse, output := (Readout.bits v).map constant } loc.reverse
+    return .ret rev.reverse ((Readout.bits v).map constant)
   | .fail msg => throw msg
   | .step op next site =>
     if op.wires.any (· >= n) then throw s!"{atSite site "gate"}: {op.name}: unallocated wire"
-    expand next n (op::rev) (site::loc)
+    let nextId := if op.name == "measure" then id+1 else id
+    expand next n nextId ((op,site)::rev)
   | .alloc f =>
     modify fun s => { s with wires := max s.wires (n+1) }
-    expand (f ⟨n⟩) (n+1) rev loc
+    expand (f ⟨n⟩) (n+1) id rev
   | .sample q f site =>
     if q >= n then throw s!"{atSite site "measure"}: measurement on unallocated wire"
-    if (← get).remaining == 0 then throw "branch expansion limit exceeded; use measureAll for terminal vectors"
-    modify fun s => { s with remaining := s.remaining - 1 }
-    let id ← fresh
-    let ops := (Op.mk "measure" [q] [] id :: rev).reverse
-    let sites := (site::loc).reverse
-    let yes := f true
-    let no := f false
-    -- Output projections do not need a feedback branch.
-    if let .done a := yes then
-      if let .done b := no then
-        let pairs := (Readout.bits a).zip (Readout.bits b)
-        if pairs.all (fun (u,v) => u || !v) then
-          let output := pairs.map fun (u,v) => if u == v then constant u else Int.ofNat id
-          return ← intern {ops, output} sites
-    let one ← expand yes n [] []
-    let other ← expand no n [] []
-    intern { ops, test := id, one, zero := other } sites
+    if (← get).visits == 0 then
+      throw s!"{atSite site "measure"}: continuation visit limit exceeded, use measureAll or measureWith"
+    modify fun s => { s with visits := s.visits - 1 }
+    let ops := ((Op.mk "measure" [q] [] id, site) :: rev).reverse
+    let yes ← expand (f true) n (id+1) []
+    let no ← expand (f false) n (id+1) []
+    return branch ops id yes no
   | .terminal qs layout _ site =>
-    let measurements ← qs.mapM fun q => do
+    let mut code := rev
+    for q in qs, i in [:qs.size] do
       if q >= n then throw s!"{atSite site "measure"}: terminal measurement on unallocated wire"
-      return Op.mk "measure" [q] [] (← fresh)
+      code := (Op.mk "measure" [q] [] (id+i), site) :: code
     let output := layout.toList.map fun
-      | .measured i => Int.ofNat (measurements.get i).slot
+      | .measured i => Int.ofNat (id + i.val)
       | .fixed b => constant b
-    intern {ops := rev.reverse ++ measurements.toList, output}
-      (loc.reverse ++ List.replicate qs.size site)
+    return .ret code.reverse output
+
+private def arm (ops : Code) (dst : Nat) : M Nat := do
+  if ops.isEmpty then return dst
+  intern {ops := ops.map Prod.fst, test := -2, one := dst, zero := dst} (ops.map Prod.snd)
+
+private def emit (plan : Plan) (previous : Array Nat) : M Nat := do
+  let mut ids := previous
+  let mut ops := []
+  for (op,_) in plan.code do
+    if op.name == "measure" then
+      let id ← fresh
+      ids := ids.push id
+      ops := {op with slot := id} :: ops
+    else ops := op :: ops
+  let code := ops.reverse
+  let sites := plan.code.map Prod.snd
+  match plan with
+  | .ret _ values =>
+    let output := values.map fun v => if v < 0 then v else Int.ofNat ids[v.toNat]!
+    intern {ops := code, output} sites
+  | .fork _ slot yes no =>
+    let one ← emit yes ids
+    let other ← emit no ids
+    intern {ops := code, test := ids[slot]!, one, zero := other} sites
+  | .join _ slot left right rest =>
+    let tail ← emit rest ids
+    let one ← arm left tail
+    let other ← arm right tail
+    intern {ops := code, test := ids[slot]!, one, zero := other} sites
+
+private def build {α} [Readout α] (c : Circuit α) : M Nat := do
+  let plan ← expand c 0 0 []
+  emit plan #[]
 
 end Compiler
 
 def compileWithSites {α} [Readout α] (c : Circuit α) (cfg : Config := {}) :
     Result (Checked × Array (List Site)) := do
-  let (_, s) ← (Compiler.expand c 0 [] []).run { remaining := cfg.maxBranches }
+  let (_, s) ← (Compiler.build c).run {
+    remaining := cfg.maxBranches
+    visits := max 1048575 (16 * cfg.maxBranches) }
   let registers := cfg.registers.getD [⟨"out",Readout.width α⟩]
   if (registers.map (·.width)).sum != Readout.width α then throw "readout width mismatch"
   let flow : Flow := {

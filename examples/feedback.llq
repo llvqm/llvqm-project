@@ -1,0 +1,12 @@
+llq 1
+
+def feedback : Circuit (Bool × Bool) := do
+  let control ← qubit
+  let target ← qubit
+  gate .h control
+  let m ← measure control
+  if m then gate .x target
+  let r ← measure target
+  return (m, r)
+
+#run feedback

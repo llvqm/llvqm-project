@@ -3,7 +3,7 @@ llq 1
 def bell : Circuit (Vector Bool 2) := do
   let a ← qubit
   let b ← qubit
-  gate h a
+  gate .h a
   cx a b
   measureAll #v[a, b]
 

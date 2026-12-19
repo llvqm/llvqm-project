@@ -50,6 +50,9 @@ the row out and hold the decision pending a replacement paired session.
    the prepared driver. Both routes use the same C simulator. Collect one JSON
    record per line and run `python3 ci/check_ux.py replay PATH`. Public bits,
    ordered measurement IDs and values, and draw counts must all match.
+   Keep the fixtures from the same checkout as the compiled example.
+   Sharing the final readout of a conditional changes internal measurement
+   IDs in the adaptive example, while preserving all six public results.
 3. **Reduce** `reduce.ll` while retaining a specific simulated fault. Removing
    X on wire 0 must change measurement 0 and the single public bit from 1 to 0
    for the draw 0.25. The two-qubit allocation stays fixed. Both tools use
