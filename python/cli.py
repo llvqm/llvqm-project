@@ -301,7 +301,7 @@ Circuit tools
   opt           Optimize a circuit and optionally save a trace
   replay        Reapply a saved optimization trace
   run           Simulate or use the local LLVM JIT
-  export        Write Lean source, QIR, OpenQASM, QPY or IR
+  export        Write Lean source, QIR, OpenQASM, QPY, IR or CUDA-Q C++
 
 Try from the source root
   bin/llvqm run examples/bell.llq --samples .25,.25
@@ -338,7 +338,11 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             sub.add_argument("--passes", type=_passes,
                              help="comma-separated passes from " + ", ".join(PASSES))
         if name in ("compile", "opt", "replay", "export"):
-            sub.add_argument("--to", dest="dst", choices=FORMATS)
+            formats = FORMATS + ("cudaq",) if name == "export" else FORMATS
+            sub.add_argument("--to", dest="dst", choices=formats)
+            if name == "export":
+                sub.add_argument("--global-phase", choices=("exact", "projective"), default="exact",
+                                 help="reusable exports require exact phase")
             sub.add_argument("--target", choices=["ibm-kingston-composer-v1"])
             sub.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
             sub.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
@@ -415,7 +419,10 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         if a.command == "replay":
             ir = replay(ir, json.loads(a.trace.read_text()))
         fmt = a.dst or (Path(a.output).suffix[1:] if a.output else None) or "llqir"
-        data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer)
+        if fmt == "cudaq" and a.dst is None:
+            raise ValueError("select CUDA-Q explicitly with export --to cudaq")
+        data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
+                      global_phase=getattr(a, "global_phase", "exact"))
     if a.output and a.output != "-":
         Path(a.output).write_bytes(data)
     else:

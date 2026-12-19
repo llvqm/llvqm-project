@@ -333,9 +333,14 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None):
     raise Error(f"unknown input format {fmt!r}")
 
 
-def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None):
+def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, global_phase="exact"):
+    if global_phase != "exact":
+        raise Error("reusable exports require exact global phase")
     if fmt != "qasm" and (target or consumer or version != "3.0"):
         raise Error("target, consumer and version require OpenQASM output (use --to qasm)")
+    if fmt == "cudaq":
+        from .cudaq import render
+        return render(ir, bindings).encode()
     if target is not None:
         if target != "ibm-kingston-composer-v1":
             raise Error("unknown target")
