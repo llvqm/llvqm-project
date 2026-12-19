@@ -56,6 +56,13 @@ The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends 
 
 Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`. A [clean auxiliary wire](Phase.md) requires a necessity witness and returns to zero.
 
+The final path relation in `rebuild_sound` uses `executeProgram` on the
+actual emitted blocks. [Emission](../proofs/LLVQMProofs/Emission.lean)
+proves agreement with the internal execution on the data after verified
+clean-carrier restoration. `packed_data_walk` handles the H2 result
+addresses. `program_json` proves equality of the program field in the
+kernel JSON value with the encoding of the same program.
+
 The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
 
 ## Continuous integration

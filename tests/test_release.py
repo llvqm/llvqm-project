@@ -89,6 +89,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(set(self.audit["allowedAxioms"]), {"propext", "Classical.choice", "Quot.sound"})
         for theorem in (search.THEOREM, "LLVQM.Target.Check.project_sound",
                         "LLVQM.Target.Native.compile_sound", "LLVQM.Target.Phase.allocation_sound",
+                        "LLVQM.Target.Native.emitted_walk", "LLVQM.Target.Check.program_json",
+                        "LLVQM.Target.Check.program_sound", "LLVQM.Target.Check.packed_data_walk",
                         "LLVQM.Target.Forte.terminal_sound", "LLVQM.Target.H2.pack_sound",
                         "LLVQM.Routing.Transport.walk_lift", "LLVQM.Dynamic.optimize_preserves_walk",
                         "LLVQM.OpenQASM.Kingston.decompose_sound"):

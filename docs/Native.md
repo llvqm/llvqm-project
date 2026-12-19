@@ -10,7 +10,8 @@ The kernel reconstructs each candidate in this order.
 
 1. Bind the source and reduce it to the common gate vocabulary using the
    existing exact Composer decomposition. This keeps the LLVQM phase of
-   `u3`. All generated barriers remain fences.
+   `u3`. Native builds keep authored barriers and omit the synthetic CX
+   markers used only for the separate Composer export.
 2. Replay the routing proposal and check its directed edges, decoded
    logical operations, measurement destinations and layouts at joins.
 3. Check each concrete native instruction list against the intended
@@ -41,12 +42,22 @@ template's support fails the check.
 [Native](../proofs/LLVQMProofs/Native.lean) proves equality of the realized
 operators on each coherent interval before moving to density matrices.
 The initialized auxiliary subspace is preserved under the emitted product.
-The execution theorem uses these matrices and the actual classical fields
-to evaluate measurements, resets, jumps, conditionals and public results.
-The compilation theorem relates that execution to the routed circuit and
-its logical decoding to the bound source. It covers exact angles in the
-target representation. Device observations, numerical rounding and file
-readback remain outside this theorem.
+[Emission](../proofs/LLVQMProofs/Emission.lean) then reads the actual
+program blocks, including their operations and control fields, without
+requiring the segment trace as input. `Native.emitted_walk` equates the
+result with the internal execution. The data projection removes only the
+clean carrier, identified by physical address. The readback check verifies
+the exact split, and the operator theorem accounts for the scalar and
+restoration before the density-matrix projection. Without a carrier the
+projection is the identity.
+
+[The pipeline proof](../proofs/LLVQMProofs/Pipeline.lean) composes this
+result with H2 address packing. Kingston and H2 use the standard Flow
+walk on data. Forte uses the physical pulse interpretation and its
+terminal readout contract. `program_json` binds the `program` field of the
+kernel's JSON value to the audited representation. JSON text encoding,
+file codecs, hardware observations and rounding are outside this proof.
+The file checks decode the staged bytes separately.
 
 ## Physical OpenQASM 3.0
 
