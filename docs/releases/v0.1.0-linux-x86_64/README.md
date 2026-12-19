@@ -11,7 +11,9 @@ has no embedded inventory.
 - The [archive check](binary-archive-audit.log) found 53 identical source files,
   60 compiled module files, one x86_64 executable, four portable examples,
   the [bundle README](README-linux.md) and two Lean notice files. The tar
-  contains no Python bytecode or `__pycache__` entries. Python can create
+  contains no Python bytecode or `__pycache__` entries. All 30 `.olean` and
+  30 `.ilean` hashes matched a fresh macOS arm64 build of tag `v0.1.0`
+  with the same Lean version. Python can create
   caches when the published version runs.
 - The [Debian 12 check](final-test-linux-clean.log) exercised the relocated
   launcher, CLI, Python API and portable examples with no Lean or Lake on PATH.
