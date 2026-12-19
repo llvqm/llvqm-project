@@ -66,6 +66,24 @@ machine literals no longer carry a finite stage assertion. Finite-field
 realizations support algebraic comparisons only. Sampling requires a
 separate probability interpretation.
 
+The [stage operators](../proofs/LLVQMProofs/StageOperators.lean) use
+`Instruction k n θ` to pair each addressed call with evidence that the
+entries of its complex matrix lie in Aₖ. The embedding determines that
+lift uniquely. The proofs cover wire controls, products, adjoints and
+algebraic sums of squared amplitudes for a specified output event.
+The typed lift is an additional proof obligation. Passing the executable
+angle checks alone does not construct a Lean proof for a new gate.
+
+The [finite-field test](../proofs/LLVQMProofs/FiniteField.lean) builds an
+actual ring map from A₃ by evaluating integer polynomials and clearing
+powers of two. The cyclotomic minimal polynomial makes the result
+independent of the expression. In F₇[i] with i² = −1, conjugation is
+x ↦ x⁷, h maps to 2, 1/2 to 4 and ζ₈ to 2(1+i). The image has order 8
+and norm one. The identity involution fails the same test. Every norm-one
+element satisfies x⁸ = 1 here, ruling out a primitive sixteenth root with
+this involution. The same tensor identity is checked over ℂ and F₄₉ for
+every N. Only the complex model is used to simulate measurements.
+
 ### Select a circuit family
 
 A trusted `llq 1` producer can expose a [`QJIT.FamilyV1 sig`](../LLVQM/Family.lean).
