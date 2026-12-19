@@ -100,7 +100,7 @@ def proposals(ir, data, budget, seed):
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
     layout = _layout(ir, data)
-    orders = [list(PASSES), ["merge-rz", *PASSES], [*PASSES, "x", "cx", "ccx"], []]
+    orders = [list(PASSES), ["merge-rz", *PASSES], [*PASSES, *PASSES[:-1]], []]
     seen = set()
 
     def attempts():

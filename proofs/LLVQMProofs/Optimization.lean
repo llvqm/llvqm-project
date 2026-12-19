@@ -7,61 +7,128 @@ namespace LLVQM.Dynamic
 open Quantum Matrix
 variable {n : ℕ}
 
-private theorem twice (u : Unitary (Basis n)) (hu : u.val * u.val = 1)
-    (p : Positive (Basis n)) :
-    (Channel.ofUnitary u).evolve ((Channel.ofUnitary u).evolve p) = p := by
-  have adj := congrArg Matrix.conjTranspose hu
-  rw [Matrix.conjTranspose_mul, Matrix.conjTranspose_one] at adj
-  cases p
-  simp only [Channel.evolve, Channel.outcome, Channel.ofUnitary, Fintype.sum_unique]
+open LLVQM.Optimize LLVQM.OpenQASM.Kingston IR
+
+private def Ordinary (op : Op) : Prop :=
+  op.name ≠ "measure" ∧ op.name ≠ "reset" ∧ op.name ≠ "barrier"
+
+private theorem plain_call (op : Op) (ps : List String) (h : plain op = true) :
+    Ordinary op ∧ op.asCall ps = op.asCall [] := by
+  simp [plain] at h
+  obtain ⟨⟨⟨empty, m⟩, r⟩, b⟩ := h
+  exact ⟨⟨m,r,b⟩, by simp [Op.asCall, empty]⟩
+
+private theorem cancel_calls (ps passes : List String) (a b : Op)
+    (ok : cancellable passes a b = true) :
+    Ordinary a ∧ Ordinary b ∧ ∃ x y, a.asCall ps = .ok x ∧ b.asCall ps = .ok y ∧ Inverse x y := by
+  simp only [cancellable, Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨_,ha⟩,hb⟩,pair⟩ := ok
+  obtain ⟨oa,ea⟩ := plain_call a ps ha
+  obtain ⟨ob,eb⟩ := plain_call b ps hb
+  refine ⟨oa, ob, ?_⟩
+  rw [ea,eb]
+  split at pair
+  · exact ⟨_,_,by assumption,by assumption,of_decide_eq_true pair⟩
+  · contradiction
+
+section
+variable {R : Type} [CommRing R] [StarRing R]
+
+private theorem turn_inv (d : Scalars R) (a b : Affine) (h : a+b = 0) :
+    Exact.turn d a * Exact.turn d b = 1 := by
+  simp only [Exact.turn, Exact.phases, diagonal_mul_diagonal]
+  rw [← diagonal_one]
   congr 1
-  simp only [Matrix.mul_assoc, adj, Matrix.mul_one]
-  rw [← Matrix.mul_assoc, hu, Matrix.one_mul]
+  funext bit
+  unfold Exact.spin
+  rw [← d.phase.add]
+  cases bit
+  · simp [d.phase.zero]
+  · simp only [ite_true]
+    rw [show a+a+(b+b) = 0 by rw [add_add_add_comm, h, zero_add], d.phase.zero]
 
-private theorem flip_twice (qs : List Nat) (p : Positive (Basis n)) :
-    let u := Gates.onWire n qs.dropLast (qs.getLast?.getD 0) Gates.x
-    (Channel.ofUnitary u).evolve ((Channel.ofUnitary u).evolve p) = p := by
-  apply twice
-  rw [← IR.Exact.wire_spec, ← IR.Exact.x_spec]
-  exact IR.Rule.wire_x_mul_x _ _ _
+omit [StarRing R] in
+private theorem x_sq : (Exact.x : Exact.Mat R) * Exact.x = 1 := by
+  ext i j
+  cases i <;> cases j <;> simp [Exact.x, Exact.twoByTwo, Matrix.mul_apply]
 
-private theorem flip_tag (params : List String) (op : Op) (c : IR.Call)
-    (name : op.name = "x" ∨ op.name = "cx" ∨ op.name = "ccx")
-    (h : op.asCall params = .ok c) :
-    c.gate = .x ∨ c.gate = .cx ∨ c.gate = .ccx := by
-  unfold LLVQM.Op.asCall at h
-  rcases name with a|a|a <;> rw [a] at h
-  all_goals
-    first
-    | rw [show findGate "x" = some .x by decide] at h
-    | rw [show findGate "cx" = some .cx by decide] at h
-    | rw [show findGate "ccx" = some .ccx by decide] at h
-    simp only [bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp_all
-    split at h <;> cases h
-    simp
+omit [StarRing R] in
+private theorem z_sq : (Exact.z : Exact.Mat R) * Exact.z = 1 := by
+  ext i j
+  cases i <;> cases j <;> simp [Exact.z, Exact.twoByTwo, Matrix.mul_apply]
 
-private theorem cancelled (θ : String → ℝ) (params : List String)
-    (op : LLVQM.Op) (name : op.name = "x" ∨ op.name = "cx" ∨ op.name = "ccx")
-    (p : Path n) :
-    (step θ params op p).flatMap (step θ params op) = [p] := by
-  have h1 : op.name ≠ "measure" := by rcases name with a|a|a <;> simp [a]
-  have h2 : op.name ≠ "reset" := by rcases name with a|a|a <;> simp [a]
-  cases h : op.asCall params with
-  | error e => simp [step,h1,h2,h]
-  | ok c =>
-    have g : c.gate = .x ∨ c.gate = .cx ∨ c.gate = .ccx := by
-      exact flip_tag params op c name h
-    rcases g with a|a|a <;> simp [step,h1,h2,h,a,Quantum.gate,flip_twice]
+private theorem h_sq (d : Scalars R) (law : HadamardLaw d.h) :
+    Exact.h d.h * Exact.h d.h = 1 := by
+  ext i j
+  cases i <;> cases j <;> simp [Exact.h, Exact.twoByTwo, Matrix.mul_apply] <;>
+    linear_combination law.norm
+
+private theorem y_sq (d : Scalars R) :
+    let m := Exact.turn d (piAngle (1/2)) * Exact.x * Exact.turn d (piAngle (-1/2))
+    m * m = 1 := by
+  let a := piAngle (1/2)
+  let b := piAngle (-1/2)
+  have inv : a + b = 0 := by norm_num [a,b,piAngle,Prod.mk_add_mk]
+  dsimp only
+  change Exact.turn d a * Exact.x * Exact.turn d b *
+    (Exact.turn d a * Exact.x * Exact.turn d b) = 1
+  rw [Matrix.mul_assoc, ← Matrix.mul_assoc (Exact.turn d b), ← Matrix.mul_assoc (Exact.turn d b),
+    turn_inv d b a (by rw [add_comm,inv]), Matrix.one_mul, Matrix.mul_assoc,
+    ← Matrix.mul_assoc Exact.x, x_sq, Matrix.one_mul, turn_inv d a b inv]
+
+omit [StarRing R] in
+private theorem swap_sq (width : ℕ) (controls : List ℕ) (a b : ℕ) :
+    Exact.swap (R := R) width controls a b * Exact.swap width controls a b = 1 := by
+  unfold Exact.swap
+  dsimp only
+  generalize ha : Exact.wire (R := R) width (a :: controls) b Exact.x = x
+  generalize hb : Exact.wire (R := R) width (b :: controls) a Exact.x = y
+  have xx : x * x = 1 := by rw [← ha, Rule.wire_x_mul_x]
+  have yy : y * y = 1 := by rw [← hb, Rule.wire_x_mul_x]
+  rw [Matrix.mul_assoc, ← Matrix.mul_assoc x (x * y), ← Matrix.mul_assoc x x y, xx,
+    Matrix.one_mul, Matrix.mul_assoc, ← Matrix.mul_assoc y, yy, Matrix.one_mul, xx]
+
+set_option maxHeartbeats 800000 in
+/-- Exact operator equality for every pair admitted by the executable checker. -/
+theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
+    (x y : Call) (ok : Inverse x y) :
+    Exact.denote d width y * Exact.denote d width x = 1 := by
+  rcases x with ⟨g,args,qs⟩
+  rcases y with ⟨k,bs,rs⟩
+  simp only [Inverse, SameInverse] at ok
+  rcases ok with ⟨gates,rfl⟩|⟨rfl,rfl,len,rfl⟩
+  · rcases gates with ⟨rfl, tag⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩
+    · rcases tag with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;>
+        simp only [Exact.denote, Exact.gate, Exact.wire_mul, x_sq, y_sq d, z_sq, h_sq d law,
+          Exact.wire_one, swap_sq]
+    all_goals
+      simp only [Exact.denote, Exact.gate, Exact.wire_mul]
+      rw [turn_inv, Exact.wire_one]
+      norm_num [piAngle, Prod.mk_add_mk]
+  · obtain ⟨a,b,rfl⟩ := List.length_eq_two.mp len
+    change Exact.swap (R := R) width [] b a * Exact.swap width [] a b = 1
+    rw [Exact.Kingston.swap_comm, swap_sq]
+end
+
+private theorem empty_acts (θ : String → ℝ) (ps : List String) :
+    Acts (n := n) θ ps [] 1 := fun p => ⟨p,rfl,rfl,by simp⟩
+
+private theorem cancelled (θ : String → ℝ) (params passes : List String)
+    (a b : Op) (ok : cancellable passes a b = true) (p : Path n) :
+    (step θ params a p).flatMap (step θ params b) = [p] := by
+  obtain ⟨oa,ob,x,y,hx,hy,pair⟩ := cancel_calls params passes a b ok
+  have h := (call_acts (n := n) θ params a x oa.1 oa.2.1 hx).append
+    (call_acts θ params b y ob.1 ob.2.1 hy)
+  rw [inverse_product _ (standard_supports θ .hadamard) _ _ _ pair] at h
+  simpa [code] using h.same (empty_acts θ params) p
+
 
 theorem simplify_paths (θ : String → ℝ) (params passes : List String)
     (ops : List LLVQM.Op) (paths : List (Path n)) :
     code θ params (simplify passes ops) paths = code θ params ops paths := by
   apply simplify_preserves
   intro a b h ps
-  simp [cancellable] at h
-  obtain ⟨⟨rfl, name⟩,_⟩ := h
-  simp only [List.flatMap_assoc, cancelled θ params _ name]
+  simp only [List.flatMap_assoc, cancelled θ params passes a b h]
   simp
 
 def cancelBlocks (passes : List String) (g : Flow) : Flow :=
@@ -79,14 +146,13 @@ theorem cancel_preserves_walk (θ : String → ℝ) (passes : List String) (g : 
     | none => simp [cancelBlocks, h]
     | some b => simp [cancelBlocks, h, simplify_paths]
 
-open LLVQM.Optimize LLVQM.OpenQASM.Kingston IR
-
 /-- Lift the algebra of adjacent rewrites to every actual block of a checked result. -/
 theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (eval : σ → Op → σ)
     (undo : ∀ (names : List String) (x y : Op), cancellable names x y = true →
       ∀ s, eval (eval s x) y = s)
     (join : ∀ (x y z : Op), Joined p.flow.params x y z → ∀ s, eval (eval s x) y = eval s z)
+    (identity : ∀ x, zeroRz p.flow.params x = true → ∀ s, eval s x = s)
     (i : ℕ) :
     let a := p.flow.blocks[i]?.getD {}
     let b := q.flow.blocks[i]?.getD {}
@@ -109,7 +175,7 @@ theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
       rw [hv] at h
       have hb : some {a with ops} = q.flow.blocks[i]? := Except.ok.inj h
       rw [← hb]
-      exact ⟨rfl,rfl,rfl,rfl, pipeline_preserves eval p.flow.params undo join passes [] a.ops ops hv⟩
+      exact ⟨rfl,rfl,rfl,rfl, pipeline_preserves eval p.flow.params undo join identity passes [] a.ops ops hv⟩
 
 private theorem rz_product {R : Type} [CommRing R] [StarRing R] (d : Scalars R)
     (width q : ℕ) (a b : Angle) :
@@ -133,6 +199,39 @@ private theorem joined_paths (θ : String → ℝ) (ps : List String) (x y z : O
     simpa [code] using h.same (rz_acts θ hz) r
   simp only [List.flatMap_assoc, each]
 
+theorem zero_operator {R : Type} [CommRing R] [StarRing R] (d : Scalars R) (width : ℕ)
+    (ps : List String) (op : Op) (ok : zeroRz ps op = true) :
+    ∃ w a, IsRz ps op w a ∧ Exact.denote d width ⟨.rz, [a], [w]⟩ = 1 := by
+  unfold zeroRz at ok
+  split at ok
+  · contradiction
+  cases hr : readRz ps op with
+  | error e => simp [hr] at ok
+  | ok r =>
+    rw [hr] at ok
+    have h : OpenQASM.addAngle [] r.val.2 = [⟨0,""⟩] := eq_of_beq ok
+    have zero : normalize r.val.2 = 0 := by
+      have eq := congrArg normalize h
+      rw [normalize_addAngle] at eq
+      rw [show IR.normalize [] = 0 by simp [IR.normalize], zero_add] at eq
+      rw [eq]
+      simp [IR.normalize, part]
+    have unit : Exact.rz d 0 = 1 := by
+      simp [Exact.rz, Exact.phases, Exact.spin, d.phase.zero]
+    refine ⟨_,_,r.property,?_⟩
+    simp [Exact.denote, Exact.gate, zero, unit, Exact.wire_one]
+
+private theorem zero_paths (θ : String → ℝ) (ps : List String) (op : Op)
+    (ok : zeroRz ps op = true) (paths : List (Path n)) :
+    paths.flatMap (step θ ps op) = paths := by
+  obtain ⟨w,a,hw,eq⟩ := zero_operator (standard θ) n ps op ok
+  have h := rz_acts (n := n) θ hw
+  rw [eq] at h
+  have each (p : Path n) : step θ ps op p = [p] := by
+    simpa [code] using h.same (empty_acts θ ps) p
+  rw [show step θ ps op = fun p : Path n => [p] from funext each]
+  simp
+
 theorem optimize_preserves_walk (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (θ : String → ℝ)
     (fuel i : ℕ) (path : Path n) :
@@ -140,16 +239,14 @@ theorem optimize_preserves_walk (p q : Checked) (passes : List String)
   let eval := fun (ps : List (Path n)) op => ps.flatMap (step θ p.flow.params op)
   have undo (names : List String) (x y : Op) (h : cancellable names x y = true)
       (ps : List (Path n)) : eval (eval ps x) y = ps := by
-    simp [cancellable] at h
-    obtain ⟨⟨rfl, name⟩,_⟩ := h
-    simp only [eval, List.flatMap_assoc, cancelled θ p.flow.params _ name]
+    simp only [eval, List.flatMap_assoc, cancelled θ p.flow.params names x y h]
     simp
   have params := (successful p q passes ok).2.2.2.1
   induction fuel generalizing i path with
   | zero => rfl
   | succ fuel ih =>
     obtain ⟨test,one,zero,out,eq⟩ := optimized_block p q passes ok eval undo
-      (joined_paths θ p.flow.params) i
+      (joined_paths θ p.flow.params) (zero_paths θ p.flow.params) i
     rw [walk, walk]
     simp only [params, test, one, zero, out, ih, code]
     rw [eq]
@@ -170,20 +267,17 @@ def segment (d : Scalars R) (ps : List String) (s : Segments R n) (x : Op) : Seg
     | .ok c => (Exact.denote d n c * s.1, s.2)
     | .error _ => s
 
-private theorem inverse_segment (d : Scalars R) (ps names : List String)
+private theorem inverse_segment (d : Scalars R) (law : HadamardLaw d.h) (ps names : List String)
     (x y : Op) (ok : cancellable names x y = true) (s : Segments R n) :
     segment d ps (segment d ps s x) y = s := by
-  simp [cancellable] at ok
-  obtain ⟨⟨rfl, name⟩,_⟩ := ok
-  have notFence : ¬(x.name = "measure" ∨ x.name = "reset" ∨ x.name = "barrier") := by
-    rcases name with a|a|a <;> simp [a]
-  cases h : x.asCall ps with
-  | error e => simp only [segment, notFence, ↓reduceIte, h]
-  | ok c =>
-    have sq : Exact.denote d n c * Exact.denote d n c = 1 := by
-      rcases flip_tag ps x c name h with a|a|a <;>
-        simp only [Exact.denote, a, Exact.gate] <;> exact Rule.wire_x_mul_x _ _ _
-    simp only [segment, notFence, ↓reduceIte, h, ← Matrix.mul_assoc, sq, Matrix.one_mul]
+  obtain ⟨oa,ob,a,b,ha,hb,inverse⟩ := cancel_calls ps names x y ok
+  simp [segment, oa.1, oa.2.1, oa.2.2, ob.1, ob.2.1, ob.2.2, ha, hb, ← Matrix.mul_assoc,
+    inverse_product d law n a b inverse]
+
+private theorem zero_segment (d : Scalars R) (ps : List String) (x : Op)
+    (ok : zeroRz ps x = true) (s : Segments R n) : segment d ps s x = s := by
+  obtain ⟨_,_,h,eq⟩ := zero_operator d n ps x ok
+  simp [segment, h.1, h.2, eq]
 
 private theorem join_segment (d : Scalars R) (ps : List String)
     (x y z : Op) (ok : Joined ps x y z) (s : Segments R n) :
@@ -192,12 +286,14 @@ private theorem join_segment (d : Scalars R) (ps : List String)
   simp [segment, hx.1, hy.1, hz.1, hx.2, hy.2, hz.2, ← Matrix.mul_assoc, rz_product]
 
 theorem optimize_preserves_segments (p q : Checked) (passes : List String)
-    (ok : p.optimize passes = .ok q) (d : Scalars R) (i : ℕ) (s : Segments R n) :
+    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : HadamardLaw d.h)
+    (i : ℕ) (s : Segments R n) :
     (q.flow.blocks[i]?.getD {}).ops.foldl (segment d q.flow.params) s =
       (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) s := by
   rw [(successful p q passes ok).2.2.2.1]
   exact (optimized_block p q passes ok (segment d p.flow.params)
-    (inverse_segment d p.flow.params) (join_segment d p.flow.params) i).2.2.2.2 s
+    (inverse_segment d law p.flow.params) (join_segment d p.flow.params)
+    (zero_segment d p.flow.params) i).2.2.2.2 s
 end
 
 end LLVQM.Dynamic

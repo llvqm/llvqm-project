@@ -2,8 +2,32 @@ import LLVQM.Flow
 
 namespace LLVQM
 
+namespace Optimize
+
+def SameInverse (g other : Gate) : Prop :=
+  (g = other ∧ (g = .x ∨ g = .cx ∨ g = .ccx ∨ g = .y ∨ g = .cy ∨ g = .z ∨ g = .cz ∨
+            g = .h ∨ g = .ch ∨ g = .swap ∨ g = .cswap)) ∨
+  (g = .s ∧ other = .sdg) ∨ (g = .sdg ∧ other = .s) ∨
+  (g = .t ∧ other = .tdg) ∨ (g = .tdg ∧ other = .t)
+
+def Inverse (a b : IR.Call) : Prop :=
+  (SameInverse a.gate b.gate ∧ a.wires = b.wires) ∨
+  (a.gate = .swap ∧ b.gate = .swap ∧ a.wires.length = 2 ∧ b.wires = a.wires.reverse)
+
+instance (a b : IR.Call) : Decidable (Inverse a b) := by
+  unfold Inverse SameInverse
+  infer_instance
+
+def plain (op : Op) : Bool :=
+  op.angles.isEmpty && op.name != "measure" && op.name != "reset" && op.name != "barrier"
+
+end Optimize
+
 def cancellable (passes : List String) (a b : Op) : Bool :=
-  a == b && ["x","cx","ccx"].contains a.name && passes.contains a.name
+  (passes.contains a.name || passes.contains b.name) && Optimize.plain a && Optimize.plain b &&
+    match a.asCall [], b.asCall [] with
+    | .ok x, .ok y => decide (Optimize.Inverse x y)
+    | _, _ => false
 
 /-- Only adjacent same-block inverses may cancel. Keep every observation,
     reset and barrier in the stack as a fence. -/
@@ -90,20 +114,47 @@ def mergeZ (ps : List String) (stack : List Op) (op : Op) : Result (List Op) :=
 def flush (passes : List String) (ops : List Op) :=
   if passes.isEmpty then ops else simplify passes ops
 
+/-- Detect the exact zero affine angle, including cancellation inside one
+    literal. A 2π rotation is deliberately retained because it has phase −1. -/
+def zeroRz (ps : List String) (op : Op) : Bool :=
+  if op.name != "rz" then false else
+    match readRz ps op with
+    | .ok r => OpenQASM.addAngle [] r.val.2 == [⟨0, ""⟩]
+    | .error _ => false
+
+/-- On dropping a zero rotation, the preceding group of cancellations and
+    the rotation pass may see new neighbors. Each retry removes at least one
+    instruction. Explicitly subsequent passes retain their specified order. -/
+def settle (ps pending : List String) : Nat → List Op → Result (List Op)
+  | 0, ops => .ok ops
+  | fuel+1, ops => do
+    let stack ← (flush pending ops).foldlM (mergeZ ps) []
+    let kept := stack.reverse.filter (!zeroRz ps ·)
+    if kept.length < stack.length then settle ps pending fuel kept else return kept
+
+/-- Report the exact positions removed from each merged stack to the debugger. -/
+def erased (ps : List String) : Nat → List Op → Result (List (List Nat))
+  | 0, _ => .ok []
+  | fuel+1, ops => do
+    let merged := (← ops.foldlM (mergeZ ps) []).reverse
+    let dropped := merged.zipIdx.filterMap fun (op,i) => if zeroRz ps op then some i else none
+    if dropped.isEmpty then return []
+    return dropped :: (← erased ps fuel (merged.filter (!zeroRz ps ·)))
+
 /-- Pending cancellations share a stack, flushed before each rotation pass. -/
 def pipeline (ps : List String) : List String → List String → List Op → Result (List Op)
   | [], pending, ops => .ok (flush pending ops)
   | pass :: rest, pending, ops =>
     if pass == "merge-rz" then do
-      let stack ← (flush pending ops).foldlM (mergeZ ps) []
-      pipeline ps rest [] stack.reverse
+      let result ← settle ps pending (ops.length+1) ops
+      pipeline ps rest [] result
     else pipeline ps rest (pass :: pending) ops
 
 def block (ps passes : List String) (b : Block) : Result Block := do
   let ops ← pipeline ps passes [] b.ops
   return {b with ops}
 
-def registered := ["x", "cx", "ccx", "merge-rz"]
+def registered := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t", "merge-rz"]
 
 end Optimize
 
@@ -179,7 +230,40 @@ theorem flush_preserves (pending : List String) (ops : List Op) (s : σ) :
   · rfl
   · exact simplify_preserves eval pending (undo pending) ops s
 
-include undo join in
+variable (identity : ∀ (x : Op), zeroRz ps x = true → ∀ s, eval s x = s)
+
+include identity in
+theorem drop_preserves (ops : List Op) (s : σ) :
+    (ops.filter (!zeroRz ps ·)).foldl eval s = ops.foldl eval s := by
+  induction ops generalizing s with
+  | nil => rfl
+  | cons op rest ih =>
+    by_cases h : zeroRz ps op = true
+    · simp [h, identity op h, ih]
+    · simp [h, ih]
+
+include undo join identity in
+theorem settle_preserves (pending : List String) (fuel : Nat) (ops result : List Op)
+    (ok : settle ps pending fuel ops = .ok result) (s : σ) :
+    result.foldl eval s = ops.foldl eval s := by
+  induction fuel generalizing ops with
+  | zero => cases ok; rfl
+  | succ fuel ih =>
+    rw [settle] at ok
+    cases h : (flush pending ops).foldlM (mergeZ ps) [] with
+    | error e => rw [h] at ok; contradiction
+    | ok st =>
+      rw [h] at ok
+      simp only [bind, Except.bind, pure, Except.pure] at ok
+      have eq : (st.reverse.filter (!zeroRz ps ·)).foldl eval s = ops.foldl eval s := by
+        rw [drop_preserves eval ps identity, merge_preserves eval ps join _ _ _ h,
+            flush_preserves eval undo]
+        rfl
+      split at ok
+      · exact (ih _ ok).trans eq
+      · cases ok; exact eq
+
+include undo join identity in
 theorem pipeline_preserves (passes pending : List String) (ops result : List Op)
     (ok : pipeline ps passes pending ops = .ok result) (s : σ) :
     result.foldl eval s = (flush pending ops).foldl eval s := by
@@ -191,12 +275,12 @@ theorem pipeline_preserves (passes pending : List String) (ops result : List Op)
   | cons pass rest ih =>
     rw [pipeline] at ok
     split at ok
-    · cases h : (flush pending ops).foldlM (mergeZ ps) [] with
+    · cases h : settle ps pending (ops.length+1) ops with
       | error e => rw [h] at ok; contradiction
       | ok st =>
         rw [h] at ok
-        rw [ih [] st.reverse ok, flush_preserves eval undo]
-        exact merge_preserves eval ps join _ _ _ h s
+        rw [ih [] st ok, flush_preserves eval undo, flush_preserves eval undo]
+        exact settle_preserves eval ps undo join identity _ _ _ _ h s
     · exact (ih _ _ ok).trans (same _ _ _)
 
 /-- Reusable correspondence for computations over blocks, including empty flows. -/

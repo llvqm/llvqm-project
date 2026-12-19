@@ -5,14 +5,15 @@ open LLVQM
 
 run_cmd do
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
-  let rules := [("x", ``IR.Rule.wire_x_mul_x), ("cx", ``IR.Rule.wire_x_mul_x),
-    ("ccx", ``IR.Rule.wire_x_mul_x), ("merge-rz", ``IR.Rule.collectedRz)]
+  let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
+  let rules := cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
+    [("merge-rz", ``IR.Rule.collectedRz)]
   unless rules.map Prod.fst == Optimize.registered do
     throwError "optimizer registry does not match the audited rules"
   let targets := [``Dynamic.cancel_preserves_walk, ``Flow.validate_sound, ``IR.angle_sound, ``IR.Program.declared_sound, ``simplify_preserves,
     ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
     ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
-    ``IR.Rule.cancelX_sound, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
+    ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``Dynamic.zero_operator, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
     ``Dynamic.optimize_preserves_walk,
     ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
     ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,

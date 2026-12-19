@@ -20,7 +20,18 @@ ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
 VERSION = tomllib.loads((ROOT / "lakefile.toml").read_text())["version"]
 BUILD = ROOT / ".lake/build"
 KERNEL = BUILD / "bin/llvqm"
-PASSES = ("x", "cx", "ccx", "merge-rz")
+PASSES = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t", "merge-rz")
+_DAGGERS = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t"}
+
+
+def inverse_rule(a, x, b, y):
+    """Name the registered rule for two checked gate names and operand lists."""
+    if a in _DAGGERS:
+        if _DAGGERS[a] == b and x == y:
+            return a[0]
+    elif a == b and a in PASSES[:-1] and (x == y or (a == "swap" and x == y[::-1])):
+        return a
+    return None
 
 
 class Error(ValueError):
@@ -173,14 +184,37 @@ def _stages(pipeline):
             yield list(names)
 
 
-def trace_steps(ir, pipeline, *, timings=None):
-    """Yield each kernel result together with its reproducible rewrite record."""
-    for stage in _stages(pipeline):
+def _run_stages(ir, pipeline, timings):
+    def run(source, stage):
         if timings is not None:
             start = perf_counter_ns()
-        result = optimize(ir, stage)
+        result = optimize(source, stage)
         if timings is not None:
             timings.append(dict(passes=list(stage), elapsedNs=perf_counter_ns()-start))
+        return result
+
+    pending = []
+    for stage in _stages(pipeline):
+        ir = run(ir, stage)
+        yield stage, ir
+        if stage != ["merge-rz"]:
+            pending = stage
+            continue
+        # Each newly exposed pair triggers a productive retry of the group.
+        while pending and any(
+            inverse_rule(a["name"], a["wires"], b["name"], b["wires"]) in pending
+            for block in ir["blocks"] for a, b in zip(block["ops"], block["ops"][1:])
+        ):
+            ir = run(ir, pending)
+            yield pending, ir
+            ir = run(ir, stage)
+            yield stage, ir
+        pending = []
+
+
+def trace_steps(ir, pipeline, *, timings=None):
+    """Yield each kernel result together with its reproducible rewrite record."""
+    for stage, result in _run_stages(ir, pipeline, timings):
         changes = []
         for index, (before, after) in enumerate(zip(ir["blocks"], result["blocks"], strict=True)):
             a, b = before["ops"], after["ops"]

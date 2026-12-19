@@ -55,7 +55,7 @@ class Costs(unittest.TestCase):
             self.assertEqual((m["gates"], m["path_depth_bound"]), (gates, depth))
         report = observations.report()
         self.assertEqual([s["passes"] for s in report["passes"]],
-                         [["x", "cx", "ccx"], ["merge-rz"]])
+                         [list(PASSES[:-1]), ["merge-rz"]])
         self.assertGreaterEqual(report["elapsedNs"], sum(s["elapsedNs"] for s in report["passes"]))
         self.assertNotIn("elapsedNs", str(records))
 

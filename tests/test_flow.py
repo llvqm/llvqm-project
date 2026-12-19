@@ -341,6 +341,48 @@ def wrong : Circuit Bool := do
             self.assertEqual(result, l.optimize(ir, pipeline))
             self.assertEqual(l.replay(ir, rows), result)
 
+    def test_inverse_pairs(self):
+        from llvqm.core import PASSES
+        left = [op(g, 0) for g in ("h", "y", "z", "s", "t", "sdg", "tdg")]
+        right = [op(g, 0) for g in ("h", "y", "z", "sdg", "tdg", "s", "t")]
+        for g in ("cy", "cz", "ch", "swap", "cswap"):
+            gate = op(g, 0, 1, 2) if g == "cswap" else op(g, 0, 1)
+            left.append(gate)
+            right.append(gate)
+        left.append(op("swap", 1, 0))
+        right.append(op("swap", 0, 1))
+        cases = [flow(3, [block([a,b])], 0) for a, b in zip(left, right)]
+        self.assertEqual({row["registered"] for row in mine(cases)}, set(PASSES[3:-1]))
+        ir = flow(3, [block(left + right[::-1])], 0)
+        result, records = l.trace(ir, PASSES)
+        self.assertEqual(l.optimize(ir), flow(3, [block([])], 0))
+        self.assertEqual(result, l.optimize(ir))
+        self.assertEqual(l.replay(ir, records), result)
+        self.assertEqual(l.optimize(ir, ["h"]), ir)
+        # No commuting through disjoint wires, reordering controls or ignoring fences.
+        keep = [op("h", 0), op("x", 1), op("h", 0), op("x", 1),
+                op("cy", 0, 1), op("cy", 1, 0), op("cswap", 1, 0, 2), op("cswap", 0, 1, 2),
+                op("s", 0), op("s", 0), op("t", 1), op("barrier", 1), op("tdg", 1)]
+        ir = flow(3, [block(keep)], 0)
+        self.assertEqual(l.optimize(ir), ir)
+
+    def test_zero_and_exposed_pairs(self):
+        from llvqm.core import PASSES
+        def rz(a, wire=0):
+            return op("rz", wire, angles=[a])
+        x = op("x", 2)
+        ops = [op("s", 0), rz("theta"), x, rz("pi/3", 2), rz("-pi/3", 2), x,
+               rz("-theta"), op("sdg", 0), rz("theta+-theta"), rz("0", 1), rz("2*pi", 2)]
+        ir = flow(3, [block(ops)], 0, params=["theta"])
+        timings = []
+        result, records = l.trace(ir, PASSES, timings=timings)
+        self.assertEqual(result["blocks"][0]["ops"], [ops[-1]])
+        self.assertEqual(result, l.optimize(ir))
+        self.assertEqual(l.replay(ir, records), result)
+        self.assertEqual([t["passes"] for t in timings], [list(PASSES[:-1]), ["merge-rz"]]*3)
+        self.assertEqual(l.optimize(ir, ["merge-rz"])["blocks"][0]["ops"],
+                         [ops[i] for i in [0, 1, 2, 5, 6, 7, 10]])
+
     def test_mixed_passes_on_feedback(self):
         rot, history = l.trace(self.rot, ["x", "cx", "ccx", "merge-rz"])
         self.assertEqual([metrics(ir)["gates"] for ir in (self.rot, rot)], [4, 3])

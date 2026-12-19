@@ -39,7 +39,7 @@ private def preflight (source file : String) : IO Unit := do
 private structure Request where
   action : String
   flow : Flow
-  passes : List String := ["x","cx","ccx","merge-rz"]
+  passes : List String := Optimize.registered
   samples : List Float := []
   shots : Option (Array (Array Float)) := none
   bindings : IR.Bindings := []
@@ -123,6 +123,10 @@ private def kernel (input : String) : LLVQM.Result String := do
     let some revision := r.revision | throw "missing revision"
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (← Placement.place p device revision labels capacity r.entries)).compress
+  | "erased" =>
+    let positions ← p.flow.blocks.mapM fun b =>
+      Optimize.erased p.flow.params (b.ops.length+1) b.ops
+    return (toJson positions).compress
   | "opt" => return (← p.optimize r.passes).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render

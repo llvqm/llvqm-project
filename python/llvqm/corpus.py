@@ -3,7 +3,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
-from .core import KERNEL, PASSES, Error, digest, invoke, load, replay, trace
+from .core import KERNEL, PASSES, Error, digest, inverse_rule, invoke, load, replay, trace
 
 
 def validate_rule(candidate):
@@ -21,9 +21,7 @@ def mine(circuits):
                 key = tuple((op["name"], tuple(wires.index(i) for i in op["wires"])) for op in (a,z))
                 counts[key] += 1
     for ((a, x), (b, y)), count in counts.most_common():
-        registered = None
-        if x == y and a == b:
-            registered = {"x": "x", "cx": "cx", "ccx": "ccx", "rz": "merge-rz"}.get(a)
+        registered = "merge-rz" if a == b == "rz" and x == y else inverse_rule(a, x, b, y)
         yield dict(window=[[a, list(x)], [b, list(y)]], occurrences=count, registered=registered)
 
 
