@@ -274,7 +274,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `compile` | Emit the specialized IR. |
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
-| `export` | Write `llq`, `llqir`, `ll`, `qasm`, or `qpy`. |
+| `export` | Write `llq`, `llqir`, `ll`, `qasm`, `qpy`, or explicitly request [CUDA-Q C++](Cudaq.md) with `--to cudaq`. |
 | `opt` | The standard order is `--passes x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |

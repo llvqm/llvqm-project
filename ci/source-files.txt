@@ -54,6 +54,7 @@ ci/package.py
 ci/source-files.txt
 docs/Artifacts.md
 docs/Build.md
+docs/Cudaq.md
 docs/Debugging.md
 docs/Guide.md
 docs/Metrics.md
@@ -153,6 +154,7 @@ python/llvqm/artifacts.py
 python/llvqm/build.py
 python/llvqm/core.py
 python/llvqm/corpus.py
+python/llvqm/cudaq.py
 python/llvqm/debug.py
 python/llvqm/env.py
 python/llvqm/forte.py
@@ -187,6 +189,7 @@ tests/fixtures/targets/kingston.qasm
 tests/report_browser.cjs
 tests/test_artifacts.py
 tests/test_build.py
+tests/test_cudaq.py
 tests/test_debug.py
 tests/test_flow.py
 tests/test_forte.py
