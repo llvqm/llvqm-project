@@ -1,4 +1,4 @@
-"""Assess one tested archive against independent CI, proofs, device and UX gates."""
+"""Check a release candidate and the AI agent's decision for that archive."""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +19,9 @@ from llvqm.profiles import PINS, profile
 from llvqm.native import THEOREM
 from llvqm.report import render_report
 
-REFERENCE = ROOT/"docs/releases/v0.1.0-candidate.json"
+RELEASES = ROOT/"docs/releases"
+REFERENCE = RELEASES/f"v{package.VERSION}-candidate.json"
+REVIEW = RELEASES/f"v{package.VERSION}-review.json"
 
 SUITES = {"all", "core", "proofs", "python", "interop", "native"}
 FILES = {"kingston": "kingston.qasm", "forte": "forte.json", "h2": "h2.bc"}
@@ -136,14 +138,30 @@ def files(ref, report, root):
                 f"incomplete independent readback for {name}")
 
 
-def decide(ref, archive, evidence):
-    """Report each engineering gate independently. UX is deferred for this candidate."""
+def agent_review(ref, path):
+    """Read one explicit decision. Rebuilding the same version can change its archive."""
+    review = read(path)
+    require(isinstance(review, dict) and set(review) == {"version", "archive", "agent", "decision", "reason"},
+            "expected a release review with version, archive, agent, decision and reason")
+    require(review["version"] == ref["version"] and review["archive"] == ref["archive"],
+            "review belongs to a different release candidate")
+    require(all(isinstance(review[k], str) and review[k].strip() for k in ("agent", "reason")),
+            "missing agent or review reason")
+    require(review["decision"] in ("approve", "hold", "reject"), "unknown review decision")
+    return review
+
+
+def decide(ref, archive, evidence, review_path=REVIEW):
+    """A matching approval and successful engineering checks allow release."""
     gates = dict(identity="unverified", ci="unverified", proofs="unverified",
-                 files="unverified", ux="deferred")
-    result = dict(schema="llvqm.assessment/1", version=ref["version"], commit=ref["commit"],
-                  archive=ref["archive"], source=ref["source"], gates=gates, verdict="hold",
-                  reasons=["UX comparison on hold pending a replacement method"])
+                 files="unverified", agent="unverified")
+    result = dict(schema="llvqm.assessment/2", version=package.VERSION, gates=gates,
+                  verdict="hold", reasons=[])
+    if ref is None:
+        result["reasons"].append(f"missing candidate record {REFERENCE.name}")
+        return result
     try:
+        result.update(commit=ref["commit"], archive=ref["archive"], source=ref["source"])
         contents = (evidence/"candidate.json").read_bytes()
         report = strict_json(contents)
         identity(ref, archive, report)
@@ -168,8 +186,18 @@ def decide(ref, archive, evidence):
         except ERRORS as exc:
             gates[name] = "fail"
             result["reasons"].append(f"{name} ({exc})")
+    try:
+        review = agent_review(ref, review_path)
+        result["review"] = review
+        gates["agent"] = {"approve": "pass", "hold": "hold", "reject": "fail"}[review["decision"]]
+        if gates["agent"] != "pass":
+            result["reasons"].append(f'{review["agent"]}: {review["reason"]}')
+    except ERRORS as exc:
+        result["reasons"].append(f"AI agent confirmation required for this archive ({exc})")
     if "fail" in gates.values():
         result["verdict"] = "fail"
+    elif all(status == "pass" for status in gates.values()):
+        result["verdict"] = "pass"
     return result
 
 
@@ -178,9 +206,10 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("evidence", type=Path, help="directory containing candidate.json")
     args = parser.parse_args()
-    result = decide(read(REFERENCE), args.archive, args.evidence)
+    ref = read(REFERENCE) if REFERENCE.exists() else None
+    result = decide(ref, args.archive, args.evidence)
     print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-    return {"fail": 1, "hold": 3}[result["verdict"]]
+    return {"pass": 0, "fail": 1, "hold": 3}[result["verdict"]]
 
 
 if __name__ == "__main__":

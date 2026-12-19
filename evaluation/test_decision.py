@@ -12,7 +12,8 @@ import unittest
 if "SUITE_ROOT" in os.environ:
     os.environ["LLVQM_ROOT"] = os.environ["SUITE_ROOT"]
 
-from decision import FILES, ROOT, REFERENCE, checksum, ci, decide, files, package, proofs, read
+from decision import (FILES, ROOT, REFERENCE, REVIEW, agent_review, checksum, ci, decide,
+                      files, package, proofs, read)
 from llvqm.core import digest
 from llvqm.report import render_report
 
@@ -29,21 +30,66 @@ class Assessment(unittest.TestCase):
             raise RuntimeError("generate candidate evidence under dist/checks, see evaluation/README.md")
         cls.report = read(cls.evidence/"candidate.json")
 
-    def test_separate_ux_decision(self):
+    def test_recorded_decision(self):
         result = decide(self.ref, self.archive, self.evidence)
-        self.assertEqual(result["gates"], dict(identity="pass", ci="pass", proofs="pass", files="pass",
-                                               ux="deferred"), result)
-        self.assertEqual(result["verdict"], "hold")
+        # Ordinary CI may run before the release agent has been asked.
+        expected, gate = "hold", "unverified"
+        if REVIEW.exists():
+            review = read(REVIEW)
+            self.assertEqual(result["review"], review)
+            expected = gate = {"approve": "pass", "reject": "fail", "hold": "hold"}[review["decision"]]
+        self.assertEqual(result["gates"], dict(identity="pass", ci="pass", proofs="pass",
+                                              files="pass", agent=gate), result)
+        self.assertEqual(result["verdict"], expected)
         self.assertNotIn("observed", result)
         self.assertEqual(result["tests"], self.ref["tests"])
         self.assertEqual(result["audited"], len(self.report["audit"]["results"]))
         self.assertEqual(result["rechecked"], 6)
         cmd = [sys.executable, ROOT/"evaluation/decision.py", self.archive, self.evidence]
         proc = subprocess.run(cmd, capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.returncode, {"pass": 0, "hold": 3, "fail": 1}[expected], proc.stderr)
         self.assertEqual(json.loads(proc.stdout), result)
 
+    def test_agent_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"review.json"
+
+            def check():
+                return decide(self.ref, self.archive, self.evidence, path)
+
+            self.assertEqual(check()["verdict"], "hold")
+            record = dict(version=self.ref["version"], archive=self.ref["archive"],
+                          agent="test agent", reason="fixture")
+            for decision, verdict in (("approve", "pass"), ("hold", "hold"), ("reject", "fail")):
+                path.write_text(json.dumps(dict(record, decision=decision)))
+                result = check()
+                self.assertEqual(result["verdict"], verdict, result)
+                self.assertEqual(result["gates"]["agent"], verdict)
+            path.write_text(json.dumps(dict(record, decision="approve")))
+            result = decide(dict(self.ref, audit="changed"), self.archive, self.evidence, path)
+            self.assertEqual((result["verdict"], result["gates"]["agent"]), ("fail", "pass"))
+            path.write_text(json.dumps(dict(record, decision="approve", archive="0"*64)))
+            result = check()
+            self.assertEqual((result["verdict"], result["gates"]["agent"]), ("hold", "unverified"))
+            self.assertNotIn("review", result)
+
+    def test_invalid_review(self):
+        review = dict(version=self.ref["version"], archive=self.ref["archive"],
+                      agent="test agent", decision="approve", reason="fixture")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"review.json"
+            for changes in (dict(version="other"), dict(agent=" "), dict(reason=None),
+                            dict(decision=True), dict(decision="unknown")):
+                path.write_text(json.dumps(dict(review, **changes)))
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    agent_review(self.ref, path)
+            for text in ("{", "[]", "{}", '{"decision":"reject","decision":"approve"}'):
+                path.write_text(text)
+                with self.assertRaises(ValueError):
+                    agent_review(self.ref, path)
+
     def test_stale_candidate(self):
+        self.assertEqual(decide(None, self.archive, self.evidence)["verdict"], "hold")
         for key in ("version", "archive", "source"):
             result = decide(dict(self.ref, **{key: "different"}), self.archive, self.evidence)
             self.assertEqual((result["verdict"], result["gates"]["identity"]), ("hold", "unverified"))
@@ -121,7 +167,6 @@ class Assessment(unittest.TestCase):
                 self.assertEqual(result["verdict"], "fail", result)
                 self.assertEqual(result["gates"]["files"], "fail")
                 self.assertEqual(result["gates"]["proofs"], "pass")
-                self.assertEqual(result["gates"]["ux"], "deferred")
                 file.write_bytes(before)
             (run/"stale.qasm").write_text("old output")
             with self.assertRaisesRegex(ValueError, "output directory differs"):
