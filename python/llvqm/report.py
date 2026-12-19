@@ -1,0 +1,122 @@
+"""An offline view of saved build decisions and optional sampled paths."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import tempfile
+
+from .build import aggregate, devices
+from .core import Error, digest
+from .debug import Debugger
+
+WEB = Path(__file__).with_name("web")
+
+
+def _path(src, bindings, samples, result, events):
+    name = src["name"]
+    command = None
+    if name not in ("-", "<IR>"):
+        args = ["llvqm", "debug", name, *src.get("arguments", [])]
+        for key, value in bindings:
+            args.extend(["--bind", key+"="+value])
+        command = shlex.join([*args, "--samples", ",".join(map(str, samples)), "--json"])
+    return dict(bits="".join("1" if x else "0" for x in result["bits"]), result=result,
+                events=events, samples=samples, command=command)
+
+
+def report_data(build, records=(), *, paths=(), max_qubits=20):
+    """Project the saved verdicts without reranking or filtering devices by path."""
+    if build["schema"] != "llvqm.build/1":
+        raise Error("expected a build result")
+    targets = devices(build["targets"])
+    if any(key not in targets for key in build["devices"]):
+        raise Error("unexpected device in build")
+    files, statuses, results = [], [], {}
+    for key in targets:
+        item = build["devices"].get(key)
+        if item is None:
+            if not build["diagnostics"]:
+                raise Error("missing device verdict")
+            continue
+        if item["device"] != key or (item["status"] == 0) != ("artifact" in item):
+            raise Error("inconsistent device or file")
+        if "artifact" in item:
+            files.append(item["artifact"]["file"])
+        statuses.append(item["status"])
+        results[key] = {k: v for k, v in item.items() if k != "transformation"}
+    statuses.extend(3 if e["severity"] == "unverified" else 1 for e in build["diagnostics"])
+    if (files != build["files"] or aggregate(statuses) != build["status"]
+            or {0: "checked", 1: "failed", 3: "unverified"}[build["status"]] != build["verdict"]):
+        raise Error("inconsistent saved build verdict")
+    src = build.get("input")
+    if src and digest(src["ir"]) != src["hash"]:
+        raise Error("build input mismatch")
+    data = {k: build[k] for k in ("status", "verdict", "targets", "files", "directory",
+                                  "diagnostics", "bindings", "performance", "optimization") if k in build}
+    data.update(schema="llvqm.report/1", devices=results, paths=[])
+    if not src:
+        if records or paths:
+            raise Error("missing report input")
+        return data
+    data["input"] = {k: src[k] for k in ("name", "hash", "locations")}
+    data["input"]["qubits"] = src["ir"]["qubits"]
+    data["input"]["blocks"] = src["ir"]["blocks"]
+    bindings = build["bindings"]
+    execution = build.get("execution")
+    if execution:
+        check = execution["comparison"]
+        first = check["stages"][0]
+        if (first["hash"] != src["hash"] or first["lean"]["result"] != execution["original"]
+                or check["matches"] != execution["matches"]):
+            raise Error("inconsistent saved simulation")
+        data["comparison"] = dict(matches=check["matches"], first=check["first"],
+                                  jit="jit" in execution, stages=len(check["stages"]))
+        data["paths"].append(_path(src, bindings, execution["samples"], execution["original"],
+                                   first["lean"]["events"]))
+    for record in records:
+        if record["input"]["hash"] != src["hash"] or record["bindings"] != bindings:
+            raise Error("debug record belongs to a different input or binding")
+        session = Debugger.replay(record, max_qubits=max_qubits, max_amplitudes=0)
+        data["paths"].append(_path(src, bindings, record["samples"], session.result, session.events))
+    for samples in paths:
+        session = Debugger._from_input(src, samples, bindings=bindings,
+                                       max_qubits=max_qubits, max_amplitudes=0)
+        data["paths"].append(_path(src, bindings, session.record()["samples"], session.result,
+                                   session.events))
+    return data
+
+
+def _hash(text):
+    return base64.b64encode(hashlib.sha256(text.encode()).digest()).decode("ascii")
+
+
+def render_report(build, records=(), *, paths=(), max_qubits=20):
+    data = report_data(build, records, paths=paths, max_qubits=max_qubits)
+    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    # A JSON script element still ends at a literal closing script tag.
+    payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    js, css = [(WEB/name).read_text(encoding="utf-8") for name in ("report.js", "report.css")]
+    template = (WEB/"report.html").read_text(encoding="utf-8")
+    return (template.replace("{{SCRIPT_HASH}}", _hash(js)).replace("{{STYLE_HASH}}", _hash(css))
+            .replace("{{CSS}}", css).replace("{{JS}}", js).replace("{{DATA}}", payload))
+
+
+def write_report(build, path, records=(), *, paths=(), max_qubits=20):
+    """Publish one self-contained HTML file separately from any device artifacts."""
+    dest = Path(path)
+    if dest.suffix.lower() not in (".html", ".htm"):
+        raise Error("report path must end in .html or .htm")
+    src = build.get("input", {}).get("name")
+    if src and dest.resolve() == Path(src).resolve():
+        raise Error("cannot replace the input with a report")
+    html = render_report(build, records, paths=paths, max_qubits=max_qubits)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        staged = Path(tmp)/"report.html"
+        staged.write_bytes(html.encode())
+        os.replace(staged, dest)
+    return dest

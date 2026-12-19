@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, PASSES, digest, kernel, load, replay, samples_for, trace
+from .core import Error, PASSES, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
 from .native import lower
 from .profiles import DEVICES, profile
@@ -35,17 +35,31 @@ def _input(source, entry, fmt, paths):
             raise Error("entry and input format require a source file")
         ir = kernel(source)
         return dict(name="<IR>", ir=ir, hash=digest(ir), locations=[])
-    sites = {}
+    sites, arguments = {}, []
+    if entry is not None:
+        arguments.extend(["--entry", entry])
+    if fmt is not None:
+        arguments.extend(["--from", fmt])
+    paths = list(paths)
+    for directory in paths:
+        arguments.extend(["-I", str(directory)])
     ir = load(source, entry, fmt, paths, locations=sites)
-    return dict(name=str(source), ir=ir, hash=digest(ir),
+    return dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
                 locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
 
 
 def _optimize(ir, timings):
-    optimized, records = trace(ir, PASSES, timings=timings)
+    from .debug import _explain, _origins
+    optimized, records, rewrites = ir, [], []
+    origins = _origins(ir, {})
+    for current, record in trace_steps(ir, PASSES, timings=timings):
+        origins, edits = _explain(optimized, current, record["pass"], origins)
+        records.append(record)
+        rewrites.extend(edits)
+        optimized = current
     compare(optimized, replay(ir, records))
     return dict(before=metrics(ir), after=metrics(optimized), passes=list(PASSES), trace=records,
-                replay="checked", result=digest(optimized)), optimized
+                replay="checked", rewrites=rewrites, result=digest(optimized)), optimized
 
 
 def _execute(src, optimized, bindings, seed, samples, jit, max_qubits):
@@ -111,8 +125,10 @@ _ERRORS = (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeErro
 
 def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=None, paths=(),
           bindings=(), objective="two-qubit", budget=DEFAULT_BUDGET, seed=0, samples=None,
-          simulate=False, jit=False, max_qubits=20):
+          simulate=False, jit=False, max_qubits=20, report=None, report_paths=()):
     """Check each selected device and keep only accepted files in a fresh directory."""
+    if report_paths and report is None:
+        raise Error("report paths require a report destination")
     names = devices(targets)
     options(objective, budget, seed)
     if type(max_qubits) is not int or max_qubits < 0:
@@ -168,6 +184,15 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
         result["status"] = aggregate(statuses)
         result["verdict"] = {0: "checked", 1: "failed", 3: "unverified"}[result["status"]]
     result["performance"] = observations.report()
+    if report is not None:
+        from .report import write_report
+        try:
+            result["report"] = str(write_report(result, report, paths=report_paths, max_qubits=max_qubits))
+        except _ERRORS as exc:
+            failure = _failure(exc, "report")
+            result["diagnostics"].extend(failure["diagnostics"])
+            status = aggregate([result["status"], failure["status"]])
+            result.update(status=status, verdict="failed" if status == 1 else "unverified")
     return result
 
 
@@ -202,6 +227,8 @@ def describe(result):
         lines.append(f"  {issue['message']}  {issue['suggestion']}")
     if result["files"]:
         lines.append(f"  Output  {result['directory']}")
+    if result.get("report"):
+        lines.append(f"  Report  {result['report']}")
     return "\n".join(lines)
 
 

@@ -58,3 +58,5 @@ The pinned Kingston subset forbids measurement within a conditional.
 Forte accepts terminal readout without feedback. H2 can keep this circuit's
 branches. The run writes only `h2.bc`, reports both diagnostics and exits
 with status 1. No build command submits a job.
+
+Use [offline reports](Reports.md) to inspect per-device decisions, compare candidates and trace a sampled path back to the circuit. The [debugger](Debugging.md) also accepts explicit comparison stages.
