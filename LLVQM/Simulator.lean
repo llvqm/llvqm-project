@@ -9,9 +9,13 @@ structure Execution where
   measurements : Array (Nat × Bool)
   path : Array Nat
 
-def Execution.json (r : Execution) : Lean.Json := Lean.Json.mkObj [
-  ("bits", Lean.toJson r.bits), ("draws", Lean.toJson r.state.draws),
-  ("measurements", Lean.toJson r.measurements), ("path", Lean.toJson r.path)]
+private def shotJson (bits : List Bool) (draws : Nat) (measurements : Array (Nat × Bool))
+    (path : Array Nat) : Lean.Json := Lean.Json.mkObj [
+  ("bits", Lean.toJson bits), ("draws", Lean.toJson draws),
+  ("measurements", Lean.toJson measurements), ("path", Lean.toJson path)]
+
+def Execution.json (r : Execution) : Lean.Json :=
+  shotJson r.bits r.state.draws r.measurements r.path
 
 private structure Observation where
   events : Array Lean.Json := #[]
@@ -37,12 +41,29 @@ private def Observation.add (o : Observation) (block instruction draws : Nat)
     ("block", toJson block), ("instruction", toJson instruction),
     ("kind", toJson kind)] ++ details))}
 
-open Lean (toJson) in
-private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat)
-    (cursor : Option Nat := none) (limit offset : Nat := 0) : Result (Execution × Observation) := do
+private def checkCapacity (c : Flow) (maxQubits : Nat) : Result Unit := do
   if c.qubits > maxQubits || c.qubits + 5 >= System.Platform.numBits then
     throw s!"state-vector capacity exceeded: {c.qubits} qubits (--max-qubits {maxQubits}, platform limit {System.Platform.numBits-6})"
-  let mut state := StateVector.initial c.qubits
+
+private def gateStep (c : Flow) (state : StateVector.State) (op : Op) : Result StateVector.State := do
+  if op.name == "barrier" then return state
+  let call ← op.asCall c.params
+  let args := call.args.map fun a => IR.binary64 (a.head?.map (·.factor) |>.getD 0)
+  return {state with amplitudes := StateVector.gate state.amplitudes call.gate args call.wires}
+
+private def checkDraw (u : Float) (block : Block) (i j draws : Nat) : Result Unit := do
+  unless u.isFinite && u >= 0 && u < 1 do
+    let rest := (block.ops.drop j).countP fun o => o.name == "measure" || o.name == "reset"
+    throw s!"invalid draw {draws} in block {i}, instruction {j}: need at least {draws+rest} draws on this path, got {draws} valid draws"
+
+open Lean (toJson) in
+private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat)
+    (cursor : Option Nat := none) (limit offset : Nat := 0)
+    (prepared : Option (StateVector.State × Nat) := none) : Result (Execution × Observation) := do
+  checkCapacity c maxQubits
+  let mut state := match prepared with
+    | none => StateVector.initial c.qubits
+    | some (s, _) => s
   let mut results : Std.HashMap Nat Bool := {}
   let mut history := #[]
   let mut path := #[]
@@ -51,8 +72,8 @@ private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat
   for _ in [:c.blocks.size] do
     let block := c.blocks[i]!
     path := path.push i
-    let mut j := 0
-    for op in block.ops do
+    let mut j := if path.size == 1 then (prepared.map Prod.snd).getD 0 else 0
+    for op in block.ops.drop j do
       if cursor == some log.events.size then
         log := {log with state := snapshot state offset limit}
       if cursor.isSome && op.name != "measure" && op.name != "reset" then
@@ -62,9 +83,7 @@ private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat
       | "barrier" => pure ()
       | "measure" | "reset" =>
         let u := sample state.draws
-        unless u.isFinite && u >= 0 && u < 1 do
-          let rest := (block.ops.drop j).countP fun o => o.name == "measure" || o.name == "reset"
-          throw s!"invalid draw {state.draws} in block {i}, instruction {j}: need at least {state.draws+rest} draws on this path, got {state.draws} valid draws"
+        checkDraw u block i j state.draws
         let q := op.wires.head!
         let (post, bit, p0, p1) := StateVector.measureWithWeights (fun _ => u) state q
         if cursor.isSome then
@@ -79,10 +98,7 @@ private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat
         else
           results := results.insert op.slot bit
           history := history.push (op.slot, bit)
-      | _ =>
-        let call ← op.asCall c.params
-        let args := call.args.map fun a => IR.binary64 (a.head?.map (·.factor) |>.getD 0)
-        state := { state with amplitudes := StateVector.gate state.amplitudes call.gate args call.wires }
+      | _ => state ← gateStep c state op
       j := j+1
     if cursor == some log.events.size then
       log := {log with state := snapshot state offset limit}
@@ -117,12 +133,80 @@ def Checked.simulate (p : Checked) (sample : Nat → Float)
     (bindings : IR.Bindings := []) (maxQubits : Nat := 20) : Result Execution := do
   return (← simulateNumeric (← p.numeric bindings).flow sample maxQubits).1
 
-/-- Lower once and release each state vector before starting the next shot. -/
+private structure Group where
+  basis : Array Nat
+  rows : Array Nat
+
+/-- Terminal measurements partition the remaining basis states into disjoint
+    sets. Keep the original index order for floating-point sums and apply the
+    same normalization after every draw as the scalar machine. All groups
+    can share a single amplitude array, including for repeated measurements. -/
+private def terminalBatch (b : Block) (start : Nat) (shots : Array (Array Float))
+    (initial : StateVector.State) : Result (Array Lean.Json) := do
+  let mut amplitudes := initial.amplitudes
+  let mut active := #[]
+  if start < b.ops.length then
+    for z in amplitudes, i in [:amplitudes.size] do
+      if z.re != 0 || z.im != 0 then active := active.push i
+  let mut groups : Array Group := #[⟨active, Array.range shots.size⟩]
+  let mut history : Array (Array (Nat × Bool)) := Array.replicate shots.size #[]
+  let mut indices : Std.HashMap Nat Nat := {}
+  let mut draw := 0
+  let mut j := start
+  for op in b.ops.drop start do
+    if op.name == "measure" then
+      let q := op.wires.head!
+      let mut next := #[]
+      for group in groups do
+        let mut lo := #[]
+        let mut hi := #[]
+        let mut p0 := 0.0
+        let mut p1 := 0.0
+        for i in group.basis do
+          if i.testBit q then
+            p1 := p1 + amplitudes[i]!.normSq
+            hi := hi.push i
+          else
+            p0 := p0 + amplitudes[i]!.normSq
+            lo := lo.push i
+        let mut zeros := #[]
+        let mut ones := #[]
+        for row in group.rows do
+          let u := shots[row]![draw]?.getD (0.0 / 0.0)
+          checkDraw u b 0 j draw
+          let bit := StateVector.outcome u p0 p1
+          history := history.modify row (·.push (op.slot, bit))
+          if bit then ones := ones.push row else zeros := zeros.push row
+        for (basis, rows, weight) in [(lo,zeros,p0), (hi,ones,p1)] do
+          unless rows.isEmpty do
+            let norm := 1 / Float.sqrt weight
+            for i in basis do
+              amplitudes := amplitudes.modify i (StateVector.scale norm)
+            next := next.push (Group.mk basis rows)
+      indices := indices.insert op.slot draw
+      groups := next
+      draw := draw+1
+    j := j+1
+  return history.map fun row =>
+    let bits := b.output.map fun x => if x < 0 then x == -2 else row[indices[x.toNat]!]!.2
+    shotJson bits draw row #[0]
+
+/-- Lower once. Reuse the coherent entry prefix for adaptive shots and
+    share every terminal measurement prefix among shots with equal outcomes. -/
 def Checked.simulateMany (p : Checked) (shots : Array (Array Float))
     (bindings : IR.Bindings := []) (maxQubits : Nat := 20) : Result (Array Lean.Json) := do
   let c := (← p.numeric bindings).flow
+  checkCapacity c maxQubits
+  if shots.isEmpty then return #[]
+  let entry := c.blocks.back!
+  let (before, rest) := entry.ops.span fun op => op.name != "measure" && op.name != "reset"
+  let initial ← before.foldlM (gateStep c) (StateVector.initial c.qubits)
+  let start := before.length
+  if entry.test == -1 && rest.all (fun op => op.name == "measure" || op.name == "barrier") then
+    return ← terminalBatch entry start shots initial
   shots.mapM fun samples => do
     let (result, _) ← simulateNumeric c (fun i => samples[i]?.getD (0.0 / 0.0)) maxQubits
+      (prepared := some (initial, start))
     return result.json
 
 def runTyped {α} [Readout α] (c : Circuit α) (sample : Nat → Float)

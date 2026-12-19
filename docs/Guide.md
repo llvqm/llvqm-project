@@ -112,6 +112,12 @@ Each sample must be at least 0 and less than 1. A measurement returns 1 when the
 
 Use `run --shots 1000 --seed 7 --counts` for a sorted table of bitstrings, counts and fractions. Add `--json` for an array with `bits`, `count` and `fraction`. Without `--counts`, each shot still occupies one line.
 
+For a batch of Lean shots, the simulator computes the entry block up to
+the first measurement or reset once. In a single block with a terminal
+measurement sequence, shots with the same measurement outcomes share
+the corresponding state. This preserves the order of draws and the
+per-wire probability sums used for a single shot.
+
 Both local executors default to `--max-qubits 20`. Memory use grows exponentially with the qubit count. For a 21-qubit JIT run use `--jit --max-qubits 21`. qJIT always enforces a maximum of 24 qubits and 1,000,000 result slots.
 
 ## Standalone IR

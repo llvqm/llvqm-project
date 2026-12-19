@@ -394,6 +394,24 @@ def wrong : Circuit Bool := do
             self.assertIn("--samples requires a single shot", p.stderr)
             self.assertFalse(p.stdout)
 
+    def test_batch_preserves_scalar_draws_and_order(self):
+        import math
+        observations = [op("measure", i, slot=10+j) for j, i in enumerate([2, 0, 2, 1])]
+        prefix = [op("h", 0), op("cx", 0, 2), op("ry", 1, angles=["pi/7"])]
+        for extra in ([], [op("barrier", 2, 1)], [op("reset", 1), op("x", 2)]):
+            ops = prefix + observations[:1] + extra + observations[1:]
+            circuit = flow(3, [block(ops, [13, 11, 10, -1, 13, -2, 12])], 7)
+            draws = [0., 1e-30, math.nextafter(.5, 0.), .5, math.nextafter(.5, 1.),
+                     math.nextafter(1., 0.)]
+            rows = [(draws[i:] + draws[:i])[:5] for i in range(len(draws))]
+            self.assertEqual(list(l.run_samples(circuit, rows)), [l.run(circuit, row) for row in rows])
+            with self.assertRaisesRegex(l.Error, "invalid draw"):
+                list(l.run_samples(circuit, [rows[0], [.1]]))
+        rows = [draws for draws, _ in CASES]
+        self.assertEqual(list(l.run_samples(self.ir, rows)), [l.run(self.ir, row) for row in rows])
+        no_draws = flow(1, [block([op("h", 0)], [-2])], 1)
+        self.assertEqual(list(l.run_samples(no_draws, [[], []])), [l.run(no_draws)] * 2)
+
     def test_batched_kernel(self):
         from unittest.mock import patch
         from llvqm.core import run_shots
@@ -471,6 +489,17 @@ class Native(unittest.TestCase):
                               "--jit", "--shots", "6", "--seed", "50"],
                              input=json.dumps(ir), text=True, capture_output=True, check=True)
         self.assertEqual(list(map(json.loads, cli.stdout.splitlines())), results[:6])
+
+    def test_terminal_ghz_batch(self):
+        from llvqm.core import run_shots
+        n = 10
+        ops = [op("h", 0)] + [op("cx", i-1, i) for i in range(1, n)]
+        ops.extend(op("measure", i, slot=i) for i in range(n))
+        ir = flow(n, [block(ops, list(reversed(range(n))))], n)
+        lean = list(run_shots(ir, 200, seed=12))
+        jit = list(run_shots(ir, 200, seed=12, jit=True))
+        self.assertEqual([s["measurements"] for s in lean], [s["measurements"] for s in jit])
+        self.assertEqual([word(s) for s in lean], [word(s) for s in jit])
 
     def test_jit_incomplete_shot(self):
         from llvqm.qir import execute_batches
