@@ -78,11 +78,12 @@ class Routing(unittest.TestCase):
         view = check_control(ir, profile("kingston"))
         self.assertEqual([v["block"] for v in view if "block" in v], list(reversed(range(18))))
         self.assertEqual(view[1], dict(slot=0, one=[], zero=[]))
-        # Independent measurements really do require both arms at every test.
+        # Each independent test joins immediately. No path expansion is needed.
         for i, b in enumerate(blocks[1:]):
             b.update(ops=[op("measure", 0, slot=i)], test=i)
-        with self.assertRaisesRegex(Error, "100000 block visits"):
-            schedule(flow(1, blocks, 1))
+        view = schedule(flow(1, blocks, 1))
+        self.assertEqual(len(view), 35)
+        self.assertEqual([b["slot"] for b in view if "slot" in b], list(reversed(range(17))))
 
     def test_adaptive_history(self):
         ir = load(ROOT / "examples/adaptive.llq")

@@ -1,14 +1,15 @@
 """Physical Kingston OpenQASM. The file contains no logical qubit declaration."""
 from fractions import Fraction
+import json
 import math
 import re
 
 from .artifacts import Codec, radians
-from .core import Error, instruction, kernel, width
+from .core import Error, instruction, width
 from .native import require_checked
 from .profiles import UnknownCapability, inspect, profile
 from .qir import slots
-from .routing import check_control
+from .routing import check_control, control_graph
 
 MEM = "llvqm_mem"
 OUT = "llvqm_out"
@@ -22,16 +23,20 @@ def _layout(ir):
         raise UnknownCapability("physical readback supports up to one million result slots")
     if len(exits) == 1:
         order, = exits
-        if sorted(order) == list(range(count)):
-            return OUT, {q: i for i, q in enumerate(order)}, 0
+        public = set(order)
+        if len(public) == len(order) and all(0 <= slot < count for slot in public):
+            private = [i for i in range(count) if i not in public]
+            return OUT, {slot: i for i, slot in enumerate([*private, *order])}, len(private)
     return MEM, {i: i for i in range(count)}, count
 
 
 def readout(program):
     """Mapping for raw measurements, including repeated and constant output bits."""
     ir = program["flow"]
-    name, addresses, _ = _layout(ir)
-    return dict(register=name if addresses else None, slots=[addresses[i] for i in range(len(addresses))],
+    name, addresses, count = _layout(ir)
+    registers = ([MEM] if count else []) + ([OUT] if name == OUT and width(ir) else [])
+    return dict(register=registers[0] if len(registers) == 1 else None, registers=registers,
+                slots=[addresses[i] for i in range(len(addresses))],
                 exits=[dict(block=i, output=b["output"]) for i, b in enumerate(ir["blocks"])
                        if b["test"] == -1])
 
@@ -52,6 +57,19 @@ def logical_bits(program, raw):
     raise Error("unterminated Kingston readout graph")
 
 
+def qiskit_bits(program, key):
+    """Decode a Qiskit counts key with high indices and the last register first."""
+    name, _, count = _layout(program["flow"])
+    bits = width(program["flow"])
+    sizes = ([bits] if bits else []) + ([count] if count else [])
+    parts = key.split(" ") if isinstance(key, str) and key else []
+    if (not isinstance(key, str) or list(map(len, parts)) != sizes
+            or any(set(word) - set("01") for word in parts)):
+        raise Error("invalid Kingston Qiskit counts key")
+    raw = "".join(parts)[::-1]
+    return logical_bits(program, raw if name == OUT else raw[:count])
+
+
 def write(program):
     ir = program["flow"]
     view = check_control(ir, profile("kingston"))
@@ -62,10 +80,14 @@ def write(program):
     if width(ir):
         lines.append(f"bit[{width(ir)}] {OUT};")
 
+    def bit(slot):
+        i = addresses[slot]
+        return f"{MEM}[{i}]" if i < count else f"{OUT}[{i-count}]"
+
     def emit(nodes, pad):
         for node in nodes:
             if "block" not in node:
-                lines.append(pad + f'if ({name}[{addresses[node["slot"]]}] == 1) {{')
+                lines.append(pad + f'if ({bit(node["slot"])}) {{')
                 emit(node["one"], pad + "  ")
                 lines.append(pad + "} else {")
                 emit(node["zero"], pad + "  ")
@@ -75,7 +97,7 @@ def write(program):
             for op in b["ops"]:
                 wires = ", ".join(f"${w}" for w in op["wires"])
                 if op["name"] == "measure":
-                    stmt = f'{name}[{addresses[op["slot"]]}] = measure {wires}'
+                    stmt = f'{bit(op["slot"])} = measure {wires}'
                 else:
                     params = ", ".join(repr(radians(t)) for t in op["angles"])
                     stmt = op["name"] + (f"({params})" if params else "") + f" {wires}"
@@ -89,14 +111,38 @@ def write(program):
     return ("\n".join(lines) + "\n").encode()
 
 
+class _Tape:
+    """Intern instructions in successor-first order, visiting the true arm first.
+
+    Equal tails have the same reference, regardless of how the file factored
+    them. Compare full node contents and edges, without enumerating paths.
+    """
+    def __init__(self):
+        self.nodes = []
+        self.ids = {}
+
+    def add(self, op):
+        key = json.dumps(op, sort_keys=True)
+        if key not in self.ids:
+            self.ids[key] = len(self.nodes)
+            self.nodes.append(op)
+        return self.ids[key]
+
+    def body(self, entry):
+        if any("equals" in op for op in self.nodes):
+            return dict(entry=entry, nodes=self.nodes)
+        # Keep the linear readback format for straight-line programs.
+        return [{k: v for k, v in op.items() if k != "next"} for op in reversed(self.nodes)]
+
+
 def expected(program, rounding):
-    # Read the raw Lean tree independently of the writer's suffix factoring.
+    # Read the Lean graph independently of the writer's scheduling decisions.
     data = profile("kingston")
     if program["revision"] != data["revision"] or program["angleUnit"] != "radian":
         raise UnknownCapability("unexpected Kingston profile revision or angle unit")
     ir = program["flow"]
     register, addresses, count = _layout(ir)
-    tree = kernel(ir, "structure")
+    graph = control_graph(ir)
     blocks = []
     for b in ir["blocks"]:
         body = []
@@ -108,23 +154,21 @@ def expected(program, rounding):
             body.extend(dict(store=i, value=v) for i, v in enumerate(b["output"]))
         blocks.append(body)
 
-    def sequence(t):
-        ops = []
-        while True:
-            kind, item = next(iter(t.items()))
-            ops.extend(blocks[item["block"]])
-            if kind == "done":
-                return ops
-            if kind == "next":
-                t = item["tail"]
-                continue
-            if kind != "branch":
-                raise Error("incomplete control tree")
-            ops.append(dict(slot=addresses[item["slot"]], equals=1,
-                            one=sequence(item["one"]), zero=sequence(item["zero"])))
-            return ops
+    tape = _Tape()
+    entries = []
+    for node in graph:
+        if node["test"] == -1:
+            tail = -1
+        elif node["test"] == -2:
+            tail = entries[node["one"]]
+        else:
+            tail = tape.add(dict(slot=addresses[node["test"]], equals=1,
+                                 one=entries[node["one"]], zero=entries[node["zero"]]))
+        for op in reversed(blocks[node["block"]]):
+            tail = tape.add(dict(op, next=tail))
+        entries.append(tail)
 
-    return dict(memory=count, output=width(ir), body=sequence(tree))
+    return dict(memory=count, output=width(ir), body=tape.body(entries[-1]))
 
 
 def _decode(data):
@@ -186,7 +230,13 @@ def _decode(data):
             raise Error("expected a finite binary64 radian literal")
         return sign * expr.value
 
-    reg = MEM if MEM in sizes else OUT
+    def address(expr):
+        base = expr.name if isinstance(expr, a.IndexedIdentifier) else getattr(expr, "collection", None)
+        if not isinstance(base, a.Identifier) or base.name not in sizes:
+            raise Error("expected a declared classical bit")
+        offset = sizes.get(MEM, 0) if base.name == OUT else 0
+        return offset + index(expr, base.name)
+
     rows = []
 
     def record(s, op, depth):
@@ -205,17 +255,14 @@ def _decode(data):
                 if depth:
                     raise Error("nested conditional on Kingston")
                 cond = s.condition
-                if not isinstance(cond, a.BinaryExpression) or cond.op.name != "==":
-                    raise Error("unexpected conditional expression")
-                slot = index(cond.lhs, reg)
-                bit = literal(cond.rhs)
-                if bit not in (0, 1) or slot not in known:
+                slot = address(cond)
+                if slot not in known:
                     raise Error("invalid or uninitialized condition bit")
                 record(s, instruction("if_else"), depth)
                 left, lbits = visit(s.if_block, known.copy(), depth+1)
                 right, rbits = visit(s.else_block, known.copy(), depth+1)
                 known = lbits & rbits
-                body.append(dict(slot=slot, equals=bit, one=left, zero=right))
+                body.append(dict(slot=slot, equals=1, one=left, zero=right))
                 continue
             if isinstance(s, a.ClassicalAssignment):
                 if s.op.name != "=":
@@ -230,10 +277,11 @@ def _decode(data):
                     value = index(s.rvalue, MEM)
                     if value not in known:
                         raise Error("uninitialized output bit")
+                record(s, instruction("store"), depth)
                 body.append(dict(store=i, value=value))
                 continue
             if isinstance(s, a.QuantumMeasurementStatement):
-                target = index(s.target, reg)
+                target = address(s.target)
                 known.add(target)
                 op = instruction("measure", wire(s.measure.qubit), slot=target)
             elif isinstance(s, a.QuantumBarrier):
@@ -256,26 +304,19 @@ def _decode(data):
 
 def read(data):
     doc, _ = _decode(data)
-    # Distribute the suffix over both arms. Count work before expanding
-    # unrelated sequential conditions in a modified artifact.
-    visits = 0
+    tape = _Tape()
 
-    def expand(nodes):
-        nonlocal visits
-        result = []
-        for i, item in enumerate(nodes):
-            visits += 1
-            if visits > 1_000_000:
-                raise UnknownCapability("physical readback expansion exceeds one million operations")
+    def sequence(nodes, tail):
+        for item in reversed(nodes):
             if "equals" in item:
-                tail = nodes[i+1:]
-                result.append(dict(item, one=expand(item["one"] + tail),
-                                   zero=expand(item["zero"] + tail)))
-                break
-            result.append(item)
-        return result
+                one = sequence(item["one"], tail)
+                zero = sequence(item["zero"], tail)
+                tail = tape.add(dict(item, one=one, zero=zero))
+            else:
+                tail = tape.add(dict(item, next=tail))
+        return tail
 
-    doc["body"] = expand(doc["body"])
+    doc["body"] = tape.body(sequence(doc["body"], -1))
     return doc
 
 

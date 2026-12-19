@@ -51,23 +51,35 @@ readback remain outside this theorem.
 ## Physical OpenQASM 3.0
 
 The Kingston codec writes physical operands such as `$3`, bound binary64
-radians and private bit addresses. If every exit returns the same permutation
-of the measured bits, it measures directly into `llvqm_out` in public order.
-For duplicates, constants or differing returns it keeps the measurements
-in `llvqm_mem` and writes each exit's projection as explicit bit assignments.
-Use `kingston.logical_bits(program, raw)` to apply this projection to raw
-measurements in ascending classical address order. IBM's [classical control
-documentation](https://quantum.cloud.ibm.com/docs/en/qiskit/classical-feedforward-and-control-flow)
-describes the limits of classical stores. The decoding rule uses the measured
-register, without assuming that temporary stores appear in device results.
+radians and indexed classical bits. Each condition uses `if (reg[i])`.
+The pinned Qiskit importer and [IBM Quantum Composer](https://quantum.cloud.ibm.com/composer)
+both loaded the two-qubit feedback example with this spelling. Composer
+rejected a comparison between one bit and the integer `1`.
 
-The writer can factor a shared suffix. The reader parses actual OpenQASM
-statements using the OpenQASM 3 AST, distributes continuations over both
-arms and compares them to the unfactored tree returned by Lean. The ISA
-checker sees the actual nesting in the file before expansion. Editing a
-condition, measurement destination, operand, angle, assignment or gate
-fails verification. The [pinned profile](../profiles/README.md) records
-the physical constraints covered. This path does not test job limits,
+When every exit returns the same distinct measurement IDs, Kingston
+measures those results directly into `llvqm_out` in public order. Any
+remaining measurements go into `llvqm_mem`. For duplicate bits, constants
+or differing exits, the writer needs classical output assignments. The
+reader checks their operands, values and locations. The pinned ISA does
+not establish support for these assignments, so the build reports them
+as `unverified` and withholds the file.
+
+Use `kingston.logical_bits(program, raw)` for ascending classical indices,
+private register first when both are measured. For a Qiskit counts key use
+`kingston.qiskit_bits(program, key)`. It checks the register widths and
+reverses register and bit order before applying the exit projection.
+For example, Qiskit's `"01"` on a single identity-ordered two-bit register
+decodes to `"10"`.
+
+The Lean kernel shares specialized control-flow nodes. Each test retains
+previous outcomes only while a later instruction could test them. The
+writer ends each pair of arms at their nearest common continuation.
+The reader independently reconstructs instruction edges from the OpenQASM
+AST and compares them with the kernel graph, including both branch targets.
+This keeps sequential feedback linear. Specialization and structured
+output each allow 100,000 block visits. Exceeding either limit gives an
+unverified result. The ISA checker sees the actual nesting in the file.
+The [pinned profile](../profiles/README.md) records the physical constraints covered. This path does not test job limits,
 live calibration or the availability of an IBM account.
 
 ## IonQ Forte

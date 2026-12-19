@@ -128,6 +128,7 @@ inductive Physical where
   | call (offset : Nat) (name : String) (angles : List IR.Angle) (qubits : List Nat)
   | barrier (offset : Nat) (qubits : List Nat)
   | branch (offset : Nat) (onTrue onFalse : List Physical)
+  | store (offset : Nat)
   deriving Inhabited
 
 inductive Severity where
@@ -257,6 +258,9 @@ private partial def checkAll (isa : ISA) (lineOf : Nat → Nat) :
     let report := match statement with
       | .barrier offset qubits =>
         (checkQubits isa qubits).foldl (add · offset ("barrier " ++ operandText qubits) .violation) report
+      | .store offset =>
+        add { report with instructions := report.instructions + 1 } offset "store" .unverified
+          "classical output assignment is outside the pinned ISA"
       | .branch offset onTrue onFalse =>
         let report := { report with instructions := report.instructions + 1 }
         let report := if isa.natives.any (·.name == "if_else") then report
@@ -300,7 +304,12 @@ def inspect (target : Lean.Json) (rows : List Row) : Except String Lean.Json := 
   let calls ← rows.mapM fun row => do
     let op := row.op
     if op.name == "barrier" then return Physical.barrier row.line op.wires
-    if op.name == "if_else" then return Physical.branch row.line [] []
+    if op.name == "store" && op.angles.isEmpty && op.wires.isEmpty then
+      return Physical.store row.line
+    if op.name == "if_else" then
+      unless op.angles.isEmpty && op.wires.isEmpty do
+        throw s!"line {row.line}: if_else is reserved for branch rows"
+      return Physical.branch row.line [] []
     return Physical.call row.line op.name (← op.angles.mapM readAngle) op.wires
   let mut r := checkAll isa id calls {isa := isa.name}
   for row in rows do

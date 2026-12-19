@@ -104,29 +104,53 @@ def route(ir, profile, labels, **options):
     return dict(**result, hints=hints)
 
 
+def control_graph(ir):
+    """Obtain the compact specialized DAG, in successor-first order."""
+    try:
+        return kernel(ir, "structure")
+    except Error as exc:
+        if "structured branch view exceeds" in str(exc):
+            raise UnknownCapability(str(exc)) from exc
+        raise
+
+
 def schedule(ir):
-    """Use Lean's path specialization. Emit a common suffix once at each join."""
-    def visit(tree):
+    """End each pair of arms at its nearest common postdominator."""
+    graph = control_graph(ir)
+    # All edges go to smaller indices. The already computed postdominators
+    # form a tree rooted at the virtual exit (-1), even for multiple returns.
+    parent = []
+    for node in graph:
+        if node["test"] == -1:
+            parent.append(-1)
+            continue
+        a, b = node["one"], node["zero"]
+        while a != b:
+            if a > b:
+                a = parent[a]
+            else:
+                b = parent[b]
+        parent.append(a)
+
+    left = 100_000
+
+    def visit(i, stop):
+        nonlocal left
         nodes = []
-        while True:
-            kind, value = next(iter(tree.items()))
-            nodes.append(dict(block=value["block"]))
-            if kind == "done":
-                return nodes
-            if kind == "next":
-                tree = value["tail"]
-                continue
-            if kind != "branch":
-                raise Error("incomplete control-flow tree")
-            left = visit(value["one"])
-            right = visit(value["zero"])
-            tail = []
-            while left and right and left[-1] == right[-1]:
-                tail.append(left.pop())
-                right.pop()
-            nodes.append(dict(slot=value["slot"], one=left, zero=right))
-            return nodes + tail[::-1]
-    return visit(kernel(ir, "structure"))
+        while i != stop:
+            left -= 1
+            if left < 0:
+                raise UnknownCapability("structured output exceeds 100000 block visits")
+            node = graph[i]
+            nodes.append(dict(block=node["block"]))
+            join = parent[i]
+            if node["test"] >= 0:
+                nodes.append(dict(slot=node["test"], one=visit(node["one"], join),
+                                  zero=visit(node["zero"], join)))
+            i = join
+        return nodes
+
+    return visit(len(graph)-1, -1)
 
 
 def check_control(ir, profile, lines=None):

@@ -45,6 +45,22 @@ class Contracts(unittest.TestCase):
 
 
 class IBM(unittest.TestCase):
+    def test_classical_addresses_and_definitions(self):
+        target = isa(profile("kingston"))
+        prefix = 'OPENQASM 3.0; include "stdgates.inc"; bit[1] c; '
+        good = prefix + 'c[0] = measure $0; if (c[0]) { x $1; }'
+        self.assertEqual(check_physical(good, target)["status"], 0)
+        for bad in (good.replace("if (c[0])", "if (c[1])"),
+                    good.replace("c[0] =", "c[7] ="),
+                    good.replace("c[0] =", "foo[0] ="),
+                    prefix + "if (c[0]) { x $1; }",
+                    prefix + "gate cz a,b { x a; } cz $0, $1;",
+                    prefix + "if_else $0;", prefix + "if_else(pi) $5, $99999;"):
+            with self.subTest(bad=bad), self.assertRaises(Error):
+                check_physical(bad, target)
+        with self.assertRaisesRegex(Error, "reserved"):
+            inspect(profile("kingston"), [row("if_else", 0)], "radian")
+
     def test_physical(self):
         source = (FIXTURES / "kingston.qasm").read_text()
         data = profile("kingston")
