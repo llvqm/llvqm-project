@@ -3,7 +3,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
-from .core import KERNEL, PASSES, Error, digest, inverse_rule, invoke, load, replay, trace
+from .core import KERNEL, Error, digest, inverse_rule, invoke, load, replay, trace
 
 
 def validate_rule(candidate):
@@ -25,7 +25,7 @@ def mine(circuits):
         yield dict(window=[[a, list(x)], [b, list(y)]], occurrences=count, registered=registered)
 
 
-def rewrite(circuits, passes=PASSES):
+def rewrite(circuits, passes=None):
     items = []
     for ir in circuits:
         new, rows = trace(ir, passes)

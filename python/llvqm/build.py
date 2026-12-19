@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, PASSES, digest, kernel, load, replay, samples_for, trace, trace_steps
+from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
 from .native import lower
 from .profiles import DEVICES, profile
@@ -53,13 +53,14 @@ def _optimize(ir, timings):
     from .debug import _explain, _origins
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, {})
-    for current, record in trace_steps(ir, PASSES, timings=timings):
+    passes = default_passes(ir)
+    for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _explain(optimized, current, record["pass"], origins)
         records.append(record)
         rewrites.extend(edits)
         optimized = current
     compare(optimized, replay(ir, records))
-    return dict(before=metrics(ir), after=metrics(optimized), passes=list(PASSES), trace=records,
+    return dict(before=metrics(ir), after=metrics(optimized), passes=passes, trace=records,
                 replay="checked", rewrites=rewrites, result=digest(optimized)), optimized
 
 

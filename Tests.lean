@@ -219,7 +219,20 @@ private def testFamily : IO Unit := do
       family := {body := fun _ _ _ _ => do f (← qubit)} }
     requireTest (!(measured.coherent req).compile.isOk) "coherent family contains observation"
 
+private def testPassLaws : IO Unit := do
+  let x : Op := ⟨"x", [0], [], 0⟩
+  let m : Op := ⟨"measure", [0], [], 0⟩
+  let p ← IO.ofExcept (Flow.validate {
+    qubits := 1, registers := [⟨"bit",1⟩], coefficients := {name := some "bare"}
+    blocks := #[{ops := [x,x,m], output := [0]}] })
+  requireTest (!p.defaultPasses.contains "h" && p.defaultPasses.contains "x")
+    "missing law was selected"
+  requireTest (!(p.optimize ["ch"]).isOk) "CH needs the H law"
+  let q ← IO.ofExcept p.optimize
+  requireTest (q.flow.blocks == #[{ops := [m], output := [0]}]) "X cancellation or readout"
+
 def main : IO Unit := do
+  testPassLaws
   testFamily
   testGateSupport
   testTransport

@@ -57,11 +57,11 @@ private theorem z_sq : (Exact.z : Exact.Mat R) * Exact.z = 1 := by
   ext i j
   cases i <;> cases j <;> simp [Exact.z, Exact.twoByTwo, Matrix.mul_apply]
 
-private theorem h_sq (d : Scalars R) (law : HadamardLaw d.h) :
+private theorem h_sq (d : Scalars R) (law : 2*d.h*d.h = 1) :
     Exact.h d.h * Exact.h d.h = 1 := by
   ext i j
   cases i <;> cases j <;> simp [Exact.h, Exact.twoByTwo, Matrix.mul_apply] <;>
-    linear_combination law.norm
+    linear_combination law
 
 private theorem y_sq (d : Scalars R) :
     let m := Exact.turn d (piAngle (1/2)) * Exact.x * Exact.turn d (piAngle (-1/2))
@@ -89,9 +89,9 @@ private theorem swap_sq (width : ℕ) (controls : List ℕ) (a b : ℕ) :
     Matrix.one_mul, Matrix.mul_assoc, ← Matrix.mul_assoc y, yy, Matrix.one_mul, xx]
 
 set_option maxHeartbeats 800000 in
-/-- Exact operator equality for every pair admitted by the executable checker. -/
-theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
-    (x y : Call) (ok : Inverse x y) :
+/-- Only H and CH cancellation use the normalization equation. -/
+theorem inverse_using (d : Scalars R) (width : ℕ) (x y : Call) (ok : Inverse x y)
+    (law : x.gate = .h ∨ x.gate = .ch → 2*d.h*d.h = 1) :
     Exact.denote d width y * Exact.denote d width x = 1 := by
   rcases x with ⟨g,args,qs⟩
   rcases y with ⟨k,bs,rs⟩
@@ -99,8 +99,9 @@ theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
   rcases ok with ⟨gates,rfl⟩|⟨rfl,rfl,len,rfl⟩
   · rcases gates with ⟨rfl, tag⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩
     · rcases tag with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;>
-        simp only [Exact.denote, Exact.gate, Exact.wire_mul, x_sq, y_sq d, z_sq, h_sq d law,
-          Exact.wire_one, swap_sq]
+        simp only [Exact.denote, Exact.gate, Exact.wire_mul, x_sq, y_sq d, z_sq,
+          Exact.wire_one, swap_sq] <;>
+          rw [h_sq d (law (by simp)), Exact.wire_one]
     all_goals
       simp only [Exact.denote, Exact.gate, Exact.wire_mul]
       rw [turn_inv, Exact.wire_one]
@@ -108,6 +109,57 @@ theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
   · obtain ⟨a,b,rfl⟩ := List.length_eq_two.mp len
     change Exact.swap (R := R) width [] b a * Exact.swap width [] a b = 1
     rw [Exact.Kingston.swap_comm, swap_sq]
+
+theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
+    (x y : Call) (ok : Inverse x y) :
+    Exact.denote d width y * Exact.denote d width x = 1 :=
+  inverse_using d width x y ok fun _ => law.norm
+
+/-- Every selected rule receives just its operator hypothesis. Phase
+    multiplication is already part of Scalars. -/
+def PassLaws (d : Scalars R) (passes : List String) : Prop :=
+  ∀ name ∈ passes, requirement name = some .hadamard → 2*d.h*d.h = 1
+
+theorem selected_laws (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) (m : IR.Program)
+    (coeff : p.flow.coefficients.model = .ok m) (declared : m.theory.isSome)
+    (a : Assignment m R) : PassLaws a.data passes := by
+  intro name hn h
+  have selected := Optimize.selected p q passes ok hn
+  simp [Checked.defaultPasses, coeff, available, h, Option.isNone_iff_eq_none,
+    Option.isSome_iff_ne_none.mp declared] at selected
+  exact (show HadamardLaw a.data.h from a.support selected.2).norm
+
+private theorem call_name (ps : List String) (op : Op) (x : Call)
+    (ok : op.asCall ps = .ok x) : x.gate.name = op.name := by
+  unfold Op.asCall at ok
+  split at ok
+  · rename_i g hg
+    split at ok
+    · cases args : op.angles.mapM (parseAngle ps) with
+      | error e => rw [args] at ok; contradiction
+      | ok as =>
+        rw [args] at ok
+        cases ok
+        unfold findGate at hg
+        have name := List.find?_some hg
+        exact eq_of_beq name
+    · contradiction
+  · contradiction
+
+private theorem pair_law (d : Scalars R) (ps names : List String) (law : PassLaws d names)
+    (x y : Op) (ok : cancellable names x y = true) (a b : Call)
+    (ha : x.asCall ps = .ok a) (hb : y.asCall ps = .ok b) (inv : Inverse a b)
+    (uses : a.gate = .h ∨ a.gate = .ch) : 2*d.h*d.h = 1 := by
+  have same : b.gate = a.gate := by unfold Inverse SameInverse at inv; grind
+  have left := call_name ps x a ha
+  have right := call_name ps y b hb
+  simp only [cancellable, Bool.and_eq_true, Bool.or_eq_true, List.contains_iff_mem] at ok
+  have hn : a.gate.name ∈ names := by
+    rcases ok.1.1.1 with h|h
+    · exact left.symm ▸ h
+    · rw [← same, right]; exact h
+  exact law _ hn (by rcases uses with h|h <;> rw [h] <;> decide)
 end
 
 private theorem empty_acts (θ : String → ℝ) (ps : List String) :
@@ -149,8 +201,7 @@ theorem cancel_preserves_walk (θ : String → ℝ) (passes : List String) (g : 
 /-- Lift the algebra of adjacent rewrites to every actual block of a checked result. -/
 theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (eval : σ → Op → σ)
-    (undo : ∀ (names : List String) (x y : Op), cancellable names x y = true →
-      ∀ s, eval (eval s x) y = s)
+    (undo : ∀ names, names ⊆ passes → Cancels eval names)
     (join : ∀ (x y z : Op), Joined p.flow.params x y z → ∀ s, eval (eval s x) y = eval s z)
     (identity : ∀ x, zeroRz p.flow.params x = true → ∀ s, eval s x = s)
     (i : ℕ) :
@@ -175,7 +226,8 @@ theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
       rw [hv] at h
       have hb : some {a with ops} = q.flow.blocks[i]? := Except.ok.inj h
       rw [← hb]
-      exact ⟨rfl,rfl,rfl,rfl, pipeline_preserves eval p.flow.params undo join identity passes [] a.ops ops hv⟩
+      exact ⟨rfl,rfl,rfl,rfl, pipeline_preserves eval p.flow.params join identity passes []
+        a.ops ops (by simpa using undo) hv⟩
 
 private theorem rz_product {R : Type} [CommRing R] [StarRing R] (d : Scalars R)
     (width q : ℕ) (a b : Angle) :
@@ -245,7 +297,7 @@ theorem optimize_preserves_walk (p q : Checked) (passes : List String)
   induction fuel generalizing i path with
   | zero => rfl
   | succ fuel ih =>
-    obtain ⟨test,one,zero,out,eq⟩ := optimized_block p q passes ok eval undo
+    obtain ⟨test,one,zero,out,eq⟩ := optimized_block p q passes ok eval (fun ns _ => undo ns)
       (joined_paths θ p.flow.params) (zero_paths θ p.flow.params) i
     rw [walk, walk]
     simp only [params, test, one, zero, out, ih, code]
@@ -267,12 +319,12 @@ def segment (d : Scalars R) (ps : List String) (s : Segments R n) (x : Op) : Seg
     | .ok c => (Exact.denote d n c * s.1, s.2)
     | .error _ => s
 
-private theorem inverse_segment (d : Scalars R) (law : HadamardLaw d.h) (ps names : List String)
+private theorem inverse_segment (d : Scalars R) (ps names : List String) (law : PassLaws d names)
     (x y : Op) (ok : cancellable names x y = true) (s : Segments R n) :
     segment d ps (segment d ps s x) y = s := by
   obtain ⟨oa,ob,a,b,ha,hb,inverse⟩ := cancel_calls ps names x y ok
   simp [segment, oa.1, oa.2.1, oa.2.2, ob.1, ob.2.1, ob.2.2, ha, hb, ← Matrix.mul_assoc,
-    inverse_product d law n a b inverse]
+    inverse_using d n a b inverse (pair_law d ps names law x y ok a b ha hb inverse)]
 
 private theorem zero_segment (d : Scalars R) (ps : List String) (x : Op)
     (ok : zeroRz ps x = true) (s : Segments R n) : segment d ps s x = s := by
@@ -285,15 +337,65 @@ private theorem join_segment (d : Scalars R) (ps : List String)
   obtain ⟨w,a,b,hx,hy,hz⟩ := ok
   simp [segment, hx.1, hy.1, hz.1, hx.2, hy.2, hz.2, ← Matrix.mul_assoc, rz_product]
 
-theorem optimize_preserves_segments (p q : Checked) (passes : List String)
-    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : HadamardLaw d.h)
+theorem optimize_using (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : PassLaws d passes)
     (i : ℕ) (s : Segments R n) :
     (q.flow.blocks[i]?.getD {}).ops.foldl (segment d q.flow.params) s =
       (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) s := by
   rw [(successful p q passes ok).2.2.2.1]
   exact (optimized_block p q passes ok (segment d p.flow.params)
-    (inverse_segment d law p.flow.params) (join_segment d p.flow.params)
+    (fun ns sub => inverse_segment d p.flow.params ns (fun name hn => law name (sub hn)))
+    (join_segment d p.flow.params)
     (zero_segment d p.flow.params) i).2.2.2.2 s
+
+theorem optimize_declared (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) (m : IR.Program)
+    (coeff : p.flow.coefficients.model = .ok m) (declared : m.theory.isSome)
+    (a : Assignment m R) (i : ℕ) (s : Segments R n) :
+    (q.flow.blocks[i]?.getD {}).ops.foldl (segment a.data q.flow.params) s =
+      (p.flow.blocks[i]?.getD {}).ops.foldl (segment a.data p.flow.params) s :=
+  optimize_using p q passes ok a.data (selected_laws p q passes ok m coeff declared a) i s
+
+theorem optimize_preserves_segments (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : HadamardLaw d.h)
+    (i : ℕ) (s : Segments R n) :
+    (q.flow.blocks[i]?.getD {}).ops.foldl (segment d q.flow.params) s =
+      (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) s :=
+  optimize_using p q passes ok d (fun _ _ _ => law.norm) i s
 end
 
 end LLVQM.Dynamic
+
+namespace LLVQM.IR.Rule
+
+def cancelH : Rule where
+  name := "cancel-h"
+  wires := ["q"]
+  requires := [.hadamard]
+  lhs := [⟨.h, [], [0]⟩, ⟨.h, [], [0]⟩]
+  rhs := []
+
+theorem cancelH_sound : cancelH.Sound := by
+  intro R _ _ d width wire angle
+  dsimp only
+  intro _ support _
+  have law : HadamardLaw d.h := support .hadamard (by exact List.mem_cons_self ..)
+  let call : Call := ⟨.h, [], [wire 0]⟩
+  change circuit d width [call,call] = circuit d width []
+  simp only [circuit, one_mul]
+  exact Dynamic.inverse_using d width call call
+    (by simp [call,Optimize.Inverse,Optimize.SameInverse]) (fun _ => law.norm)
+
+def certifiedCancelH : Certified := ⟨⟨cancelH, by decide⟩, cancelH_sound⟩
+
+theorem without_normalization :
+    let d : Scalars ℤ := ⟨trivialPhase ℤ,0,0⟩
+    Dynamic.PassLaws d ["x"] ∧ ¬ Dynamic.PassLaws d ["h"] := by
+  dsimp only
+  constructor
+  · simp [Dynamic.PassLaws, Optimize.requirement]
+  · intro bad
+    have eq : (2:ℤ)*0*0 = 1 := bad "h" (by simp) rfl
+    norm_num at eq
+
+end LLVQM.IR.Rule

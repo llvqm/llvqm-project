@@ -275,7 +275,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, or `qpy`. |
-| `opt` | The default order is `--passes x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
+| `opt` | The standard order is `--passes x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -353,6 +353,21 @@ obs, reward, stopped, truncated, info = env.step(env.actions.index("merge-rz"))
 The cost is the total gate count across all blocks, plus twice the number of gates acting on at least two qubits (`multi_qubit`), plus an upper bound on the depth of the longest path. The `two_qubit` field still counts exactly two wires. Within each block, LLVQM tracks time per wire. Barriers synchronize the affected wires. At a branch, the depth calculation uses the larger of the two successor depths.
 
 The reward is the drop in cost for that step. The `stop` action ends the episode. Exhausting the budget truncates it.
+Across a mixed corpus, action indices stay fixed. Use
+`env.action_space.sample(mask=np.asarray(info["action_mask"], dtype=np.int8))`
+with NumPy to sample available actions. An unavailable action consumes a step,
+leaves the circuit and trace unchanged, and returns zero reward with the pass
+name in `info["unavailable"]`.
+
+The kernel selects rules from the coefficient declaration. For a named
+model, `h` and `ch` require a normalized Hadamard witness. Its equation
+2h² = 1 suffices for cancellation. The `y`, `cy`, `s`, `t` and `merge-rz`
+rules use the phase character, supplied by `phase` or `cyclotomic`.
+The remaining rules use only ring operations. The checks for using a
+gate in the source still apply. For example, a T gate also requires
+the stated cyclotomic root. Requesting an unavailable pass explicitly
+fails even when there is no matching window. Use `p.defaultPasses` in Lean
+or `llvqm.kernel(ir, "passes")` in Python to see the available subset.
 
 Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. It adds adjacent Z rotations on each wire and drops exact zero angles, including symbolic sums that cancel. It retains a rotation of 2π because its global phase is −1. If a removal exposes another pair, the preceding cancellation group and rotation pass run again. Each retry appears in the trace.
 
@@ -367,4 +382,4 @@ python3 -m llvqm.corpus rewrite examples/rotations.llq --output /tmp/rewrites.js
 python3 -m llvqm.corpus replay examples/rotations.llq --record /tmp/rewrites.json
 ```
 
-The `mine` command counts adjacent instruction pairs within a block and preserves the order of control and target wires. The `validate-rule` command checks the structure, coefficient requirements, angles, and variable bindings of a proposed JSON rule. Neither mining nor structural validation establishes that a rewrite is sound. Only the four passes registered in the core can rewrite circuits.
+The `mine` command counts adjacent instruction pairs within a block and preserves the order of control and target wires. The `validate-rule` command checks the structure, coefficient requirements, angles, and variable bindings of a proposed JSON rule. Neither mining nor structural validation establishes that a rewrite is sound. Only passes registered in the core can rewrite circuits.

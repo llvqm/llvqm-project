@@ -166,7 +166,7 @@ def debug_command(argv):
     p.add_argument("--max-amplitudes", type=_natural, default=256)
     p.add_argument("--offset", type=_natural, default=0, help="first amplitude index")
     p.add_argument("--diff", action="store_true", help="compare every optimization stage")
-    p.add_argument("--passes", type=_passes, default=",".join(PASSES), help="comma-separated optimization passes")
+    p.add_argument("--passes", type=_passes, help="comma-separated optimization passes")
     p.add_argument("--jit", action="store_true", help="compare Lean and the local ORC path at each stage")
     p.add_argument("--against", type=Path, action="append", default=[],
                    help="append a comparison file after the chosen passes (repeatable)")
@@ -332,7 +332,7 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         if name in ("opt", "replay"):
             sub.add_argument("--trace", type=Path, required=name == "replay")
         if name == "opt":
-            sub.add_argument("--passes", type=_passes, default=",".join(PASSES),
+            sub.add_argument("--passes", type=_passes,
                              help="comma-separated passes from " + ", ".join(PASSES))
         if name in ("compile", "opt", "replay", "export"):
             sub.add_argument("--to", dest="dst", choices=FORMATS)

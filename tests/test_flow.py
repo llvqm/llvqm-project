@@ -37,6 +37,38 @@ class Core(unittest.TestCase):
         cls.rot = l.load(EX / "rotations.llq")
         cls.bell = l.load(EX / "bell.llq")
 
+    def test_pass_requirements(self):
+        measure = op("measure", 0)
+        ir = flow(1, [block([op("x", 0), op("x", 0), measure], [0])], 1)
+        ir["coefficients"]["name"] = "bare"
+        self.assertEqual(l.kernel(ir, "passes"), ["x", "cx", "ccx", "z", "cz", "swap", "cswap"])
+        direct = l.optimize(ir)
+        self.assertEqual(direct["blocks"], [block([measure], [0])])
+        self.assertEqual(direct, l.optimize(ir, ["x"]))
+        result, history = l.trace(ir)
+        self.assertEqual(result, direct)
+        self.assertEqual(l.replay(ir, history), direct)
+        self.assertNotIn("h", history[0]["pass"])
+        for name, feature in (("h", "hadamard"), ("ch", "hadamard"), ("merge-rz", "phase"),
+                              ("cy", "phase"), ("t", "phase")):
+            with self.assertRaisesRegex(l.Error, f"pass {name}.*{feature}"):
+                l.optimize(ir, ["x", name])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"c.llqir"
+            src.write_text(json.dumps(ir))
+            cmd = [ROOT/"bin/llvqm", "opt", src]
+            self.assertEqual(json.loads(subprocess.check_output(cmd)), direct)
+            failed = subprocess.run([*cmd, "--passes", "x,h"], capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("hadamard", failed.stderr)
+            self.assertFalse(failed.stdout)
+        ir["blocks"][0]["ops"] = [op("h", 0), op("h", 0), measure]
+        with self.assertRaisesRegex(l.Error, "missing .*hadamard"):
+            l.optimize(ir)
+        ir["coefficients"]["features"] = ["hadamard"]
+        self.assertEqual(l.optimize(ir, ["h"])["blocks"], direct["blocks"])
+        self.assertEqual(l.optimize(ir, ["x"]), ir)
+
     def test_finite_stages(self):
         def source(k, gate, angle):
             return f"""llq 1
@@ -694,6 +726,28 @@ class Interop(unittest.TestCase):
         env.reset()
         _, reward, _, _, _ = env.step(env.actions.index("ccx"))
         self.assertEqual(reward, 8)
+
+    def test_model_dependent_actions(self):
+        from llvqm.env import PassOrderEnv
+        ir = flow(1, [block([op("x", 0)] * 2)], 0)
+        ir["coefficients"]["name"] = "bare"
+        env = PassOrderEnv([ir, self.bell], budget=2)
+        h, x = (env.actions.index(p) for p in ("h", "x"))
+        _, info = env.reset(options={"index": 0})
+        self.assertEqual(info["action_mask"][h], 0)
+        self.assertEqual(info["action_mask"][x], 1)
+        self.assertEqual(info["action_mask"][-1], 1)
+        _, reward, stop, done, info = env.step(h)
+        self.assertEqual((reward, stop, done, info["unavailable"]), (0, False, False, "h"))
+        self.assertEqual(info["trace"], [])
+        self.assertEqual(env.ir, ir)
+        _, reward, _, done, info = env.step(x)
+        self.assertGreater(reward, 0)
+        self.assertTrue(done)
+        self.assertEqual(l.replay(ir, info["trace"]), env.ir)
+        _, info = env.reset(options={"index": 1})
+        self.assertEqual(info["action_mask"][h], 1)
+        self.assertNotIn("unavailable", env.step(h)[-1])
 
     def test_seeded_env(self):
         from llvqm.env import PassOrderEnv

@@ -4,12 +4,6 @@ import Lean.Data.Json
 
 namespace LLVQM.IR
 
-def Feature.name : Feature → String
-  | .hadamard => "hadamard"
-  | .phase => "phase"
-  | .cyclotomic => "cyclotomic"
-  | .half => "half"
-
 structure AngleEquality where
   lhs : Angle
   rhs : Angle

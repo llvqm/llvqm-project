@@ -2,7 +2,7 @@
 import gymnasium as gym
 import numpy as np
 
-from .core import kernel, trace, PASSES
+from .core import default_passes, kernel, trace, PASSES
 from .metrics import metrics
 
 
@@ -14,6 +14,7 @@ class PassOrderEnv(gym.Env):
         self.circuits = [kernel(ir) for ir in circuits]
         if not self.circuits or budget < 1:
             raise ValueError("positive budget and a nonempty corpus required")
+        self.enabled = [set(default_passes(ir)) | {"stop"} for ir in self.circuits]
         self.budget = budget
         self.action_space = gym.spaces.Discrete(len(self.actions))
         self.observation_space = gym.spaces.Box(0, np.inf, (len(self.fields)+1,), np.float64)
@@ -32,7 +33,8 @@ class PassOrderEnv(gym.Env):
         self.ir = self.circuits[self.index]
         self.history = []
         self.remaining = self.budget
-        return self.observe(), {"index": self.index}
+        self.mask = tuple(int(a in self.enabled[self.index]) for a in self.actions)
+        return self.observe(), {"index": self.index, "action_mask": self.mask}
 
     def step(self, action):
         if not self.action_space.contains(action) or self.remaining == 0:
@@ -40,12 +42,16 @@ class PassOrderEnv(gym.Env):
         name = self.actions[action]
         before = metrics(self.ir)["cost"]
         stop = name == "stop"
+        enabled = self.mask[action]
         if stop:
             self.remaining = 0
         else:
-            self.ir, rows = trace(self.ir, [name])
-            self.history.extend(rows)
+            if enabled:
+                self.ir, rows = trace(self.ir, [name])
+                self.history.extend(rows)
             self.remaining -= 1
         reward = float(before - metrics(self.ir)["cost"])
-        info = {"index": self.index, "trace": list(self.history)}
+        info = {"index": self.index, "trace": list(self.history), "action_mask": self.mask}
+        if not enabled:
+            info["unavailable"] = name
         return self.observe(), reward, stop, self.remaining == 0 and not stop, info

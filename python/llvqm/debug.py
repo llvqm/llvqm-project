@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from .build import _input
-from .core import PASSES, Error, digest, inverse_rule, kernel, samples_for
+from .core import Error, digest, inverse_rule, kernel, samples_for
 
 KINDS = ("gate", "barrier", "measure", "reset", "branch", "jump", "return")
 
@@ -116,7 +116,7 @@ class Debugger:
                 return self.seek(row["index"])
         raise Error("no matching breakpoint on this execution path")
 
-    def compare(self, *, passes=PASSES, stages=(), jit=False):
+    def compare(self, *, passes=None, stages=(), jit=False):
         """Compare adjacent stages and optionally the ORC path at each stage."""
         return _compare(self, passes, stages, jit)
 

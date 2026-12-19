@@ -136,7 +136,10 @@ run_cmd do
     ``IR.FiniteStage.admit_turn, ``IR.FiniteStage.admit_rz,
     ``IR.FiniteStage.Instruction.standard_run, ``IR.FiniteStage.Instruction.map_gate,
     ``IR.FiniteStage.Instruction.map_circuit, ``IR.FiniteStage.map_weight,
-    ``IR.FiniteStage.family, ``IR.FiniteStage.realizations]
+    ``IR.FiniteStage.family, ``IR.FiniteStage.realizations,
+    ``Optimize.selected, ``Dynamic.inverse_using, ``Dynamic.selected_laws,
+    ``Dynamic.optimize_using, ``Dynamic.optimize_declared,
+    ``IR.Rule.cancelH_sound, ``IR.Rule.without_normalization]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do

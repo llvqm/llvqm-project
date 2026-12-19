@@ -6,7 +6,7 @@ import random
 
 from . import h2, ionq, kingston
 from .artifacts import Verified, compare
-from .core import Error, LocalLimit, PASSES, ToolUnavailable, VERSION, digest, kernel, replay, trace
+from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
 from .metrics import metrics
 from .native import THEOREM, lower
 from .profiles import UnknownCapability, profile, require
@@ -160,7 +160,9 @@ def proposals(ir, data, budget, seed):
     first = list(range(ir["qubits"]))
     graph = _interaction_graph(ir, data)
     layout = _layout(ir, data, graph=graph)
-    orders = [list(PASSES), ["merge-rz", *PASSES], [*PASSES, *PASSES[:-1]], []]
+    passes = default_passes(ir)
+    rz = ["merge-rz"] if "merge-rz" in passes else []
+    orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()
 
     def attempts():

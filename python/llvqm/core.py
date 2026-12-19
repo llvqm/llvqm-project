@@ -65,7 +65,7 @@ def invoke(args, text="", env=None):
 
 
 def kernel(flow, action="check", **options):
-    options = {"passes": list(PASSES), "samples": [], "bindings": [], "maxQubits": 20, **options}
+    options = {"samples": [], "bindings": [], "maxQubits": 20, **options}
     request = json.dumps(dict(flow=flow, action=action, **options), allow_nan=False)
     try:
         return json.loads(invoke([KERNEL, "--kernel"], request))
@@ -170,8 +170,15 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def optimize(ir, passes=PASSES):
-    return kernel(ir, "opt", passes=list(passes))
+def default_passes(ir):
+    """Ask the kernel which rules the declared model supplies."""
+    if ir.get("coefficients", {}).get("name") is None:
+        return list(PASSES)
+    return kernel(ir, "passes")
+
+
+def optimize(ir, passes=None):
+    return kernel(ir, "opt", passes=None if passes is None else list(passes))
 
 
 def _stages(pipeline):
@@ -194,7 +201,7 @@ def _run_stages(ir, pipeline, timings):
         return result
 
     pending = []
-    for stage in _stages(pipeline):
+    for stage in _stages(default_passes(ir) if pipeline is None else pipeline):
         ir = run(ir, stage)
         yield stage, ir
         if stage != ["merge-rz"]:
@@ -233,7 +240,7 @@ def trace_steps(ir, pipeline, *, timings=None):
         ir = result
 
 
-def trace(ir, pipeline, *, timings=None):
+def trace(ir, pipeline=None, *, timings=None):
     records = []
     for ir, record in trace_steps(ir, pipeline, timings=timings):
         records.append(record)
