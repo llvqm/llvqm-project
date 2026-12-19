@@ -9,6 +9,10 @@ while [ -L "$script" ]; do
   esac
 done
 root=$(CDPATH= cd -P -- "$(dirname -- "$script")/.." && pwd)
+# Leave a relocated binary distribution free of Python bytecode caches.
+if [ -f "$root/BUNDLE.json" ]; then
+  export PYTHONDONTWRITEBYTECODE=1
+fi
 if [ -z "${LLVQM_PYTHON:-}" ] && [ -x "$root/.venv/bin/python" ]; then
   export LLVQM_PYTHON="$root/.venv/bin/python"
 fi

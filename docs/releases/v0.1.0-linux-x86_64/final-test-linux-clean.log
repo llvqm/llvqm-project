@@ -1,0 +1,7 @@
+da1f21fd01a64972109156e66b080e587403907adf5170ee3de037efc07c7135  llvqm-0.1.0-linux-x86_64.tar.gz
+llvqm-0.1.0-linux-x86_64.tar.gz: OK
+Python 3.12.16
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+llvqm 0.1.0
+OK: CLI and Python, bell=11 adaptive=111 order=10 optimized=11
+OK: relocated PATH launcher and no Lean or Lake on PATH

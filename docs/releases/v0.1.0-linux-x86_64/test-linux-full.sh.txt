@@ -1,0 +1,39 @@
+set -euo pipefail
+cd /release/assets
+sha256sum --check llvqm-0.1.0-linux-x86_64.tar.gz.sha256
+out=$(mktemp -d)
+mkdir -p "$out/new location"
+tar xzf llvqm-0.1.0-linux-x86_64.tar.gz -C "$out/new location"
+cd "$out/new location/llvqm-0.1.0-linux-x86_64"
+export PATH=/opt/toolchain/bin:/usr/local/bin:/usr/bin:/bin
+export LLVM_BIN=/usr/lib/llvm-18/bin
+export LEAN_NUM_THREADS=4 OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+unset LLVQM_PYTHON LLVQM_ROOT LEAN_PATH PYTHONPATH
+ln -s /opt/adapters .venv
+file .lake/build/bin/llvqm
+sha256sum .lake/build/bin/llvqm
+bin/llvqm --version
+test "$(bin/llvqm run examples/bell.llq --samples .25,.25)" = "11"
+test "$(bin/llvqm run examples/choose.llq --entry 'choose id' --samples .75)" = "00"
+echo "OK: Lean source and --entry from relocated precompiled modules"
+for case in bell adaptive order choose; do
+  bin/llvqm export "examples/$case.llq" -o "$out/$case.llqir"
+  cmp "examples/$case.llqir" "$out/$case.llqir"
+done
+echo "OK: four portable examples match fresh compilation"
+bin/llvqm build examples/bell.llqir --target all --jit --samples .25,.25 --report bell.html --json > bell.json
+bin/llvqm verify-build bell.json
+bin/llvqm verify-build bell.json --json
+PYTHONPATH=python .venv/bin/python - <<'PY'
+import json, llvqm
+from pathlib import Path
+r=json.loads(Path("bell.json").read_text())
+assert r["status"]==0 and set(r["files"])=={"kingston.qasm","forte.json","h2.bc"}
+assert r["execution"]["original"]["bits"]==[True,True] and r["execution"]["matches"]
+assert Path("bell.html").read_text()==llvqm.render_report(r)
+assert llvqm.recheck_build(r)["rechecked"]==3
+print("OK: verified offline report, CLI and Python readback for three devices")
+PY
+test "$(bin/llvqm run examples/adaptive.llqir --samples .25,.75,.25,.75 --jit)" = 111
+echo "OK: LLVM 18 JIT adaptive=111"
+echo "Full binary checks complete"

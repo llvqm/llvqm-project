@@ -1,0 +1,31 @@
+set -euo pipefail
+cd /assets
+sha256sum --check llvqm-0.1.0-linux-x86_64.tar.gz.sha256
+test "$(uname -m)" = "x86_64"
+test -z "$(command -v lean || true)"
+test -z "$(command -v lake || true)"
+python3 --version
+cat /etc/os-release | grep PRETTY_NAME
+mkdir -p /tmp/llvqm-check
+tar -xzf llvqm-0.1.0-linux-x86_64.tar.gz -C /tmp/llvqm-check
+cd /tmp/llvqm-check/llvqm-0.1.0-linux-x86_64
+test -x .lake/build/bin/llvqm
+test -x bin/llvqm
+test "$(bin/llvqm --version)" = "llvqm 0.1.0"
+bin/llvqm --version
+bin/llvqm verify examples/bell.llqir
+test "$(bin/llvqm run examples/bell.llqir --samples .25,.25)" = "11"
+test "$(bin/llvqm run examples/adaptive.llqir --samples .25,.75,.25,.75)" = "111"
+test "$(bin/llvqm run examples/order.llqir --samples .25,.25)" = "10"
+bin/llvqm opt examples/bell.llqir -o /tmp/optimized.llqir
+test "$(bin/llvqm run /tmp/optimized.llqir --samples .25,.25)" = "11"
+PYTHONPATH=python python3 - <<'PY'
+import llvqm
+assert llvqm.__version__ == '0.1.0'
+assert llvqm.run(llvqm.load('examples/bell.llqir'),[.25,.25])['bits']==[True,True]
+print("OK: CLI and Python, bell=11 adaptive=111 order=10 optimized=11")
+PY
+export PATH="$PWD/bin:$PATH"
+cd /tmp
+test "$(llvqm run optimized.llqir --samples .25,.25)" = "11"
+echo "OK: relocated PATH launcher and no Lean or Lake on PATH"

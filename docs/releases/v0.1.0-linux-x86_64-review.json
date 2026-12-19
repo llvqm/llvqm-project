@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "archive": "da1f21fd01a64972109156e66b080e587403907adf5170ee3de037efc07c7135",
+  "agent": "Codex",
+  "decision": "approve",
+  "reason": "Verified the x86_64 ELF, executable modes, checksums, 53 matching source files and startup instructions. Debian 12 ran the CLI and Python API without Lean or Lake. Ubuntu 24.04 loaded the compiled modules after relocation and reproduced all four portable examples."
+}

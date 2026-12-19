@@ -23,6 +23,9 @@ TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Tests.lean", "README.md"
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml"}
 FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
 REQUIRED = TOP | EXECUTABLES | {
+    "ci/linux_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md",
+    "ci/linux/libuv/LICENSE", "ci/linux/libuv/LICENSE-extra", "ci/linux/mimalloc/LICENSE",
+    "ci/linux/libuv/inet-license.txt", "ci/linux/libuv/tree-license.txt",
     INDEX, "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
     "python/requirements.txt", "python/requirements-h2.txt", "python/requirements-metrics.txt",
     "proofs/statement_hashes.py", "proofs/statements.json",
@@ -89,6 +92,18 @@ def _mode(name):
     return 0o755 if name in EXECUTABLES else 0o644
 
 
+def write_payload(dest, root, files, executables):
+    """Pack only the named byte strings with canonical ordering, modes and timestamps."""
+    with dest.open("wb") as out, gzip.GzipFile(
+            filename="", mode="wb", compresslevel=9, mtime=0, fileobj=out) as stream:
+        with tarfile.open(mode="w", fileobj=stream, format=tarfile.PAX_FORMAT) as tar:
+            for name, data in sorted(files.items()):
+                entry = tarfile.TarInfo(root+"/"+name)
+                entry.size = len(data)
+                entry.mode = 0o755 if name in executables else 0o644
+                tar.addfile(entry, io.BytesIO(data))
+
+
 def write(dest):
     files = source_files()
     if dest.suffixes[-2:] != [".tar", ".gz"]:
@@ -96,14 +111,7 @@ def write(dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp)/NAME
-        # The default compression level differs between Python releases.
-        with staged.open("wb") as out, gzip.GzipFile(
-                filename="", mode="wb", compresslevel=9, mtime=0, fileobj=out) as stream:
-            with tarfile.open(mode="w", fileobj=stream, format=tarfile.PAX_FORMAT) as tar:
-                for name, data in sorted(files.items()):
-                    entry = tarfile.TarInfo(ROOT+"/"+name)
-                    entry.size, entry.mode = len(data), _mode(name)
-                    tar.addfile(entry, io.BytesIO(data))
+        write_payload(staged, ROOT, files, EXECUTABLES)
         check(staged)
         staged.replace(dest)
     return sha(dest.read_bytes())
