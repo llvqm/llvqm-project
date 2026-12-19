@@ -151,26 +151,59 @@ def specialize (c : Flow) : Nat → Nat → Facts → Tree
         (specialize c fuel b.one ((b.test.toNat,true) :: facts))
         (specialize c fuel b.zero ((b.test.toNat,false) :: facts))
 
-/-- Charge only blocks reachable with these measurement facts. Propagate the
-unused budget from one arm to the other and stop on the first overflow.
-This runs before constructing any tree, leaving the proved specialization
-itself unchanged. -/
-private def budget (c : Flow) : Nat → Nat → Facts → Nat → Option Nat
-  | 0, _, _, _ | _, _, _, 0 => none
-  | fuel+1, i, known, left+1 => do
-    let b := c.blocks[i]?.getD {}
-    if b.test = -1 then return left
-    let facts := remaining known b.ops
-    match decideBranch known b with
-    | some j => budget c fuel j facts left
-    | none =>
-      let rest ← budget c fuel b.one ((b.test.toNat,true) :: facts) left
-      budget c fuel b.zero ((b.test.toNat,false) :: facts) rest
+/-- The same block references as Tree, with explicit edges to shared tails.
+    Successors have smaller indices. The last node is the entry. -/
+structure Node where
+  block : Nat
+  test : Int := -1
+  one : Nat := 0
+  zero : Nat := 0
+  deriving Inhabited, BEq, Hashable, ToJson
 
-def structured (p : Checked) : Result Tree := do
+private structure Builder where
+  nodes : Array Node := #[]
+  shared : Std.HashMap Node Nat := {}
+  memo : Std.HashMap (Nat × Facts) Nat := {}
+  left : Nat := 100000
+
+/-- Keep a fact only while a lower-numbered block could still test it.
+    Memoizing before expanding the other arm makes independent rounds linear.
+    Interning the resulting nodes also rejoins equal specialized suffixes. -/
+private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) :
+    Nat → Nat → Facts → StateT Builder Result Nat
+  | 0, _, _ => throw "incomplete structured branch view"
+  | fuel+1, i, incoming => do
+    let known := incoming.filter fun f => lastUse.getD f.1 c.blocks.size ≤ i
+    if let some j := (← get).memo[(i, known)]? then return j
+    if (← get).left == 0 then throw "structured branch view exceeds 100000 block visits"
+    modify fun st => { st with left := st.left - 1 }
+    let b := c.blocks[i]!
+    let facts := remaining known b.ops
+    let node : Node ← if b.test == -1 then pure { block := i } else do
+      match decideBranch known b with
+      | some j =>
+        let tail ← buildView c lastUse fuel j facts
+        pure { block := i, test := -2, one := tail, zero := tail }
+      | none =>
+        let one ← buildView c lastUse fuel b.one ((b.test.toNat, true) :: facts)
+        let no ← buildView c lastUse fuel b.zero ((b.test.toNat, false) :: facts)
+        pure { block := i, test := b.test, one, zero := no }
+    let st ← get
+    let j := st.shared.getD node st.nodes.size
+    let st := if j == st.nodes.size then
+        { st with nodes := st.nodes.push node, shared := st.shared.insert node j }
+      else st
+    set { st with memo := st.memo.insert (i, known) j }
+    return j
+
+def structured (p : Checked) : Result (Array Node) := do
   let n := p.flow.blocks.size
-  if (budget p.flow n (n-1) [] 100000).isNone then
-    throw "structured branch view exceeds 100000 block visits"
-  return specialize p.flow n (n-1) []
+  let mut lastUse : Std.HashMap Nat Nat := {}
+  for i in [:n] do
+    let test := p.flow.blocks[i]!.test
+    if test ≥ 0 && !lastUse.contains test.toNat then
+      lastUse := lastUse.insert test.toNat i
+  let (_, st) ← buildView p.flow lastUse n (n-1) [] |>.run {}
+  return st.nodes
 
 end LLVQM.Routing

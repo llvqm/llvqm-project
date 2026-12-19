@@ -122,7 +122,7 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         prefix = "output " if consumer == "standard" else ""
         lines.append(f"{prefix}bit[{width(ir)}] {out};")
 
-    def emit(i, pad):
+    def emit_block(i, pad):
         if len(lines) > 1000000:
             raise Error("QASM expansion limit exceeded")
         b = ir["blocks"][i]
@@ -151,20 +151,24 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
                     continue
                 stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
             lines.append(pad + stmt + ";")
-        if b["test"] == -2:
-            emit(b["one"], pad)
-        elif b["test"] >= 0:
-            lines.append(pad + f'if ({memory}[{b["test"]}]) {{')
-            emit(b["one"], pad + "  ")
-            lines.append(pad + "} else {")
-            emit(b["zero"], pad + "  ")
-            lines.append(pad + "}")
-        else:
+        if b["test"] == -1:
             for k, x in enumerate([] if direct else b["output"]):
                 expr = {-1: "false", -2: "true"}.get(x, f"{memory}[{x}]")
                 lines.append(pad + f"{out}[{k}] = {expr};")
 
-    emit(len(ir["blocks"]) - 1, "")
+    def emit(nodes, pad):
+        for node in nodes:
+            if "block" in node:
+                emit_block(node["block"], pad)
+            else:
+                lines.append(pad + f'if ({memory}[{node["slot"]}]) {{')
+                emit(node["one"], pad + "  ")
+                lines.append(pad + "} else {")
+                emit(node["zero"], pad + "  ")
+                lines.append(pad + "}")
+
+    from .routing import schedule
+    emit(schedule(ir), "")
     return ("\n".join(lines) + "\n").encode()
 
 
@@ -190,7 +194,7 @@ def dump_qpy(ir):
     qc.metadata = {"llvqm_registers": ir["registers"]}
     budget = 65536
 
-    def emit(i, qc):
+    def emit_block(i, qc):
         nonlocal budget
         budget -= 1
         if budget < 0:
@@ -212,21 +216,25 @@ def dump_qpy(ir):
                     getattr(qc, gate)(val, *qs)
             else:
                 getattr(qc, name.lower())(*angles, *wires)
-        if b["test"] == -2:
-            emit(b["one"], qc)
-        elif b["test"] >= 0:
+        if b["test"] == -1 and addresses is None:
+            for k, x in enumerate(b["output"]):
+                qc.store(out[k], memory[private[x]] if x >= 0 else x == -2)
+
+    def emit(nodes, qc):
+        for node in nodes:
+            if "block" in node:
+                emit_block(node["block"], qc)
+                continue
             # Keep the classical bit layout identical in every nested block.
             # Subset captures can move stores to unrelated bits in Aer.
             yes = QuantumCircuit(*qc.qregs, *qc.cregs)
             no = QuantumCircuit(*qc.qregs, *qc.cregs)
-            emit(b["one"], yes)
-            emit(b["zero"], no)
-            qc.if_else((memory[private[b["test"]]], 1), yes, no, qc.qubits, qc.clbits)
-        elif addresses is None:
-            for k, x in enumerate(b["output"]):
-                qc.store(out[k], memory[private[x]] if x >= 0 else x == -2)
+            emit(node["one"], yes)
+            emit(node["zero"], no)
+            qc.if_else((memory[private[node["slot"]]], 1), yes, no, qc.qubits, qc.clbits)
 
-    emit(len(ir["blocks"])-1, qc)
+    from .routing import schedule
+    emit(schedule(ir), qc)
     buf = io.BytesIO()
     qpy.dump(qc, buf)
     return buf.getvalue()
@@ -393,6 +401,20 @@ def read(data, fmt):
                 tail = nodes[pos+1:]
                 if slot < 0:
                     return build(arms[slot == -1]+tail, values, ops)
+                # Neither arm can change the classical environment when
+                # it contains only expanded gates, resets and barriers.
+                # Build the shared continuation once, in successor-first order.
+                if tail and all(isinstance(op, dict) for arm in arms for op in arm):
+                    join = build(tail, values)
+                    edges = []
+                    for arm in arms:
+                        if arm:
+                            blocks.append(block(arm, test=-2, one=join, zero=join))
+                            edges.append(len(blocks)-1)
+                        else:
+                            edges.append(join)
+                    blocks.append(block(ops, test=slot, one=edges[0], zero=edges[1]))
+                    return len(blocks)-1
                 yes = build(arms[0]+tail, values.copy())
                 no = build(arms[1]+tail, values.copy())
                 blocks.append(block(ops, test=slot, one=yes, zero=no))

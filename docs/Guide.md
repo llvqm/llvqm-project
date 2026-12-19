@@ -175,7 +175,11 @@ bin/llvqm check-isa --target ibm-kingston-composer-v1 examples/physical.qasm
 
 When exporting, `--target` decomposes the logical circuit into gates supported by the target. To keep synthesized CX steps separated during subsequent optimization, the Kingston profile places a barrier on just the control and target of each synthesized CX. Other wires can be scheduled independently. Explicit barriers keep their original operands. The `--consumer ibm-composer-v1` option uses ordinary bit arrays. For a static circuit with a one-to-one mapping between measurements and public bits, it stores results directly in the output array.
 
+The exporter emits a shared continuation once after a pair of branches. The pinned Qiskit OpenQASM importer lacks support for `output` declarations and classical assignments. For simple static circuits use `--consumer ibm-composer-v1`. For general readout or feedback use QPY.
+
 Use `check-isa` to check physical wires such as `$0` against device constraints. The `llvqm_isa` version 1 JSON format describes each entry in `instructions` using `name`, `arity`, `parameters`, `operands`, and `bounds`. For a simple logical placement check, you can also use a description such as `{"qubits":2,"gates":{"h":"*","cx":[[0,1]],"measure":"*"}}`.
+
+The physical subset accepts declared, constant-indexed bit destinations and conditions on one previously measured bit. Gate definitions, gate calls named `if_else`, unknown addresses and out-of-bounds indices are rejected. Conditions are checked against the intersection of initialized bits after the two arms.
 
 With a physical target, a logical circuit without placement is unverified (exit 3).
 Use `--from qasm` when piping physical OpenQASM to `verify`. A physical check

@@ -54,29 +54,76 @@ def check_physical(source, target):
     rows = []
     lines = source.split("\n")
 
-    def visit(statements, depth=0):
+    sizes = {}
+
+    def address(expr, line):
+        if isinstance(expr, a.Identifier):
+            if sizes.get(expr.name) != 1:
+                raise Error(f"line {line}: expected a declared single bit")
+            return expr.name, 0
+        if isinstance(expr, a.IndexedIdentifier) and len(expr.indices) == 1:
+            base, indices = expr.name, expr.indices[0]
+        elif isinstance(expr, a.IndexExpression):
+            base, indices = expr.collection, expr.index
+        else:
+            raise Error(f"line {line}: expected a single classical bit")
+        if (not isinstance(base, a.Identifier) or not isinstance(indices, list)
+                or len(indices) != 1 or not isinstance(indices[0], a.IntegerLiteral)):
+            raise Error(f"line {line}: expected a literal bit index")
+        index = indices[0].value
+        if not 0 <= index < sizes.get(base.name, 0):
+            raise Error(f"line {line}: undeclared or out-of-bounds bit {base.name}[{index}]")
+        return base.name, index
+
+    def visit(statements, known, depth=0):
         for s in statements:
             line = s.span.start_line
-            if isinstance(s, (a.Include, a.QuantumGateDefinition)):
+            if getattr(s, "annotations", None):
+                raise Error(f"line {line}: unsupported physical annotation")
+            if isinstance(s, a.Include) and s.filename == "stdgates.inc" and not depth:
                 continue
-            if isinstance(s,a.ClassicalDeclaration) and isinstance(s.type,a.BitType) and not s.init_expression:
+            if isinstance(s, a.QuantumGateDefinition):
+                raise Error(f"line {line}: gate definitions are not physical ISA instructions")
+            if (isinstance(s, a.ClassicalDeclaration) and isinstance(s.type, a.BitType)
+                    and s.init_expression is None and not depth):
+                size = s.type.size
+                name = s.identifier.name
+                if name in sizes or (size is not None and
+                                     (not isinstance(size, a.IntegerLiteral) or size.value < 1)):
+                    raise Error(f"line {line}: invalid bit declaration {name}")
+                sizes[name] = size.value if size is not None else 1
                 continue
-            if isinstance(s,a.BranchingStatement):
+            if isinstance(s, a.BranchingStatement):
+                cond = s.condition
+                if isinstance(cond, a.BinaryExpression) and cond.op.name in ("==", "!="):
+                    if not isinstance(cond.rhs, (a.BooleanLiteral, a.IntegerLiteral)) or cond.rhs.value not in (0, 1):
+                        raise Error(f"line {line}: expected a one-bit comparison")
+                    cond = cond.lhs
+                if isinstance(cond, a.UnaryExpression) and cond.op.name == "!":
+                    cond = cond.expression
+                if address(cond, line) not in known:
+                    raise Error(f"line {line}: uninitialized condition bit")
                 rows.append(dict(line=line, op=instruction("if_else"), depth=depth))
-                visit(s.if_block, depth+1)
-                visit(s.else_block, depth+1)
+                left = visit(s.if_block, known.copy(), depth+1)
+                right = visit(s.else_block, known.copy(), depth+1)
+                known = left & right
                 continue
-            if isinstance(s,a.QuantumMeasurementStatement):
+            if isinstance(s, a.QuantumMeasurementStatement):
+                if s.target is not None:
+                    known.add(address(s.target, line))
                 op = instruction("measure", wire(s.measure.qubit))
             elif isinstance(s,a.QuantumBarrier):
                 op = instruction("barrier", *map(wire, s.qubits))
             elif isinstance(s,a.QuantumReset):
                 op = instruction("reset", wire(s.qubits))
             elif isinstance(s,a.QuantumGate) and not s.modifiers and not s.duration:
+                if s.name.name == "if_else":
+                    raise Error(f"line {line}: if_else is reserved for branch instructions")
                 op = instruction(s.name.name, *map(wire, s.qubits), angles=[angle(x,lines) for x in s.arguments])
             else:
                 raise Error(f"line {line}: unsupported physical statement {type(s).__name__}")
             rows.append(dict(line=line, op=op, depth=depth))
+        return known
 
     try:
         statements = openqasm3.parse(source).statements
@@ -86,8 +133,7 @@ def check_physical(source, target):
         kernel(read(source.encode(), "qasm"))
         return _unplaced(target)
     # The native writer may materialize ordered output bits at a return.
-    # Parse the complete classical subset before treating those stores as
-    # non-quantum instructions. Keep other physical dialects unchanged.
+    # Parse the complete register layout and send each store to the checker.
     def stores(body):
         return any(isinstance(s, a.ClassicalAssignment)
                    or (isinstance(s, a.BranchingStatement)
@@ -97,5 +143,5 @@ def check_physical(source, target):
                                   and s.identifier.name == "llvqm_out" for s in statements):
         from .kingston import decode_rows
         return _inspect(target, decode_rows(source.encode()))
-    visit(statements)
+    visit(statements, set())
     return _inspect(target, rows)
