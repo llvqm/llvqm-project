@@ -30,6 +30,7 @@ LLVQM/Target/Model.lean
 LLVQM/Target/Native.lean
 LLVQM/Target/Parity.lean
 LLVQM/Target/Phase.lean
+LLVQM/Target/Projective.lean
 LLVQM/Target/Transport.lean
 LLVQM/Target/Verify.lean
 Main.lean
@@ -121,6 +122,7 @@ proofs/LLVQMProofs/PiBounds.lean
 proofs/LLVQMProofs/PiSign.lean
 proofs/LLVQMProofs/Pipeline.lean
 proofs/LLVQMProofs/Placement.lean
+proofs/LLVQMProofs/Projective.lean
 proofs/LLVQMProofs/Quantum.lean
 proofs/LLVQMProofs/Quantum/Basic.lean
 proofs/LLVQMProofs/Quantum/Bell.lean

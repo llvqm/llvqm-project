@@ -16,6 +16,24 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
 
+## Standalone terminal readout
+
+The [boundary check](../LLVQM/Target/Projective.lean) admits one static
+return block, a coherent body with optional barriers, and a nonempty
+measurement suffix with at least one public result. Its only shortening
+rule matches the complete phase family on all wires, optionally after X
+preparation and barriers. The exact optimizer never invokes this rule.
+
+[Projective](../proofs/LLVQMProofs/Projective.lean) records a scalar u with
+u* u = 1 and U = uV. `Rel.transport` preserves both equations under an
+admissible coefficient map. `Rel.density` proves equality on arbitrary
+complex input density matrices. `reduce_sound` checks the product on the
+entire block and gives identical paths, including the measured public
+bits and their weights. `four` checks the C₄ instance with residual −1.
+`relative_minus` rules out replacing a sign on just the control-one
+branch by an overall scalar. `test_projective_boundary` also checks the
+generated controlled circuit, an incomplete pattern and reversed readout.
+
 ## Coverage of legacy features
 
 ### Circuit execution and proofs

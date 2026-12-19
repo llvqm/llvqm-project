@@ -145,7 +145,16 @@ run_cmd do
     ``Dynamic.finite_optimize, ``Dynamic.realize_D, ``Dynamic.finite_natural,
     ``PhaseFamily.rewrites, ``PhaseFamily.rewrites₂, ``PhaseFamily.stage_gates,
     ``PhaseFamily.all_routes, ``PhaseFamily.checked_routes, ``PhaseFamily.both_signs,
-    ``Target.Check.rebuilt, ``Target.Check.rebuild_segments, ``Target.Check.rebuild_finite]
+    ``Target.Check.rebuilt, ``Target.Check.rebuild_segments, ``Target.Check.rebuild_finite,
+    ``Target.Projective.exact_iff, ``Target.Projective.Rel.unit,
+    ``Target.Projective.Rel.restore, ``Target.Projective.Rel.transport,
+    ``Target.Projective.Rel.trans, ``Target.Projective.Rel.density,
+    ``Target.Projective.Rel.readout, ``Target.Projective.matrix_ideal,
+    ``Target.Projective.optimized, ``Target.Projective.scalar_norm,
+    ``Target.Projective.gates_matrix, ``Target.Projective.eligible_sound,
+    ``Target.Projective.shorten_sound, ``Target.Projective.reduced_shape,
+    ``Target.Projective.reduce_sound, ``Target.Projective.distribution,
+    ``Target.Projective.four, ``Target.Projective.relative_minus]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do
