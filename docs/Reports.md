@@ -12,7 +12,13 @@ The display uses English or Japanese according to browser language. A language
 button switches labels in place. Device decisions, diagnostics, hashes and
 candidate ranks come from the saved build. The switch between candidates changes
 the inspected proposal. Only the winner's artifact appears under the device decision.
-Expand the file details for its hash, readback and angle rounding records.
+Expand the file details for its hash, readback and rounding summary. It includes
+the number of angles checked, the number with nonzero error bounds and the
+maximum absolute error bound in each unit. The build JSON retains every
+rounding record. Use that JSON for rechecks.
+Known diagnostics have Japanese explanations with the original message in a
+disclosure. Pass history shows changed blocks and instruction counts in the
+edited ranges. Full rewrite records and hashes remain in the build JSON.
 The exact transformation theorem, constraint checks and file checks have separate
 indicators. A dash means the check is pending or unavailable.
 
@@ -25,11 +31,19 @@ bin/llvqm build examples/adaptive.llq --target all --budget 4 --jit \
 ```
 
 This intentionally exits 1. H2 passes and keeps its bitcode. The other two
-profiles reject feedback features. The report shows the original checks on the
+profiles reject feedback features. The device summary reads **Partial success**
+(**一部成功**), with 1 / 3 devices checked and exit code 1. Simulation or other
+processing errors appear separately. The report shows the original checks on the
 full circuit when switching between paths `000`, `100` and `111`.
 Only the first sample list participates in the optional build comparison.
 Additional paths replay the original logical input for inspection.
 Without simulation or additional draws you can inspect the static blocks.
+
+Path buttons group the public bits in the order and widths of the IR output
+registers. For example, registers named `Bell` and `XX` with two bits each can
+display `Bell: 11 | XX: 01`. A single default `out` register keeps the compact
+bit string. A diagram label such as `M=1` is the sampled measurement value.
+Public outputs can differ from these intermediate measurements.
 
 Tab to an output or measurement and press Enter or Space. Selecting a gate,
 measurement or diagnostic takes you to its source position, including the
@@ -65,9 +79,18 @@ hashes when making a release decision.
 
 ## Optional browser test
 
-With the three-path `adaptive.html` above, install `playwright-core@1.62.1`
-in an isolated test directory. Set `NODE_PATH` to its `node_modules` and
-`CHROME_BIN` to a local Chromium or Chrome executable. Run
-`node tests/report_browser.cjs adaptive.html`. It tests keyboard navigation,
-source jumps, path isolation, candidate selection, English and Japanese,
-a 320-pixel viewport, and the absence of remote requests while offline.
+Install `playwright-core@1.62.1` in an isolated test directory. Set `NODE_PATH`
+to its `node_modules` and `CHROME_BIN` to a local Chromium or Chrome executable.
+With the full build dependencies installed, run the following from the source root.
+
+```sh
+folder="$(mktemp -d)"
+python3.12 tests/browser_reports.py "$folder"
+node tests/report_browser.cjs "$folder"
+```
+
+The suite checks keyboard navigation, source jumps, named and default outputs,
+measurement values, candidate selection and English and Japanese messages.
+It covers successful, mixed, failed and unverified device checks and a
+separate simulation error. Pages run offline at widths down to 320 pixels.
+To check just the three-path example, run `node tests/report_browser.cjs adaptive.html`.
