@@ -10,7 +10,7 @@ Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candid
 | `hold` | 3 | Confirmation is pending, invalid or stale, the agent requested a hold, or required evidence is unavailable. |
 | `fail` | 1 | A check failed or the agent rejected this candidate. |
 
-The decision never creates a tag or publishes a release. A pass gives no quantitative evidence about developer performance relative to LLVM.
+Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. A pass gives no quantitative evidence about developer performance relative to LLVM.
 
 ## Recheck v0.1.0
 
