@@ -33,6 +33,7 @@ class Costs(unittest.TestCase):
             m = metrics(ir)
             self.assertEqual(m["two_qubit"], before+left+right+after)
             self.assertEqual(m["path_two_qubit_max"], max(enumerate_paths(ir)))
+            self.assertEqual(m["path_multi_qubit_max"], max(enumerate_paths(ir))+1)
         self.assertEqual(kernel(ir), ir)
 
     def test_repeated_join(self):

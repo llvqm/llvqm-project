@@ -80,8 +80,9 @@ def Coefficients.model (c : Coefficients) : Result IR.Program := do
   return { theory := c.name, ops := c.symbols, imports, laws := c.equations, hTerm := c.hadamard }
 
 private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := do
-  unless op.wires.all (· < c.qubits) && op.wires.Nodup do
-    throw s!"{op.name}: invalid or repeated operand {op.wires}"
+  if let some q := op.wires.find? (· >= c.qubits) then
+    throw s!"{op.name}: operand {q} out of range for {c.qubits} qubits"
+  unless op.wires.Nodup do throw s!"{op.name}: repeated operand in {op.wires}"
   if op.name != "measure" && op.slot != 0 then throw "unexpected result slot"
   match op.name with
   | "measure" | "reset" =>
@@ -103,7 +104,7 @@ private def arrive (ins : Array (Option Slots)) (dst : Nat) (slots : Slots) :=
     | none => slots
     | some before => before.filter (slots.contains ·)))
 
-def Flow.check (c : Flow) : Result Unit := do
+def Flow.checkWith (c : Flow) (location : Nat → Nat → String) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
   let n := c.blocks.size
   if n == 0 then throw "missing entry block"
@@ -119,10 +120,10 @@ def Flow.check (c : Flow) : Result Unit := do
     let b := c.blocks[i]!
     let some before := incoming[i]! | throw s!"unreachable block {i}"
     let mut available := before
-    for op in b.ops do
-      checkOp c model op
+    for op in b.ops, k in [:b.ops.length] do
+      if let .error msg := checkOp c model op then throw s!"{location i k}: {msg}"
       if op.name == "measure" then
-        if written.contains op.slot then throw s!"duplicate result ID {op.slot}"
+        if written.contains op.slot then throw s!"{location i k}: duplicate result ID {op.slot}"
         written := written.insert op.slot
         available := available.insert op.slot
     if b.test == -1 then
@@ -138,6 +139,9 @@ def Flow.check (c : Flow) : Result Unit := do
       unless b.test >= 0 && available.contains b.test.toNat do throw s!"block {i}: unmeasured condition"
       unless b.output.isEmpty && b.one < i && b.zero < i do throw s!"block {i}: invalid edge or cycle"
       incoming := arrive (arrive incoming b.one available) b.zero available
+
+def Flow.check (c : Flow) : Result Unit :=
+  c.checkWith fun i j => s!"block {i}, instruction {j}"
 
 structure Checked where
   flow : Flow

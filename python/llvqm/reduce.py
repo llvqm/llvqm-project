@@ -158,7 +158,7 @@ def _minimize(graph, test, limit):
         if signature is None or (fingerprint is not None and digest(signature) != digest(fingerprint)):
             info.update(verdict="different" if signature else "absent")
             return None
-        info.update(verdict="reproduced")
+        info.update(verdict="reproduced", parsedSize=list(_size(parsed)))
         return text, parsed, signature
 
     baseline = probe(graph)
@@ -220,7 +220,7 @@ def reduce_circuit(source, *, mode="jit", samples=None, seed=0, bindings=(), ent
         if mode == "ux" and counter.stat().st_size != len(attempts):
             raise Error("mismatched trial count")
         payload = text.encode()
-        original, final = _size(graph), _size(best)
+        original, final = tuple(attempts[0]["parsedSize"]), _size(best)
         root = Path(output_dir)
         root.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(dir=root, prefix="investigation-")).resolve()

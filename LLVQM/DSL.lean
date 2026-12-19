@@ -180,6 +180,10 @@ private def fresh : M Nat := do
 
 private def constant (b : Bool) : Int := if b then -2 else -1
 
+def atSite (site : Site) (fallback : String) : String :=
+  let (file, line, column) := site
+  if file.isEmpty then fallback else s!"{file}:{line}:{column}"
+
 private def expand {α : Type} [Readout α] (c : Circuit α) (n : Nat)
     (rev : List Op) (loc : List Site) : M Nat := do
   match c with
@@ -187,13 +191,13 @@ private def expand {α : Type} [Readout α] (c : Circuit α) (n : Nat)
     intern { ops := rev.reverse, output := (Readout.bits v).map constant } loc.reverse
   | .fail msg => throw msg
   | .step op next site =>
-    if op.wires.any (· >= n) then throw s!"{op.name}: unallocated wire"
+    if op.wires.any (· >= n) then throw s!"{atSite site "gate"}: {op.name}: unallocated wire"
     expand next n (op::rev) (site::loc)
   | .alloc f =>
     modify fun s => { s with wires := max s.wires (n+1) }
     expand (f ⟨n⟩) (n+1) rev loc
   | .sample q f site =>
-    if q >= n then throw "measurement on unallocated wire"
+    if q >= n then throw s!"{atSite site "measure"}: measurement on unallocated wire"
     if (← get).remaining == 0 then throw "branch expansion limit exceeded; use measureAll for terminal vectors"
     modify fun s => { s with remaining := s.remaining - 1 }
     let id ← fresh
@@ -213,7 +217,7 @@ private def expand {α : Type} [Readout α] (c : Circuit α) (n : Nat)
     intern { ops, test := id, one, zero := other } sites
   | .terminal qs layout _ site =>
     let measurements ← qs.mapM fun q => do
-      if q >= n then throw "terminal measurement on unallocated wire"
+      if q >= n then throw s!"{atSite site "measure"}: terminal measurement on unallocated wire"
       return Op.mk "measure" [q] [] (← fresh)
     let output := layout.toList.map fun
       | .measured i => Int.ofNat (measurements.get i).slot
@@ -228,10 +232,16 @@ def compileWithSites {α} [Readout α] (c : Circuit α) (cfg : Config := {}) :
   let (_, s) ← (Compiler.expand c 0 [] []).run { remaining := cfg.maxBranches }
   let registers := cfg.registers.getD [⟨"out",Readout.width α⟩]
   if (registers.map (·.width)).sum != Readout.width α then throw "readout width mismatch"
-  let p ← Flow.validate {
+  let flow : Flow := {
     qubits := s.wires, blocks := s.blocks, registers
     params := cfg.params, coefficients := cfg.coefficients }
-  return (p,s.sites)
+  match flow.validate with
+  | .ok p => return (p,s.sites)
+  | .error e =>
+    flow.checkWith fun i j =>
+      let site := (s.sites[i]![j]?).getD nowhere
+      Compiler.atSite site s!"block {i}, instruction {j}"
+    throw e
 
 def compile {α} [Readout α] (c : Circuit α) (cfg : Config := {}) : Result Checked := do
   return (← compileWithSites c cfg).1

@@ -27,7 +27,7 @@ class Reports(unittest.TestCase):
             folder = Path(tmp)
             page = folder/"reports"/"build.html"
             result = launch("build", EX/"rotations.llq", "--target", "forte", "--budget", "2",
-                            "--samples", ".25", "--bind", "theta=pi/3", "--json", "-o", folder,
+                            "--samples", ".25", "--bind", "theta=pi/3", "--json", "-o", folder, "--max-qubits", "21",
                             "--report", page)
             self.assertEqual(result.returncode, 0, result.stderr+result.stdout[:160])
             saved = json.loads(result.stdout)
@@ -36,6 +36,7 @@ class Reports(unittest.TestCase):
             data = model(html)
             self.assertEqual(data["paths"][0]["bits"], "0")
             self.assertIn("theta=pi/3", data["paths"][0]["command"])
+            self.assertIn("--max-qubits 21", data["paths"][0]["command"])
             self.assertEqual(data["optimization"]["rewrites"][0]["rule"], "merge-rz")
             device = data["devices"]["forte"]
             self.assertEqual(device["search"], saved["devices"]["forte"]["search"])
@@ -106,6 +107,13 @@ class Reports(unittest.TestCase):
                 llvqm.write_report(data, Path(data["directory"])/"forte.json")
             source = Path(tmp)/"input.html"
             source.write_text("original")
+            with self.assertRaisesRegex(llvqm.Error, "replace the input"):
+                llvqm.build(source, fmt="llq", report=source)
+            alias = Path(tmp)/"link.html"
+            alias.symlink_to(source)
+            self.assertEqual(launch("build", source, "--from", "llq", "--report", alias).returncode, 2)
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(source.read_text(), "original")
             data["input"]["name"] = str(source)
             with self.assertRaisesRegex(llvqm.Error, "replace the input"):
                 llvqm.write_report(data, source)

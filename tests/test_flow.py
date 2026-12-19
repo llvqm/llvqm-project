@@ -2,6 +2,7 @@ from copy import deepcopy
 import io
 import json
 import os
+import random
 from pathlib import Path
 import subprocess
 import tempfile
@@ -114,6 +115,97 @@ class Core(unittest.TestCase):
         for case in bad:
             with self.assertRaises(l.Error):
                 l.kernel(case)
+
+    def test_errors_at_operation(self):
+        for invalid, message in [(op("cx", 1, 2), "out of range"),
+                                 (op("cx", 0, 0), "repeated operand"),
+                                 (op("cnot", 0, 1), "unknown gate"),
+                                 (dict(op("x", 0), wires=[-1]), "wires"),
+                                 (dict(op("x", 0), wires="0"), "wires"),
+                                 (dict(name="x", wires=[0], angles=[]), "slot")]:
+            case = flow(2, [block([]), block([op("h", 0), invalid], test=-2)], 0)
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    l.Error, "^block 1, instruction 1: .*"+message):
+                l.kernel(case)
+        with self.assertRaisesRegex(l.Error, "need at least 2 draws.*got 1"):
+            l.run(self.bell, [.1])
+        with self.assertRaisesRegex(l.Error, "--max-qubits 20"):
+            l.run(flow(21, [block([])], 0))
+        with self.assertRaisesRegex(l.Error, "--max-qubits 25, hard limit 24"):
+            l.run(flow(25, [block([])], 0), jit=True, max_qubits=25)
+
+    def test_entry_sites_and_parameters(self):
+        source = """llq 1
+def wrong : Circuit Bool := do
+  let a ← qubit
+  applyGate .cx [a]
+  measure a
+#run wrong"""
+        for entry in [None, "wrong"]:
+            with self.assertRaisesRegex(l.Error, "^wrong.llq:4:3: error: cx requires"):
+                l.compile_source(source, entry, filename="wrong.llq")
+        with self.assertRaises(l.Error) as exc:
+            l.compile_source(source.replace("applyGate", "noGate"))
+        self.assertIn("noGate", str(exc.exception))
+        self.assertNotIn("#eval!", str(exc.exception))
+        other = l.load(EX/"rotations.llq", 'interference with { params := ["theta"] }')
+        self.assertEqual(word(l.run(other, [.75], bindings=[["theta", "pi"]])), "1")
+
+    def test_portable_bindings(self):
+        for fmt in ("llq", "llqir", "json", "ir", "ll", "qasm", "qpy"):
+            with self.subTest(fmt=fmt), self.assertRaisesRegex(l.Error, "unknown parameter 'x'.*theta"):
+                l.export(self.rot, fmt, [["x", "pi"]])
+        for fmt in ("llq", "llqir"):
+            data = l.export(self.rot, fmt, [["theta", "pi"]])
+            ir = json.loads(data) if fmt == "llqir" else l.compile_source(data.decode())
+            self.assertEqual(ir["params"], [])
+            self.assertEqual(ir["blocks"][0]["ops"][1]["angles"], ["pi/2"])
+        case = flow(1, [block([op("rz", 0, angles=["a/3+b"])])], 0, params=["a","b"])
+        bound = json.loads(l.export(case, "llqir", [["a", "0.5"]]))
+        self.assertEqual(bound["params"], ["b"])
+        self.assertEqual(bound["blocks"][0]["ops"][0]["angles"], ["1/6+b"])
+
+    def test_cli_usage(self):
+        def invoke(*args, data=""):
+            return subprocess.run([ROOT/"bin/llvqm", *args], input=data, capture_output=True, text=True)
+        for command in ("build", "report", "debug", "reduce", "reproduce", "verify-build"):
+            attempt = invoke("--json", command, "-")
+            self.assertEqual((attempt.returncode, attempt.stdout), (2, ""))
+        for flags in ["run - --samples x", "run - --samples 2,2", "run - --from xyz",
+                      "build - --target forte --from xyz", "opt - --passes foo",
+                      "export - --to foo", "debug - --samples 1.5", "debug - --bind theta",
+                      "reduce - --bind theta --mode passes", "reduce - --passes typo"]:
+            attempt = invoke(*flags.split())
+            self.assertEqual(attempt.returncode, 2, (flags, attempt.stderr))
+            self.assertIn("usage:", attempt.stderr)
+        for cmd in ("compile", "opt", "inspect", "export"):
+            self.assertNotIn("--shots", invoke(cmd, "--help").stdout)
+        self.assertNotIn("--passes", invoke("run", "--help").stdout)
+        data = json.dumps(self.bell)
+        self.assertIn("--from llqir", invoke("run", "-", data=data).stderr)
+        attempt = invoke("export", "-", "--from", "llqir", "--target", "ibm-kingston-composer-v1", data=data)
+        self.assertIn("--to qasm", attempt.stderr)
+        info = json.loads(invoke("inspect", "-", "--from", "llqir", data=data).stdout)
+        self.assertEqual(info["result_slots"], 2)
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder)/"draws"
+            file.write_text("2 1 1\n2 .5 .5\n")
+            attempt = invoke("run", "-", "--from", "llqir", "--samples-file", file, data=data)
+            self.assertIn("expected 2 2 SHOTS", attempt.stderr)
+
+    def test_counts_and_seeds(self):
+        from llvqm.core import run_shots
+        args = [ROOT/"bin/llvqm", "run", "-", "--from", "llqir", "--shots", "20", "--counts", "--seed", "1"]
+        results = list(run_shots(self.bell, 20, seed=1))
+        self.assertEqual(results[0], l.run(self.bell, seed=1))
+        self.assertNotEqual(results[1:], list(run_shots(self.bell, 19, seed=2)))
+        expected = []
+        for key in ("00", "11"):
+            count = sum(word(r) == key for r in results)
+            expected.append(dict(bits=key, count=count, fraction=count/20))
+        p = subprocess.run([*args, "--json"], input=json.dumps(self.bell), capture_output=True,
+                           text=True, check=True)
+        self.assertEqual(json.loads(p.stdout), expected)
 
     def test_exact(self):
         with self.assertRaisesRegex(l.Error, "unbound angle"):
@@ -266,7 +358,7 @@ class Core(unittest.TestCase):
             return subprocess.run([*args, *flags], input=json.dumps(source),
                                   text=True, capture_output=True)
         plain = verify()
-        self.assertEqual((plain.returncode, plain.stdout), (0, ""))
+        self.assertEqual((plain.returncode, plain.stdout), (0, "valid: 2 qubits, 1 block\n"))
         target = ["--target", "ibm-kingston-composer-v1"]
         result = verify(*target)
         self.assertEqual(result.returncode, 3, result.stderr)
@@ -291,7 +383,9 @@ class Core(unittest.TestCase):
         source = json.dumps(self.ir)
         p = subprocess.run([*args, "--seed", "50"], input=source, text=True,
                            capture_output=True, check=True)
-        expected = [l.run(self.ir, seed=50+i) for i in range(6)]
+        rng = random.Random(50)
+        n = sum(op["name"] in ("measure", "reset") for b in self.ir["blocks"] for op in b["ops"])
+        expected = [l.run(self.ir, [rng.random() for _ in range(n)]) for i in range(6)]
         self.assertEqual(list(map(json.loads, p.stdout.splitlines())), expected)
         for flags in ([], ["--jit"]):
             p = subprocess.run([*args, *flags, "--samples", "0.25,0.75"], input=source,

@@ -100,10 +100,19 @@ the full quantum states. See [Verification](Verification.md) for theorem scope.
 `build --simulate` and `build --jit` include the comparison under
 `execution.comparison`. A separate replay of explicit shots uses
 `bin/llvqm run PATH --jit --samples-file samples.txt --json`. The first
-line gives the qubit count, result slot count and shot count. Each subsequent
+line gives the qubit count, result slot count and shot count. Use `inspect`
+to read `qubits` and `result_slots`. The latter is one plus the highest
+measurement ID in any block, or zero without measurements. It can exceed
+the public width and the number of draws on any one path. Each subsequent
 line gives a draw count and the draws for one shot, separated by spaces.
 Python callers can use `run_samples(ir, rows, jit=True)` with an iterable of
 draw lists.
+
+The amplitude display gives each array index and basis state with wire 0
+as the least significant bit on the right. Public bitstrings use the
+circuit's readout order. With `--against`, the input validates all bindings
+and each comparison file receives only its own declared parameters.
+This allows direct comparison with already bound QIR.
 
 ## Reduce a reproducer
 
@@ -116,7 +125,7 @@ This example deliberately changes the circuit for investigation. The default
 `jit` mode looks for a disagreement between Lean and the local ORC runtime.
 `--mode passes` compares optimization stages with the given `--passes`.
 The optional `ux` mode uses the common fixed [comparison predicate](UX.md).
-A matching baseline is required. A missing draw, a different first discrepancy
+A matching baseline is required. The original and final sizes both refer to parsed QIR, so folding a jump during serialization cannot count as a reduction. A missing draw, a different first discrepancy
 or a parse error cannot establish the original condition.
 
 Provide all bindings at the start. The search uses the concrete numeric QIR

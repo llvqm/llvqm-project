@@ -174,9 +174,12 @@ def describe(record):
         rows.append("  Radians " + ", ".join(step["angles"]))
     rows.append(f'  Before step  {state["draws"]} draws  '
                 f'{len(state["amplitudes"])}/{state["amplitudeCount"]} amplitudes')
+    qubits = record["input"]["ir"]["qubits"]
+    rows.append("  Basis states are written with q0 on the right.")
     for i, (real, imag) in enumerate(state["amplitudes"], state["offset"]):
         if real or imag:
-            rows.append(f"    [{i}]  {real} {imag:+}i")
+            bits = format(i, f"0{qubits}b") if qubits else ""
+            rows.append(f"    [{i}]  |{bits}⟩  {real} {imag:+}i")
     if state["truncated"]:
         rows.append("  Partial state. Use --offset and --max-amplitudes to change the range.")
     bits = "".join("1" if b else "0" for b in record["result"]["bits"])
@@ -335,10 +338,11 @@ def _compare(session, passes, stages, jit):
     def inspect(name, graph, origins, changes, trace=None):
         nonlocal first, previous
         sites = _locations_after(origins)
+        bindings = [pair for pair in session._bindings if pair[0] in graph["params"]]
         if previous is None:
             lean = dict(result=session.result, events=_observable(session.events))
         else:
-            lean = _observe(graph, session._samples, session._bindings, session._max_qubits)
+            lean = _observe(graph, session._samples, bindings, session._max_qubits)
             lean = dict(result=lean["result"], events=_annotate(_observable(lean["events"]), sites))
         row = dict(index=len(records), name=name, hash=digest(graph), lean=lean,
                    trace=trace, changes=changes, mismatches=[])
@@ -347,7 +351,7 @@ def _compare(session, passes, stages, jit):
             if issue:
                 row["mismatches"].append(issue)
         if jit:
-            numeric = kernel(graph, "lower", bindings=session._bindings)
+            numeric = kernel(graph, "lower", bindings=bindings)
             row["jit"] = observe_jit(numeric, session._samples, session._max_qubits)
             _annotate(row["jit"]["events"], sites)
             issue = _findings(row, lean, row["jit"], "Lean vs JIT")

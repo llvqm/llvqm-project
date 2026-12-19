@@ -28,6 +28,24 @@ def Angle.render (a : Angle) : String := String.intercalate "+" (a.map Piece.ren
 
 end IR
 
+/-- Substitute only the specified parameters, preserving exact radians and multiples of π. -/
+def Checked.bindAngles (p : Checked) (bindings : IR.Bindings) : Result Checked := do
+  let c := p.flow
+  let env ← IR.environment { params := c.params } bindings
+  let params := c.params.filter fun k => (env.lookup k).isNone
+  let blocks ← c.blocks.mapM fun b => do
+    let ops ← b.ops.mapM fun op => do
+      let angles ← op.angles.mapM fun arg => do
+        let terms ← parseAngle c.params arg
+        let bound := terms.flatMap fun t =>
+          match env.lookup t.symbol with
+          | none => [t]
+          | some (r,k) => IR.Angle.closed (t.factor*r) (t.factor*k)
+        return IR.Angle.render bound
+      return {op with angles}
+    return {b with ops}
+  Flow.validate { c with params, blocks }
+
 namespace Optimize
 
 /-- A call read from the actual IR, including its exact angle. -/

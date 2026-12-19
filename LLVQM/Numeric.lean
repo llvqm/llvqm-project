@@ -52,7 +52,9 @@ def environment (p : Program) (bindings : Bindings) :
     Except String (List (String × (Rat × Rat))) := do
   let mut env := []
   for (name, value) in bindings do
-    unless p.params.contains name do throw s!"unknown angle '{name}'"
+    unless p.params.contains name do
+      let names := if p.params.isEmpty then "none" else String.intercalate ", " p.params
+      throw s!"unknown parameter '{name}' (circuit parameters: {names})"
     if (env.lookup name).isSome then throw s!"duplicate binding for '{name}'"
     let some a := angle? [] value <|> (decimal? value).map (fun r => [⟨r, ""⟩])
       | throw s!"expected a closed IR angle for '{name}'"
