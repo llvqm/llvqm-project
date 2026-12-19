@@ -64,7 +64,8 @@ at native lowering, including the phase of its entanglers.
 
 Device builds preserve exact phase even for a terminal measurement. This
 keeps one operator contract when the sequence is reused or placed under
-control. Unused declared wires count toward the determinant test, so
+control. A separate [projective export contract](https://github.com/llvqm/llvqm-project/issues/110)
+is tracked for v0.1.1. Unused declared wires count toward the determinant test, so
 adding one can make a costly data-only correction possible. For example,
 a single `p(pi/4)` on four data wires needs 505 extra gates in the primary
 Kingston template, including 70 CZ operations. Eight consecutive

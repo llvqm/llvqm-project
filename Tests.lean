@@ -126,7 +126,7 @@ private def testForte : IO Unit := do
   requireTest (!(Target.Exact.verify 2 u xs Target.Phase.zero).isOk) "Forte scalar omitted"
   requireTest (!(Target.Exact.verify 2 u (xs.drop 1) (Target.Phase.pi (-1/4))).isOk)
     "Forte pulse removed"
-  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none⟩
+  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none,⟨3,none,true⟩⟩
   discard <| IO.ofExcept (Target.Native.onData ctx (Target.Phase.pi (1/4)))
   requireTest (!(Target.Native.onData ctx (Target.Phase.pi (1/8))).isOk) "no extra data wire"
 
