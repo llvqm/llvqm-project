@@ -145,6 +145,9 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
           bindings=(), objective="two-qubit", budget=DEFAULT_BUDGET, seed=0, samples=None,
           simulate=False, jit=False, max_qubits=20, report=None, report_paths=()):
     """Check each selected device and keep only accepted files in a fresh directory."""
+    if (report is not None and not isinstance(source, dict) and str(source) != "-"
+            and Path(source).resolve() == Path(report).resolve()):
+        raise Error("cannot replace the input with a report")
     if report_paths and report is None:
         raise Error("report paths require a report destination")
     names = devices(targets)
@@ -154,7 +157,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
     bindings = [list(item) for item in (bindings.items() if isinstance(bindings, dict) else bindings)]
     if any(len(item) != 2 or any(not isinstance(v, str) for v in item) for item in bindings):
         raise Error("expected parameter and exact angle string pairs")
-    result = dict(schema="llvqm.build/1", targets=names, bindings=bindings, devices={},
+    result = dict(schema="llvqm.build/1", maxQubits=max_qubits, targets=names, bindings=bindings, devices={},
                   files=[], diagnostics=[], directory=None)
     with Compilation() as observations:
         stage = "input"

@@ -74,7 +74,8 @@ def _source_sites(ir, source, filename, sites):
 def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None):
     first, _, rest = source.partition("\n")
     if first.strip() != "llq 1":
-        raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL)")
+        hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
+        raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL){hint}")
     # Keep source line numbers intact. Use Lean's parser for imports and terms.
     body = "import LLVQM\n" + rest
     env = os.environ.copy()
@@ -87,7 +88,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     env.pop("LLVQM_SOURCE_MAP", None)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
-        body += f"\n#eval LLVQM.emitEntry ({entry})\n"
+        body += f"\n#llvqm_entry {entry}\n"
     with tempfile.TemporaryDirectory() as d:
         target = Path(d) / "circuit.json"
         env["LLVQM_OUTPUT"] = str(target)
@@ -98,7 +99,13 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             invoke([KERNEL, "--check-imports", str(filename)], body, env)
             invoke(["lean", "--stdin"], body, env)
         except Error as e:
-            raise Error(str(e).replace("<stdin>", str(filename)).replace("stdin:", str(filename)+":")) from e
+            # Prefer the DSL operation's site over the generated #eval command.
+            message = re.sub(r"(?m)^(?:<stdin>|stdin):\d+:\d+: error: ((?:<stdin>|stdin):\d+:\d+:)",
+                             r"\1 error:", str(e))
+            followup = re.search(r"(?m)^(?:<stdin>|stdin):\d+:\d+: error: Aborting evaluation since ", message)
+            if followup and re.search(r": error\b", message[:followup.start()]):
+                message = message[:followup.start()].rstrip()
+            raise Error(re.sub(r"(?:<stdin>|stdin)(?=:)", lambda _: str(filename), message)) from e
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
         ir = kernel(json.loads(target.read_text()))
@@ -234,9 +241,10 @@ def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
     if shots < 1:
         raise Error("shots must be positive")
     count = _draw_count(ir)
+    rng = random.Random(seed)
+
     def samples():
-        for i in range(shots):
-            rng = random.Random(None if seed is None else seed + i)
+        for _ in range(shots):
             yield [rng.random() for _ in range(count)]
 
     yield from run_samples(ir, samples(), bindings=bindings, jit=jit, max_qubits=max_qubits)
@@ -265,14 +273,17 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None):
 
 def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None):
     if fmt != "qasm" and (target or consumer or version != "3.0"):
-        raise Error("target, consumer and version require OpenQASM output")
+        raise Error("target, consumer and version require OpenQASM output (use --to qasm)")
     if target is not None:
         if target != "ibm-kingston-composer-v1":
             raise Error("unknown target")
         ir = kernel(ir, "kingston", bindings=bindings)
         bindings = ()
         consumer = consumer or "ibm-composer-v1"
-    ir = kernel(ir)
+    if bindings and fmt in ("llq", "llqir", "ir", "json"):
+        ir = kernel(ir, "bind", bindings=bindings)
+    else:
+        ir = kernel(ir)
     if fmt in ("llqir", "ir", "json"):
         return (json.dumps(ir, ensure_ascii=False, indent=2) + "\n").encode()
     if fmt == "llq":

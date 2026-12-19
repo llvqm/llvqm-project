@@ -7,6 +7,9 @@ control-flow path. A block adds its own count to the larger of the
 already computed successor costs. The same suffix may be used by many
 predecessors but appears only once on a path. Measurements, resets,
 barriers and three-wire gates do not count as two-wire gates.
+`multi_qubit` and `path_multi_qubit_max` count gates with at least two
+operands in the whole graph and on the most expensive path respectively.
+The two path maxima are computed independently.
 
 `path_depth_bound` schedules each operation after the previous operations
 on its wires and synchronizes the wires of a barrier without charging a

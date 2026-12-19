@@ -16,13 +16,15 @@ from .debug import Debugger
 WEB = Path(__file__).with_name("web")
 
 
-def _path(src, bindings, samples, result, events):
+def _path(src, bindings, samples, result, events, max_qubits):
     name = src["name"]
     command = None
     if name not in ("-", "<IR>"):
         args = ["llvqm", "debug", name, *src.get("arguments", [])]
         for key, value in bindings:
             args.extend(["--bind", key+"="+value])
+        if max_qubits != 20:
+            args.extend(["--max-qubits", str(max_qubits)])
         command = shlex.join([*args, "--samples", ",".join(map(str, samples)), "--json"])
     return dict(bits="".join("1" if x else "0" for x in result["bits"]), result=result,
                 events=events, samples=samples, command=command)
@@ -76,18 +78,18 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
         data["comparison"] = dict(matches=check["matches"], first=check["first"],
                                   jit="jit" in execution, stages=len(check["stages"]))
         data["paths"].append(_path(src, bindings, execution["samples"], execution["original"],
-                                   first["lean"]["events"]))
+                                   first["lean"]["events"], build.get("maxQubits", max_qubits)))
     for record in records:
         if record["input"]["hash"] != src["hash"] or record["bindings"] != bindings:
             raise Error("debug record belongs to a different input or binding")
         session = Debugger.replay(record, max_qubits=max_qubits, max_amplitudes=0)
-        data["paths"].append(_path(src, bindings, record["samples"], session.result, session.events))
+        data["paths"].append(_path(src, bindings, record["samples"], session.result, session.events, max_qubits))
     for samples in paths:
         session = Debugger._from_input(dict(src, locations=src.get("locations", [])), samples,
                                        bindings=bindings,
                                        max_qubits=max_qubits, max_amplitudes=0)
         data["paths"].append(_path(src, bindings, session.record()["samples"], session.result,
-                                   session.events))
+                                   session.events, max_qubits))
     return data
 
 

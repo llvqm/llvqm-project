@@ -36,7 +36,12 @@ LLVQM replaces the first line, `llq 1`, with `import LLVQM` and passes the remai
 
 Use `#run expression` to select one circuit in a file. To specify output registers or a coefficient theory, use `#circuit expression with { ... }`. See the [rotation example](../examples/rotations.llq) for a complete configuration.
 
-Passing `--entry 'expression'` overrides the file's selection and evaluates the expression with the default compiler settings. To supply your own configuration from Lean, call `LLVQM.compile body cfg`.
+Passing `--entry 'expression'` overrides the file's selection and uses the default compiler settings. Include a configuration in the same argument to declare parameters, register names, coefficients or the branch limit. In Lean, use `LLVQM.compile body cfg`.
+
+```sh
+bin/llvqm run examples/rotations.llq --entry 'interference with { params := ["theta"] }' \
+  --bind theta=pi --samples .75
+```
 
 ### Control branch expansion
 
@@ -79,7 +84,19 @@ The `Readout α` type class defines how a circuit exposes a result of type `α` 
 
 LLVQM provides instances for `Unit`, `Bool`, `Vector Bool n`, products, and `Option`. For `Option α`, the first bit indicates whether a value is present. When the value is absent, all remaining bits must be zero.
 
-For a custom type, check that `decode (encode a) = some a`. The function `Readout.restore` distinguishes a width mismatch from an invalid encoding.
+For a custom type, check that `decode (encode a) = some a`. The function `LLVQM.Readout.restore` distinguishes a width mismatch from an invalid encoding.
+
+In a `.llq` file, qualify dotted names such as `LLVQM.Qubit.index` and `LLVQM.Circuit.fail`. To select a computed wire, check the bound locally. This avoids needing a default value for an invalid index.
+
+```lean
+def pick (i : Nat) : Circuit (Vector Bool 3) := do
+  let qs ← (Vector.range 3).mapM fun _ => qubit
+  if hi : i < 3 then
+    gate .x qs[i]
+  else
+    LLVQM.Circuit.fail "index must be below three"
+  measureAll qs
+```
 
 ### Follow a measurement path
 
@@ -91,9 +108,11 @@ In the [adaptive circuit](../examples/adaptive.llq), the first two measurements 
 | Different | 0 | None | `(some false, false)` | `100` | 4 |
 | Different | 1 | X | `(some true, true)` | `111` | 4 |
 
-Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. Explicit samples are valid for one shot only. For reproducible repeated runs, use `--shots N --seed S`. Shot `i` uses seed `S+i`, starting at `i = 0`. Each shot starts with a fresh state and discards any unused draws.
+Each sample must be at least 0 and less than 1. A measurement returns 1 when the sample is below the probability of observing 1. Measurements and resets consume the values from `--samples` in execution order along the selected path. Explicit samples are valid for one shot only. For reproducible repeated runs, use `--shots N --seed S`. One generator seeded with `S` supplies the entire run in order. Each shot starts with a fresh state and consumes one row of draws, including reserved draws for untaken branches. The first shot matches a single shot with the same seed. Later shots differ from v0.1.0's overlapping streams. For exact replay across compiler versions, keep the checked IR and explicit sample rows.
 
-The default state-vector limit is 20 qubits. Memory use grows exponentially with the qubit count. The native qJIT backend supports at most 24 qubits and 1,000,000 result slots.
+Use `run --shots 1000 --seed 7 --counts` for a sorted table of bitstrings, counts and fractions. Add `--json` for an array with `bits`, `count` and `fraction`. Without `--counts`, each shot still occupies one line.
+
+Both local executors default to `--max-qubits 20`. Memory use grows exponentially with the qubit count. For a 21-qubit JIT run use `--jit --max-qubits 21`. qJIT always enforces a maximum of 24 qubits and 1,000,000 result slots.
 
 ## Standalone IR
 
@@ -116,11 +135,13 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. A terminating decimal in a sum or a binding is exact. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
+For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names.
+
 The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and `half`. LLVQM can store and validate circuits with custom equations. Numerical execution requires the compiler to recognize a realization of those equations in the standard complex model.
 
 ## Command-line interface
 
-Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
+Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. Put command options after the command name. For example, `build --target kingston,forte` also accepts `--target kingston --target forte`. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
 
 | Command | Purpose |
 | --- | --- |
@@ -132,7 +153,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `reproduce` | Recheck a reduced circuit against its investigation record. |
 | `verify` | Validate a circuit. With `--target` or `--isa`, perform the same checks as `check-isa`. |
 | `compile` | Emit the specialized IR. |
-| `inspect` | Report block, gate, and measurement counts and an upper bound on depth. |
+| `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, or `qpy`. |
 | `opt` | Apply `--passes x,cx,ccx,merge-rz` in order. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |

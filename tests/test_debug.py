@@ -125,6 +125,11 @@ class Steps(unittest.TestCase):
             self.assertEqual(issue["code"], "branch")
             self.assertEqual(issue["line"], self.sites[issue["block"], issue["instruction"]]["line"])
 
+    def test_basis_order(self):
+        result = launch("debug", EX/"bell.llq", "--samples", ".5,.5", "--break", "measure")
+        self.assertIn("q0 on the right", result.stdout)
+        self.assertIn("[3]  |11⟩", result.stdout)
+
     def test_cli(self):
         result = launch("debug", self.src, "--samples", ".25,.25,.25", "--break", "measure",
                         "--occurrence", "3", "--max-amplitudes", "0", "--json")
@@ -245,6 +250,15 @@ class NativeComparison(unittest.TestCase):
             samples.write_text(header+"2 0.25\n")
             self.assertNotEqual(launch(*args).returncode, 0)
 
+    def test_concrete_file_against_parametric_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp)/"compare.ll"
+            file.write_bytes(l.export(l.load(EX/"rotations.llq"), "ll", [["theta", "pi/3"]]))
+            result = launch("debug", EX/"rotations.llq", "--samples", ".25", "--bind", "theta=pi/3",
+                            "--passes", "", "--against", file, "--jit", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["comparison"]["matches"])
+
     def test_cli_diff(self):
         result = launch("debug", EX/"rotations.llq", "--bind", "theta=pi/3",
                         "--samples", ".5", "--diff", "--jit", "--json")
@@ -341,6 +355,15 @@ class NativeReduction(unittest.TestCase):
             stop = l.reduce_circuit(reduction_flow(), max_trials=1, **opts)
             self.assertEqual((stop["trials"], stop["stop"], stop["reduced"]), (1, "budget", False))
             self.assertNotEqual(stop["directory"], data["directory"])
+
+    def test_folded_jump_is_not_a_reduction(self):
+        ir = flow(2, [block([op("measure", 0), op("measure", 1, slot=1)], [0,1]),
+                      block([op("x", 0), op("h", 1)], test=-2)], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = l.reduce_circuit(ir, mode="omit", gate="x", wire=0, samples=[.5,.5],
+                                    max_trials=1, output_dir=tmp)
+            self.assertEqual(data["original"], data["final"])
+            self.assertFalse(data["reduced"])
 
     def test_minimal_and_missing_draw(self):
         ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)

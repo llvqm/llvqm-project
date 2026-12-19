@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -7,11 +8,50 @@ from llvqm import __version__, load, run, export, trace, replay
 from llvqm.core import PASSES, run_samples, run_shots
 
 
+FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
+
+
+def _binding(text):
+    name, _, value = text.partition("=")
+    if not name.strip() or not value.strip() or "=" in value:
+        raise argparse.ArgumentTypeError("expected --bind NAME=ANGLE")
+    return [name, value]
+
+
+def _passes(text):
+    names = text.split(",") if text else []
+    for name in names:
+        if name not in PASSES:
+            raise argparse.ArgumentTypeError(f"unknown pass {name!r}, choose from {', '.join(PASSES)}")
+    return names
+
+
+def _natural(text):
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("expected a nonnegative integer")
+    return value
+
+
 def _path_samples(text):
-    values = [] if not text else list(map(float, text.split(",")))
+    try:
+        values = [] if not text else list(map(float, text.split(",")))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected comma-separated draws in [0,1)") from exc
     if any(not 0 <= v < 1 for v in values):
         raise argparse.ArgumentTypeError("samples must be in [0,1)")
     return values
+
+
+def _source(parser):
+    parser.add_argument("input", help="source file or - for standard input")
+    parser.add_argument("--from", dest="fmt", choices=FORMATS)
+    parser.add_argument("--entry", help="Lean expression, optionally followed by with { ... }")
+    parser.add_argument("-I", "--include", action="append", default=[], help="built Lean modules")
+
+
+def _bindings(parser):
+    parser.add_argument("--bind", type=_binding, action="append", default=[], metavar="NAME=ANGLE")
 
 
 def report_command(argv):
@@ -25,7 +65,7 @@ def report_command(argv):
                    help="JSON from llvqm debug --json (repeatable)")
     p.add_argument("--path-samples", action="append", type=_path_samples, default=[],
                    help="replay extra draws for this report (repeatable)")
-    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--max-qubits", type=_natural, default=20)
     a = p.parse_args(argv)
     if a.output.resolve() in {x.resolve() for x in [a.manifest, *a.records]}:
         p.error("cannot overwrite an input record")
@@ -41,42 +81,35 @@ def build_command(argv):
 
     p = argparse.ArgumentParser(prog="llvqm build",
                                 description="Check, optimize and compile device files offline.")
-    p.add_argument("input")
-    p.add_argument("--from", dest="fmt")
-    p.add_argument("--entry")
-    p.add_argument("-I", "--include", action="append", default=[])
+    _source(p)
     p.add_argument("-o", "--output", default="llvqm-build", help="parent of the new run directory")
     p.add_argument("--report", type=Path, help="write a self-contained HTML report")
     p.add_argument("--path-samples", action="append", type=_path_samples, default=[],
                    help="replay additional paths for --report (repeatable)")
-    p.add_argument("--target", action="append", help="kingston, forte, h2 or all (default)")
-    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
+    p.add_argument("--target", action="append", help="repeat or comma-separate kingston, forte, h2 or use all")
+    _bindings(p)
     p.add_argument("--objective", choices=list(OBJECTIVES), default="two-qubit")
     p.add_argument("--budget", type=int, default=DEFAULT_BUDGET, help=f"1 through {MAX_BUDGET}")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--seed", type=_natural, default=0)
     p.add_argument("--simulate", action="store_true")
-    p.add_argument("--samples", help="comma-separated draws, implies --simulate")
+    p.add_argument("--samples", type=_path_samples, help="comma-separated draws, implies --simulate")
     p.add_argument("--jit", action="store_true", help="also compare with the local LLVM JIT")
-    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--max-qubits", type=_natural, default=20)
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     try:
-        names = devices(a.target)
-        draws = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
+        names = devices([name for group in a.target for name in group.split(",")] if a.target else None)
     except ValueError as exc:
         p.error(str(exc))
     if a.path_samples and a.report is None:
         p.error("--path-samples requires --report")
-    if draws is not None and any(not 0 <= v < 1 for v in draws):
-        p.error("samples must be in [0,1)")
-    if not 1 <= a.budget <= MAX_BUDGET or a.seed < 0 or a.max_qubits < 0:
-        p.error("invalid budget, seed or qubit limit")
-    pairs = [value.split("=", 1) for value in a.bind]
-    if any(len(item) != 2 or not all(item) for item in pairs):
-        p.error("expected --bind NAME=ANGLE")
+    if a.report and a.input != "-" and a.report.resolve() == Path(a.input).resolve():
+        p.error("cannot replace the input with a report")
+    if not 1 <= a.budget <= MAX_BUDGET:
+        p.error(f"--budget must be between 1 and {MAX_BUDGET}")
     result = build(a.input, targets=names, output_dir=a.output, entry=a.entry, fmt=a.fmt,
-                   paths=a.include, bindings=pairs, objective=a.objective, budget=a.budget,
-                   seed=a.seed, simulate=a.simulate, samples=draws, jit=a.jit, max_qubits=a.max_qubits,
+                   paths=a.include, bindings=a.bind, objective=a.objective, budget=a.budget,
+                   seed=a.seed, simulate=a.simulate, samples=a.samples, jit=a.jit, max_qubits=a.max_qubits,
                    report=a.report, report_paths=a.path_samples)
     print(json.dumps(result, allow_nan=False) if a.json else describe(result))
     return result["status"]
@@ -111,32 +144,30 @@ def debug_command(argv):
     from llvqm.debug import Debugger, KINDS, describe, describe_comparison
     p = argparse.ArgumentParser(prog="llvqm debug",
                                 description="Replay a local circuit and inspect a pre-instruction state.")
-    p.add_argument("input")
-    p.add_argument("--from", dest="fmt")
-    p.add_argument("--entry")
-    p.add_argument("-I", "--include", action="append", default=[])
-    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
-    p.add_argument("--samples", help="comma-separated replay draws including resets")
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--step", type=int, default=0, help="starting event index, zero based")
+    _source(p)
+    _bindings(p)
+    p.add_argument("--samples", type=_path_samples, help="comma-separated replay draws including resets")
+    p.add_argument("--seed", type=_natural, default=0)
+    p.add_argument("--step", type=_natural, default=0, help="starting event index, zero based")
     p.add_argument("--break", choices=KINDS, dest="kind")
     p.add_argument("--occurrence", type=int, default=1, help="nth matching event starting at --step")
-    p.add_argument("--wire", type=int)
-    p.add_argument("--line", type=int)
-    p.add_argument("--back", type=int, default=0, help="move backward after the breakpoint")
-    p.add_argument("--max-qubits", type=int, default=20)
-    p.add_argument("--max-amplitudes", type=int, default=256)
-    p.add_argument("--offset", type=int, default=0, help="first amplitude index")
+    p.add_argument("--wire", type=_natural)
+    p.add_argument("--line", type=_natural)
+    p.add_argument("--back", type=_natural, default=0, help="move backward after the breakpoint")
+    p.add_argument("--max-qubits", type=_natural, default=20)
+    p.add_argument("--max-amplitudes", type=_natural, default=256)
+    p.add_argument("--offset", type=_natural, default=0, help="first amplitude index")
     p.add_argument("--diff", action="store_true", help="compare every optimization stage")
-    p.add_argument("--passes", default=",".join(PASSES), help="comma-separated optimization passes")
+    p.add_argument("--passes", type=_passes, default=",".join(PASSES), help="comma-separated optimization passes")
     p.add_argument("--jit", action="store_true", help="compare Lean and the local ORC path at each stage")
     p.add_argument("--against", type=Path, action="append", default=[],
                    help="append a comparison file after the chosen passes (repeatable)")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
-    samples = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
-    session = Debugger(a.input, samples, fmt=a.fmt, entry=a.entry, paths=a.include,
-                       bindings=[v.split("=", 1) for v in a.bind], seed=a.seed,
+    if a.occurrence < 1:
+        p.error("--occurrence must be positive")
+    session = Debugger(a.input, a.samples, fmt=a.fmt, entry=a.entry, paths=a.include,
+                       bindings=a.bind, seed=a.seed,
                        max_qubits=a.max_qubits, max_amplitudes=a.max_amplitudes, offset=a.offset)
     if a.step:
         session.seek(a.step)
@@ -146,7 +177,7 @@ def debug_command(argv):
         session.back(a.back)
     data = session.record()
     if a.diff or a.jit or a.against:
-        data["comparison"] = session.compare(passes=a.passes.split(",") if a.passes else (),
+        data["comparison"] = session.compare(passes=a.passes,
                                              stages=[(str(p), p) for p in a.against], jit=a.jit)
     if a.json:
         print(json.dumps(data, allow_nan=False))
@@ -166,7 +197,8 @@ def _sample_rows(path, ir):
             raise ValueError("expected header: qubits result-slots shot-count")
         qubits, results, count = map(int, header)
         if qubits != ir["qubits"] or results != slots(ir) or count < 1:
-            raise ValueError("sample header does not match the input circuit")
+            raise ValueError(f"sample header does not match the input circuit, expected "
+                             f"{ir['qubits']} {slots(ir)} SHOTS with SHOTS positive")
         for index in range(count):
             row = stream.readline().split()
             if not row or int(row[0]) != len(row)-1:
@@ -181,31 +213,31 @@ def reduce_command(argv):
     from llvqm.core import ROOT
     from llvqm.reduce import MODES, MAX_TRIALS, reduce_circuit
     p = argparse.ArgumentParser(prog="llvqm reduce", description="Shrink a local diagnostic example.")
-    p.add_argument("input")
-    p.add_argument("--from", dest="fmt")
-    p.add_argument("--entry")
-    p.add_argument("-I", "--include", action="append", default=[])
-    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
+    _source(p)
+    _bindings(p)
     p.add_argument("--mode", choices=MODES, default="jit",
                    help="compare local executors, passes, a gate omission or the shared UX predicate")
     p.add_argument("--gate", help="gate name for omit mode")
-    p.add_argument("--wire", type=int, help="wire for omit mode")
-    p.add_argument("--passes", default=",".join(PASSES))
-    p.add_argument("--samples")
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--wire", type=_natural, help="wire for omit mode")
+    p.add_argument("--passes", type=_passes, default=",".join(PASSES))
+    p.add_argument("--samples", type=_path_samples)
+    p.add_argument("--seed", type=_natural, default=0)
+    p.add_argument("--max-qubits", type=_natural, default=20)
     p.add_argument("--max-trials", type=int, default=MAX_TRIALS)
     p.add_argument("-o", "--output", default="llvqm-investigations")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     if not 1 <= a.max_trials <= MAX_TRIALS:
         p.error(f"--max-trials must be between 1 and {MAX_TRIALS}")
+    if a.mode == "ux" and a.samples is not None:
+        p.error("--mode ux supplies its own draws")
+    if a.mode != "omit" and (a.gate is not None or a.wire is not None):
+        p.error("--gate and --wire require --mode omit")
     if a.mode == "omit" and (not a.gate or a.wire is None or a.wire < 0):
         p.error("omit requires --gate and --wire")
-    samples = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
     data = reduce_circuit(a.input, mode=a.mode, entry=a.entry, fmt=a.fmt, paths=a.include,
-                          bindings=[v.split("=", 1) for v in a.bind], samples=samples, seed=a.seed,
-                          passes=a.passes.split(",") if a.passes else (), gate=a.gate, wire=a.wire,
+                          bindings=a.bind, samples=a.samples, seed=a.seed,
+                          passes=a.passes, gate=a.gate, wire=a.wire,
                           max_qubits=a.max_qubits, max_trials=a.max_trials, output_dir=a.output)
     if a.json:
         print(json.dumps(data, allow_nan=False))
@@ -223,7 +255,7 @@ def reproduce_command(argv):
     from llvqm.reduce import reproduce
     p = argparse.ArgumentParser(prog="llvqm reproduce", description="Recheck a reduced QIR investigation.")
     p.add_argument("manifest", type=Path)
-    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--max-qubits", type=_natural, default=20)
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     result = reproduce(a.manifest, max_qubits=a.max_qubits)
@@ -279,85 +311,100 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         return build_command(sys.argv[2:])
     if sys.argv[1:2] == ["verify-build"]:
         return recheck_command(sys.argv[2:])
-    p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
+    p = argparse.ArgumentParser(prog="llvqm", allow_abbrev=False, description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm " + __version__)
-    p.add_argument("command", choices="build report verify-build debug reduce reproduce compile verify inspect opt run export replay check-isa".split())
-    p.add_argument("input", type=str)
-    p.add_argument("--from", dest="src")
-    p.add_argument("--to", dest="dst")
-    p.add_argument("-o", "--output")
-    p.add_argument("--entry", help="Lean expression instead of the file's #run")
-    p.add_argument("-I", "--include", action="append", default=[], help="directory of built Lean modules")
-    p.add_argument("--bind", action="append", default=[], metavar="ANGLE=EXPR")
-    p.add_argument("--passes", default=",".join(PASSES))
-    p.add_argument("--trace", type=Path)
-    target = p.add_mutually_exclusive_group()
-    target.add_argument("--isa", type=Path)
-    target.add_argument("--target", choices=["ibm-kingston-composer-v1"])
-    p.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
-    p.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
-    p.add_argument("--seed", type=int)
-    p.add_argument("--samples", help="comma-separated reproducible samples for a single shot")
-    p.add_argument("--samples-file", type=Path, help="ORC header and one draw row per shot")
-    p.add_argument("--shots", type=int, default=1)
-    p.add_argument("--jit", action="store_true")
-    p.add_argument("--json", action="store_true")
-    p.add_argument("--max-qubits", type=int, default=20)
+    commands = p.add_subparsers(dest="command", required=True)
+    for name in ("compile", "verify", "inspect", "opt", "run", "export", "replay", "check-isa"):
+        sub = commands.add_parser(name, allow_abbrev=False)
+        _source(sub)
+        if name in ("verify", "check-isa"):
+            target = sub.add_mutually_exclusive_group(required=name == "check-isa")
+            target.add_argument("--isa", type=Path)
+            target.add_argument("--target", choices=["ibm-kingston-composer-v1"])
+        if name in ("opt", "replay"):
+            sub.add_argument("--trace", type=Path, required=name == "replay")
+        if name == "opt":
+            sub.add_argument("--passes", type=_passes, default=",".join(PASSES),
+                             help="comma-separated passes from " + ", ".join(PASSES))
+        if name in ("compile", "opt", "replay", "export"):
+            sub.add_argument("--to", dest="dst", choices=FORMATS)
+            sub.add_argument("--target", choices=["ibm-kingston-composer-v1"])
+            sub.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
+            sub.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])
+        if name not in ("verify", "check-isa"):
+            sub.add_argument("-o", "--output")
+            if name != "inspect":
+                _bindings(sub)
+        if name == "run":
+            draws = sub.add_mutually_exclusive_group()
+            draws.add_argument("--samples", type=_path_samples, help="comma-separated draws for one shot")
+            draws.add_argument("--samples-file", type=Path, help="ORC header and one draw row per shot")
+            draws.add_argument("--seed", type=_natural)
+            sub.add_argument("--shots", type=int)
+            sub.add_argument("--jit", action="store_true")
+            sub.add_argument("--json", action="store_true")
+            sub.add_argument("--counts", action="store_true", help="group results by bitstring")
+            sub.add_argument("--max-qubits", type=_natural, default=20)
     a = p.parse_args()
-    if a.samples_file and (a.command != "run" or a.shots != 1 or a.samples is not None or a.seed is not None):
-        p.error("--samples-file requires run without --samples, --shots or --seed")
     if a.command == "run":
+        if a.samples_file and a.shots is not None:
+            p.error("--samples-file cannot be combined with --shots")
+        if a.shots is None:
+            a.shots = 1
         if a.shots < 1:
             p.error("--shots must be positive")
         if a.shots > 1 and a.samples is not None:
             p.error("--samples requires a single shot, use --seed with --shots instead")
-    bindings = [x.split("=", 1) for x in a.bind]
-    if any(len(b) != 2 for b in bindings):
-        p.error("expected --bind NAME=ANGLE")
     if a.command == "check-isa" or (a.command == "verify" and (a.isa or a.target)):
         from llvqm.physical import check_input
-        if not (a.isa or a.target):
-            p.error("provide --isa or --target")
         isa = json.loads(a.isa.read_text()) if a.isa else a.target
         if a.isa and not isinstance(isa, dict):
             p.error("--isa requires a JSON object")
-        fmt = a.src
+        fmt = a.fmt
         if a.command == "check-isa" and a.input == "-" and (a.target or "llvqm_isa" in isa):
             fmt = fmt or "qasm"
         result = check_input(a.input, isa, a.entry, fmt, a.include)
         print(json.dumps(result))
         return result["status"]
-    ir = load(a.input, a.entry, a.src, a.include)
+    ir = load(a.input, a.entry, a.fmt, a.include)
     if a.command == "verify":
+        q, n = ir["qubits"], len(ir["blocks"])
+        print(f"valid: {q} qubit{'s' if q != 1 else ''}, {n} block{'s' if n != 1 else ''}")
         return 0
     if a.command == "run":
-        options = dict(bindings=bindings, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
+        options = dict(bindings=a.bind, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
         if a.samples_file:
-            results = run_samples(ir, _sample_rows(a.samples_file, ir), bindings=bindings,
+            results = run_samples(ir, _sample_rows(a.samples_file, ir), bindings=a.bind,
                                   jit=a.jit, max_qubits=a.max_qubits)
         elif a.shots == 1:
-            samples = list(map(float, a.samples.split(","))) if a.samples is not None else None
-            results = [run(ir, samples, **options)]
+            results = [run(ir, a.samples, **options)]
         else:
             results = run_shots(ir, a.shots, **options)
-        rows = []
-        for result in results:
-            rows.append(json.dumps(result) if a.json else "".join("1" if b else "0" for b in result["bits"]))
+        def bits(result):
+            return "".join("1" if b else "0" for b in result["bits"])
+
+        if a.counts:
+            frequencies = Counter(map(bits, results))
+            total = frequencies.total()
+            summary = [dict(bits=key, count=n, fraction=n/total) for key, n in sorted(frequencies.items())]
+            rows = [json.dumps(summary)] if a.json else [
+                f"{row['bits']}\t{row['count']}\t{row['fraction']:.10g}" for row in summary]
+        else:
+            rows = [json.dumps(result) if a.json else bits(result) for result in results]
         data = ("\n".join(rows) + "\n").encode()
     elif a.command == "inspect":
         from llvqm.metrics import metrics
-        data = (json.dumps(metrics(ir), indent=2) + "\n").encode()
+        from llvqm.qir import slots
+        data = (json.dumps(dict(metrics(ir), result_slots=slots(ir)), indent=2) + "\n").encode()
     else:
         if a.command == "opt":
-            ir, history = trace(ir, a.passes.split(","))
+            ir, history = trace(ir, a.passes)
             if a.trace:
                 a.trace.write_text(json.dumps(history, indent=2) + "\n")
         if a.command == "replay":
-            if not a.trace:
-                p.error("replay requires --trace")
             ir = replay(ir, json.loads(a.trace.read_text()))
         fmt = a.dst or (Path(a.output).suffix[1:] if a.output else None) or "llqir"
-        data = export(ir, fmt, bindings, target=a.target, version=a.qasm_version, consumer=a.consumer)
+        data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer)
     if a.output and a.output != "-":
         Path(a.output).write_bytes(data)
     else:

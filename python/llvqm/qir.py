@@ -494,8 +494,11 @@ def _instrument(text):
 
 
 def execute_batches(ir, batches, max_qubits, *, observe=False):
-    if ir["qubits"] > min(24, max_qubits) or slots(ir) > 1000000:
-        raise Error("qJIT capacity exceeded")
+    if ir["qubits"] > min(24, max_qubits):
+        raise Error(f"qJIT capacity exceeded: {ir['qubits']} qubits "
+                    f"(--max-qubits {max_qubits}, hard limit 24)")
+    if slots(ir) > 1000000:
+        raise Error(f"qJIT capacity exceeded: {slots(ir)} result slots (limit 1000000)")
     # User LLVM text is never executed: re-emit from the validated flow.
     qir = render(ir)
     verify_generated(ir, qir)

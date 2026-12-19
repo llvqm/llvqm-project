@@ -32,4 +32,9 @@ elab "#circuit " value:term " with " cfg:term : command => do
   if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
     elabCommand (← `(#eval LLVQM.emitEntry $value $cfg))
 
+syntax "#llvqm_entry " term (" with " term)? : command
+macro_rules
+  | `(#llvqm_entry $value with $cfg) => `(#eval LLVQM.emitEntry $value $cfg)
+  | `(#llvqm_entry $value) => `(#eval LLVQM.emitEntry $value)
+
 export LLVQM.Gate (h x y z s t sx sdg tdg)

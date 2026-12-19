@@ -6,11 +6,11 @@ from time import perf_counter_ns
 
 def metrics(ir):
     """One backward dynamic-programming step per checked DAG block."""
-    depths, worst = [], []
+    depths, worst, worst_multi = [], [], []
     gates = doubles = multi = measurements = 0
     for b in ir["blocks"]:
         times = {}
-        local = 0
+        local = local_multi = 0
         for op in b["ops"]:
             wires = op["wires"]
             name = op["name"]
@@ -22,14 +22,17 @@ def metrics(ir):
             elif name not in ("barrier", "reset"):
                 gates += 1
                 local += len(wires) == 2
-                multi += len(wires) >= 2
+                local_multi += len(wires) >= 2
+        multi += local_multi
         doubles += local
         children = () if b["test"] == -1 else (b["one"], b["zero"])
         depths.append(max(times.values(), default=0) + max((depths[i] for i in children), default=0))
         worst.append(local + max((worst[i] for i in children), default=0))
+        worst_multi.append(local_multi + max((worst_multi[i] for i in children), default=0))
     return {"qubits": ir["qubits"], "blocks": len(depths), "gates": gates,
             "two_qubit": doubles, "multi_qubit": multi, "measurements": measurements,
-            "path_two_qubit_max": worst[-1], "path_depth_bound": depths[-1],
+            "path_two_qubit_max": worst[-1], "path_multi_qubit_max": worst_multi[-1],
+            "path_depth_bound": depths[-1],
             "cost": gates + 2*multi + depths[-1]}
 
 

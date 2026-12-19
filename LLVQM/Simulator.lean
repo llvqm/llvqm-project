@@ -41,7 +41,7 @@ open Lean (toJson) in
 private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat)
     (cursor : Option Nat := none) (limit offset : Nat := 0) : Result (Execution × Observation) := do
   if c.qubits > maxQubits || c.qubits + 5 >= System.Platform.numBits then
-    throw s!"state-vector capacity exceeded: {c.qubits} qubits"
+    throw s!"state-vector capacity exceeded: {c.qubits} qubits (--max-qubits {maxQubits}, platform limit {System.Platform.numBits-6})"
   let mut state := StateVector.initial c.qubits
   let mut results : Std.HashMap Nat Bool := {}
   let mut history := #[]
@@ -62,7 +62,9 @@ private def simulateNumeric (c : Flow) (sample : Nat → Float) (maxQubits : Nat
       | "barrier" => pure ()
       | "measure" | "reset" =>
         let u := sample state.draws
-        unless u.isFinite && u >= 0 && u < 1 do throw s!"invalid draw {state.draws}"
+        unless u.isFinite && u >= 0 && u < 1 do
+          let rest := (block.ops.drop j).countP fun o => o.name == "measure" || o.name == "reset"
+          throw s!"invalid draw {state.draws} in block {i}, instruction {j}: need at least {state.draws+rest} draws on this path, got {state.draws} valid draws"
         let q := op.wires.head!
         let (post, bit, p0, p1) := StateVector.measureWithWeights (fun _ => u) state q
         if cursor.isSome then
