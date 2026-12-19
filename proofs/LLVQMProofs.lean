@@ -10,6 +10,8 @@ import LLVQMProofs.Map
 import LLVQMProofs.Rules
 import LLVQMProofs.FiniteStage
 import LLVQMProofs.PhaseFamily
+import LLVQMProofs.FiniteField
+import LLVQMProofs.StageOperators
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization
 import LLVQMProofs.FlowSemantics

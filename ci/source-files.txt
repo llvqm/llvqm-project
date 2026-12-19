@@ -94,6 +94,8 @@ proofs/LLVQMProofs/ControlledPhase.lean
 proofs/LLVQMProofs/Dynamic.lean
 proofs/LLVQMProofs/Emission.lean
 proofs/LLVQMProofs/Exact.lean
+proofs/LLVQMProofs/FieldImports.lean
+proofs/LLVQMProofs/FiniteField.lean
 proofs/LLVQMProofs/FiniteStage.lean
 proofs/LLVQMProofs/FlowSemantics.lean
 proofs/LLVQMProofs/Forte.lean
@@ -125,6 +127,7 @@ proofs/LLVQMProofs/Quantum/Measurement.lean
 proofs/LLVQMProofs/Routing.lean
 proofs/LLVQMProofs/Rules.lean
 proofs/LLVQMProofs/Semantics.lean
+proofs/LLVQMProofs/StageOperators.lean
 proofs/LLVQMProofs/Symbolic.lean
 proofs/LLVQMProofs/Toffoli.lean
 proofs/LLVQMProofs/Transport.lean

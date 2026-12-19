@@ -122,7 +122,21 @@ run_cmd do
     ``QJIT.EntryV1.compile_spec, ``PhaseFamily.one_wire, ``PhaseFamily.stage_one_wire,
     ``PhaseFamily.ζ_norm, ``PhaseFamily.tensor_power, ``PhaseFamily.stage_family,
     ``PhaseFamily.special_sizes, ``PhaseFamily.gates_step, ``PhaseFamily.specialization,
-    ``PhaseFamily.coherent_specialization]
+    ``PhaseFamily.coherent_specialization,
+    ``IR.FiniteStage.specialize_root, ``IR.FiniteStage.specialize_half,
+    ``IR.FiniteStage.specialize_star, ``IR.FiniteStage.F49.field,
+    ``IR.FiniteStage.F49.size, ``IR.FiniteStage.F49.frobenius,
+    ``IR.FiniteStage.F49.primitive, ``IR.FiniteStage.F49.norm,
+    ``IR.FiniteStage.F49.no_sixteenth, ``IR.FiniteStage.F49.images,
+    ``IR.FiniteStage.F49.reject_trivial, ``IR.FiniteStage.map_adjoint,
+    ``IR.FiniteStage.map_scalar, ``IR.FiniteStage.embed_matrix_injective,
+    ``IR.FiniteStage.entries, ``IR.FiniteStage.Admits.faithful,
+    ``IR.FiniteStage.Admits.lift_mul, ``IR.FiniteStage.Admits.wire,
+    ``IR.FiniteStage.admit_H, ``IR.FiniteStage.admit_X,
+    ``IR.FiniteStage.admit_turn, ``IR.FiniteStage.admit_rz,
+    ``IR.FiniteStage.Instruction.standard_run, ``IR.FiniteStage.Instruction.map_gate,
+    ``IR.FiniteStage.Instruction.map_circuit, ``IR.FiniteStage.map_weight,
+    ``IR.FiniteStage.family, ``IR.FiniteStage.realizations]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do
