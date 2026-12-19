@@ -1,5 +1,6 @@
 import base64
 from copy import deepcopy
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +22,16 @@ def model(html):
     return json.loads(match[1])
 
 
+def check_artifact(test, view, saved):
+    rest = dict(saved)
+    rows = rest.pop("rounding")
+    maxima = {unit: str(max(Decimal(r["absoluteErrorUpperBound"]) for r in rows if r["unit"] == unit))
+              for unit in {r["unit"] for r in rows}}
+    test.assertEqual(view, dict(rest, roundingSummary=dict(
+        count=len(rows), nonzero=sum(Decimal(r["absoluteErrorUpperBound"]) != 0 for r in rows),
+        maxAbsoluteErrorUpperBound=maxima)))
+
+
 class Reports(unittest.TestCase):
     def test_success_and_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -40,7 +51,7 @@ class Reports(unittest.TestCase):
             self.assertEqual(data["optimization"]["rewrites"][0]["rule"], "merge-rz")
             device = data["devices"]["forte"]
             self.assertEqual(device["search"], saved["devices"]["forte"]["search"])
-            self.assertEqual(device["artifact"], saved["devices"]["forte"]["artifact"])
+            check_artifact(self, device["artifact"], saved["devices"]["forte"]["artifact"])
             self.assertEqual(data["files"], ["forte.json"])
             self.assertEqual(llvqm.recheck_build(saved)["files"], data["files"])
             for tag, marker in (("style", "style-src"), ("script", "script-src")):
@@ -48,6 +59,40 @@ class Reports(unittest.TestCase):
                 sha = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
                 self.assertIn(f"{marker} 'sha256-{sha}'", html)
             self.assertIn("default-src 'none'", html)
+
+    def test_compact_rounding_without_mutating_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = llvqm.build(flow(1, [block([op("x", 0)])], 0), targets="forte", budget=1, output_dir=tmp)
+            receipt = saved["devices"]["forte"]["artifact"]
+            row = dict(exactRadians="0", unit="turn", value=0.0, absoluteErrorUpperBound="0")
+            receipt["rounding"] = []
+            small = llvqm.render_report(saved)
+            check_artifact(self, model(small)["devices"]["forte"]["artifact"], receipt)
+            receipt["rounding"] = [row] * 7094 + [
+                dict(row, absoluteErrorUpperBound=bound) for bound in ("9E-402", "1.003E-401", "0.00")]
+            full = deepcopy(saved)
+            html = llvqm.render_report(saved)
+            self.assertEqual(saved, full)
+            self.assertLess(len(html), len(small) + 100)
+            self.assertNotIn('"exactRadians"', html)
+            artifact = model(html)["devices"]["forte"]["artifact"]
+            check_artifact(self, artifact, receipt)
+            self.assertEqual(artifact["roundingSummary"], dict(count=7097, nonzero=2,
+                             maxAbsoluteErrorUpperBound={"turn": "1.003E-401"}))
+            for bad in ("-1", "NaN", "Infinity", "bad"):
+                receipt["rounding"] = [dict(row, absoluteErrorUpperBound=bad)]
+                with self.assertRaisesRegex(llvqm.Error, "rounding bound"):
+                    llvqm.render_report(saved)
+
+    def test_named_path_groups_preserve_public_order(self):
+        registers = [dict(name="Bell", width=2), dict(name="XX", width=2)]
+        ir = flow(2, [block([op("h", 0), op("measure", 0), op("measure", 1, slot=1)],
+                            [1, 0, -2, -1])], 4, registers=registers)
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp, samples=[.25, .25])
+            view = report_data(saved, paths=[[.75, .25]])
+            self.assertEqual(view["input"]["registers"], registers)
+            self.assertEqual([row["bits"] for row in view["paths"]], ["0110", "0010"])
 
     def test_extra_paths_and_records(self):
         with tempfile.TemporaryDirectory() as tmp:

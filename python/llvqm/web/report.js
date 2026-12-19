@@ -51,17 +51,63 @@
     if (move) focus(get("source"));
   };
   const link = p => btn(loc(p), "line-link", () => pick(p));
+  const flag = value => value ? tr("Yes", "はい") : tr("No", "いいえ");
+  const values = {
+    "two-qubit": "最悪経路の2量子ビットゲート数", depth: "深さ", total: "2量子ビットゲート総数",
+    "data-only phase": "データ量子ビットだけで補正",
+    "determinant excludes a data-only phase correction": "行列式の制約により補助量子ビットが必要",
+    checked: "合格", pending: "未実行", error: "エラー", violation: "制約違反", unverified: "未確認",
+    ancillas: "補助量子ビット数", path_two_qubit_max: "最悪経路の2量子ビットゲート数",
+    path_depth_bound: "深さ上限", two_qubit: "2量子ビットゲート総数", id: "候補番号",
+    radian: "ラジアン", turn: "回転", branch: "分岐", jump: "ジャンプ", return: "出力", reset: "リセット"
+  };
+  const valueLabel = key => japanese && Object.hasOwn(values, key) ? values[key] : key;
+  const reason = (candidate, search) => {
+    const text = candidate.reason;
+    if (!japanese) return text;
+    if (text.startsWith("Best checked candidate under "))
+      return "合格した候補を " + search.order.map(valueLabel).join(" → ") + " の順に比較して採用しました。";
+    if (text === "Equal objective, later proposal") return "評価値が同じため、先に提案された候補を採用しました。";
+    const match = /^(\w+) (\d+) exceeds selected (\d+)$/.exec(text);
+    return match ? valueLabel(match[1]) + "が " + match[2] + " で、採用候補の " + match[3] + " を上回ります。" : text;
+  };
   const diagnostic = issue => {
     const exact = sites.get(issue.block + "/" + issue.instruction);
     const point = issue.line ? (exact?.line === issue.line ? exact :
       input.locations.find(p => p.line === issue.line && p.file === input.name)) : null;
     const p = point || (issue.block != null ? {block: issue.block, instruction: issue.instruction} : null);
+    const limit = /requires at least (\d+) native correction gates \(limit (\d+)\)/.exec(issue.message);
     const translations = {
       "conditional-op": ["条件分岐内の測定またはリセットに制約があります。", "分岐内での操作に対応する H2 を試してください。"],
       "branch": ["この機種では条件分岐を使えません。", "H2 を試すか、測定結果による分岐を見直してください。"],
       "nested": ["分岐の入れ子に対応していません。", "条件を簡略化するか、H2 を試してください。"],
       "repeat": ["同じ量子ビットを繰り返し測定できません。", "終端で各量子ビットを一度だけ測定するか、H2 を試してください。"],
-      "mid-measure": ["終端以外の測定には対応していません。", "動作を保てる場合は末尾で測定するか、H2 を試してください。"]
+      "mid-measure": ["終端以外の測定には対応していません。", "動作を保てる場合は末尾で測定するか、H2 を試してください。"],
+      direction: ["接続の向きが逆です。", "配置または機種を変更してください。"],
+      disconnected: ["この配置では交換経路が見つかりません。", "配置または機種を変更してください。"],
+      adapter: ["Kingston の検証に必要な openqasm3 を読み込めません。", "python/requirements.txt の依存パッケージをインストールしてください。"],
+      tool: issue.message.includes("Lean") ?
+        ["Lean を起動できません。", "指定の Lean をインストールするか、.llqir を使用してください。"] :
+        ["LLVM ツールを起動できません。", "LLVM_BIN に必要なツールのあるディレクトリを指定してください。--jit には lli も必要です。"],
+      "simulation-limit": ["ローカルシミュレーションの上限を超えました。", "--max-qubits と実行環境の上限を確認するか、シミュレーションを省いてください。"],
+      simulation: ["シミュレーションに失敗しました。", "乱数列、量子ビット数、パラメータ、LLVM 環境を確認してください。"],
+      "phase-capacity": ["位相補正用の配線が不足しています。", "ゼロに初期化した量子ビットを1個確保するか、より大きな機種を選んでください。"],
+      "phase-limit": [limit ?
+        "位相補正には少なくとも " + limit[1] + " ゲートが必要です（上限 " + limit[2] + "）。" :
+        "位相補正に必要なゲート数が上限を超えました。", "位相補正のコストを減らすか、別の機種を試してください。"],
+      "phase-placement": ["位相補正に必要な接続経路がありません。", "配置または機種を変更してください。"],
+      "phase-unverified": ["位相補正を厳密に合成できるか確認できません。", "対応する位相または別の機種を試してください。"],
+      capacity: ["量子ビット数が機種の上限を超えています。", "回路の幅を減らすか、より大きな機種を選んでください。"],
+      bindings: ["パラメータの指定を確認できません。", "各パラメータに --bind NAME=ANGLE で値を指定してください。"],
+      proof: ["変換に必要な証明を確認できません。", "対応する Lean カーネルを再ビルドし、証明監査を実行してください。"],
+      candidates: ["検査に合格した候補がありません。", "各候補の診断をレポートまたは JSON で確認してください。"],
+      input: ["入力を処理できません。", "ファイルの場所、形式、内容と読み取り権限を確認してください。"],
+      output: ["出力を保存できません。", "保存先と書き込み権限を確認してください。"],
+      optimization: ["最適化を完了できません。", "命令列と変換履歴を確認してください。"],
+      readback: ["機種別ファイルの照合を完了できません。", "読み戻した値、ツールとアダプターのバージョンを確認してください。"],
+      device: ["機種の検査を完了できません。", "機種情報、アダプターと実行環境を確認してください。"],
+      native: ["機種別命令への変換を完了できません。", "回路、パラメータと機種の制約を確認してください。"],
+      report: ["レポートを生成できません。", "保存先と測定経路の指定を確認してください。"]
     };
     const ja = japanese && Object.hasOwn(translations, issue.code) ? translations[issue.code] : null;
     return box("issue", box("line", code(issue.code), p ? link(p) : null),
@@ -72,17 +118,27 @@
   function summary() {
     const source = filename || tr("Input unavailable", "入力を読み込めません");
     document.title = source + " · LLVQM";
+    const passed = data.files.length;
+    const mixed = passed > 0 && passed < data.targets.length;
+    const decision = passed === data.targets.length ? {status: 0} : data;
+    const headline = mixed ? tr("Partial success", "一部成功") : verdict(decision);
     const intro = box("intro",
       box("", span(tr("OFFLINE BUILD", "オフラインビルド"), "eyebrow"), el("h1", "", source)),
-      box("decision " + tone(data.status),
-          el("strong", "", verdict(data)), span(tr("Exit ", "終了コード ") + data.status),
+      box("decision " + (mixed ? "partial" : tone(decision.status)),
+          el("strong", "", headline), span(tr("Exit ", "終了コード ") + data.status),
           span(data.files.length + " / " + data.targets.length + tr(" devices checked", " 機種合格"))));
     const n = input.qubits;
     if (data.input) intro.firstChild.append(box("line meta",
       span(n + tr(n === 1 ? " qubit" : " qubits", " 量子ビット")),
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
-    const notes = data.diagnostics.filter(d => !d.device).map(diagnostic);
+    const notes = data.diagnostics.filter(d => !d.device).map(item => {
+      const status = item.severity === "unverified" ? 3 : 1;
+      const stage = item.code.startsWith("simulation") ? tr("Simulation", "シミュレーション") :
+        tr("Build", "ビルド");
+      return box("build-issue", span(stage + " · " + verdict({status}), "pill " + tone(status)),
+                 diagnostic(item));
+    });
     get("summary").replaceChildren(intro, ...notes);
   }
 
@@ -120,9 +176,14 @@
       const entries = [
         keyval(tr("Readback", "読み戻し"), file.readbackHash),
         keyval(tr("Exact target", "変換結果"), file.targetHash),
-        keyval(tr("Rounded angles", "角度照合数"), file.rounding.length),
+        keyval(tr("Rounded angles", "角度照合数"), file.roundingSummary.count),
+        keyval(tr("Nonzero error bounds", "誤差上限が非ゼロの件数"), file.roundingSummary.nonzero),
+        ...Object.entries(file.roundingSummary.maxAbsoluteErrorUpperBound).map(([unit, value]) =>
+          keyval(tr("Maximum absolute error bound", "絶対誤差上限の最大値"), value + " " + valueLabel(unit))),
         keyval(tr("Directory", "保存先"), data.directory)];
-      if (file.rounding.length) entries.push(el("pre", "raw", JSON.stringify(file.rounding, null, 2)));
+      if (file.roundingSummary.count) entries.push(muted(tr(
+        "The build JSON contains the full rounding record for each angle.",
+        "角度ごとの丸めの明細はビルド JSON に保存されています。")));
       left.append(details(tr("File checks and rounding", "ファイル照合と丸め"), ...entries));
     }
     for (const d of item.diagnostics) left.append(diagnostic(d));
@@ -158,7 +219,7 @@
         const state = value === "checked" ? 0 : value === "violation" || value === "error" ? 1 : 3;
         const mark = state === 0 ? "✓ " : state === 1 ? "× " : "– ";
         const badge = span(mark + name, "check " + tone(state));
-        badge.title = name + " · " + value;
+        badge.title = name + " · " + valueLabel(value);
         badge.setAttribute("aria-label", badge.title);
         checks.append(badge);
       }
@@ -167,13 +228,14 @@
         metric(tr("Depth bound", "深さ上限"), c.metrics.path_depth_bound),
         metric(tr("Phase ancillas", "位相補助"), c.ancillas)) : null;
       const plan = details(tr("Placement and reasoning", "配置と選定理由"),
-        c.diagnostic ? null : el("p", "", c.reason), keyval(tr("Objective", "目的"), search.objective),
+        c.diagnostic ? null : el("p", "", reason(c, search)),
+        keyval(tr("Objective", "目的"), valueLabel(search.objective)),
         keyval(tr("Initial placement", "初期配置"), "[" + c.plan.placement.join(", ") + "]"),
         keyval(tr("Passes", "最適化"), c.plan.passes.join(" → ") || "—"),
-        keyval(tr("Template", "分解方式"), c.plan.alternate ? "alternate" : "standard"),
-        keyval(tr("Retain swaps", "交換後の配置を保持"), c.plan.retain),
-        keyval(tr("Reversed path", "逆向き経路"), c.plan.reverse),
-        c.allocation ? keyval(tr("Phase", "位相"), c.allocation.reason) : null,
+        keyval(tr("Template", "分解方式"), c.plan.alternate ? tr("alternate", "代替") : tr("standard", "標準")),
+        keyval(tr("Retain swaps", "交換後の配置を保持"), flag(c.plan.retain)),
+        keyval(tr("Reversed path", "逆向き経路"), flag(c.plan.reverse)),
+        c.allocation ? keyval(tr("Phase", "位相"), valueLabel(c.allocation.reason)) : null,
         c.theorem ? keyval(tr("Theorem", "定理"), c.theorem) : null,
         c.evidence ? keyval(tr("Evidence", "照合記録"), c.evidence.sha256) : null);
       body.replaceChildren(checks);
@@ -251,7 +313,9 @@
       const low = targets.length ? Math.min(...targets) : 34;
       const high = targets.length ? Math.max(...targets) : 34;
       const group = svg("g", {role:"button", tabindex:0, class:"operation",
-        "aria-label":op.name+" "+op.wires.map(q => "q"+q).join(", ")+" · "+loc(p)});
+        "aria-label":op.name+" "+op.wires.map(q => "q"+q).join(", ")+
+          (op.name === "measure" && m ? tr(" · result ", " · 測定値 ") + Number(m.bit) : "") +
+          " · "+loc(p)});
       group.dataset.op = i + "/" + j;
       const activate = () => {trigger = group; pick(p);};
       group.addEventListener("click", activate);
@@ -259,7 +323,7 @@
         if (ev.key === "Enter" || ev.key === " ") {ev.preventDefault(); activate();}
       });
       if (targets.length > 1) group.append(svg("line", {x1:x,x2:x,y1:low,y2:high,class:"connector"}));
-      const text = op.name === "measure" ? (m ? "M"+Number(m.bit) : "M") :
+      const text = op.name === "measure" ? (m ? "M="+Number(m.bit) : "M") :
                    op.name === "reset" ? "|0⟩" : op.name.toUpperCase();
       for (const [k, pos] of (targets.length ? targets : [34]).entries()) {
         if (op.name === "barrier") {
@@ -304,7 +368,7 @@
                                                  "元の行を特定できないため、IR の位置を表示します。")));
     const point = data.paths[pathIndex]?.events.find(e => e.block === p.block && e.instruction === p.instruction);
     body.append(excerpt, box("line source-point", code("B"+p.block+" · #"+p.instruction),
-                             code(name+" "+(op ? op.wires.map(q=>"q"+q).join(" ") : ""))));
+                             code(valueLabel(name)+" "+(op ? op.wires.map(q=>"q"+q).join(" ") : ""))));
     if (point && "p1" in point) {
       body.append(el("p", "sample mono", "P(1) "+point.p1+" · u["+point.draws+"] "+point.sample+
                      " → "+Number(point.bit)));
@@ -318,6 +382,20 @@
     host.replaceChildren(body, nav);
     for (const node of document.querySelectorAll("[data-op]"))
       node.setAttribute("aria-pressed", String(node.dataset.op === p.block+"/"+p.instruction));
+  }
+
+  function outputLabel(bits) {
+    const groups = input.registers;
+    if (!bits) return "∅";
+    if (!groups?.length || (groups.length === 1 && groups[0].name === "out")) return bits;
+    let start = 0;
+    const labels = [];
+    for (const {name, width} of groups) {
+      if (!name || !Number.isSafeInteger(width) || width < 0) return bits;
+      labels.push(name + ": " + (bits.slice(start, start + width) || "∅"));
+      start += width;
+    }
+    return start === bits.length ? labels.join(" | ") : bits;
   }
 
   function renderPath() {
@@ -346,7 +424,7 @@
     const buttons = box("readouts");
     for (const e of events) {
       const p = locate(e.block,e.instruction);
-      const label = (e.kind === "reset" ? "reset " : "") + (p.wireName || "q"+e.wire);
+      const label = (e.kind === "reset" ? tr("reset ", "リセット ") : "") + (p.wireName || "q"+e.wire);
       const button = btn(box("", el("strong","mono", label+" = "+Number(e.bit)), muted(loc(p))),
         "readout", () => {trigger = button; pick(p);});
       button.dataset.op = e.block+"/"+e.instruction;
@@ -366,7 +444,7 @@
     } else host.append(muted(tr("Use --simulate or add --path-samples to inspect measurements.",
                                  "測定を調べるには --simulate または --path-samples を指定してください。")));
     renderSource();
-    get("announce").textContent = path ? tr("Output ", "出力 ") + path.bits : "B" + block;
+    get("announce").textContent = path ? tr("Output ", "出力 ") + outputLabel(path.bits) : "B" + block;
   }
 
 
@@ -378,13 +456,14 @@
     if (data.paths.length) {
       paths.append(muted(tr("Output", "出力")));
       data.paths.forEach((p, i) => {
-        const button = btn(p.bits || "∅", "choice mono", () => {
+        const label = outputLabel(p.bits);
+        const button = btn(label, "choice mono", () => {
           pathIndex = i;
           for (const other of paths.querySelectorAll("button"))
             other.setAttribute("aria-pressed", String(other === button));
           renderPath();
         }, pathIndex === i);
-        button.setAttribute("aria-label", tr("Path ", "経路 ") + (i+1) + " · " + (p.bits || "∅"));
+        button.setAttribute("aria-label", tr("Path ", "経路 ") + (i+1) + " · " + label);
         button.title = "#" + (i+1) + "  " + p.samples.join(", ");
         paths.append(button);
       });
@@ -413,12 +492,32 @@
       "表示はローカル再生の結果です。経路を変えても、上の機種判定には影響しません。")));
   }
 
+  function passHistory(trace) {
+    const table = el("table", "pass-history");
+    const headings = [tr("Pass", "最適化パス"), tr("Changed blocks", "変更ブロック数"),
+                      tr("Edited instructions", "変更範囲の命令数")];
+    const title = tr("Pass history", "変換履歴");
+    table.setAttribute("aria-label", title);
+    table.append(el("thead", "", el("tr", "", ...headings.map(text => el("th", "", text)))));
+    const body = el("tbody");
+    for (const row of trace) {
+      const count = key => row.changes.reduce((sum, change) => sum + change[key].length, 0);
+      const name = Array.isArray(row.pass) ? row.pass.join(" → ") : row.pass;
+      const edit = row.changes.length ? count("original") + " → " + count("replacement") : "—";
+      body.append(el("tr", "", el("th", "mono", name), el("td", "", String(row.changes.length)),
+                     el("td", "", edit)));
+    }
+    table.append(body);
+    return details(title, table);
+  }
+
   function analysis() {
     const perf = data.performance, opt = data.optimization;
     const host = get("performance");
     host.replaceChildren();
     get("analysis").hidden = !perf && !opt;
     const stats = box("stats");
+    const needsPsutil = /\bpsutil\b/i.test(perf?.memory?.unavailable);
     if (opt) {
       const delta = key => {
         const x = opt.before[key], y = opt.after[key];
@@ -429,7 +528,8 @@
                    metric(tr("Depth bound","深さ上限"), delta("path_depth_bound")));
     }
     if (perf) {
-      const memory = perf.peakRssBytes == null ? "—" : (perf.peakRssBytes/1048576).toFixed(1)+" MiB";
+      const memory = perf.peakRssBytes != null ? (perf.peakRssBytes/1048576).toFixed(1)+" MiB" :
+        needsPsutil ? tr("Needs psutil", "psutil が必要") : "—";
       stats.append(metric(tr("Build time","ビルド時間"), time(perf.elapsedNs)),
                    metric(tr("Sampled peak RSS","観測最大 RSS"), memory));
     }
@@ -449,14 +549,20 @@
           "隣り合う逆ゲートの対を相殺しました。")));
         body.append(row);
       }
-      body.append(details(tr("Pass history", "変換履歴"), el("pre","raw",JSON.stringify(opt.trace, null, 2))));
+      body.append(passHistory(opt.trace));
       host.append(body);
     }
     if (perf) {
       const meta = details(tr("Timings and memory", "処理時間とメモリ"),
         muted(tr("Sampled process-tree RSS, including subprocesses. Short peaks can be missed.",
                  "子プロセスを含む RSS の標本値です。短時間のピークは含まれない場合があります。")));
-      if (perf.memory.unavailable) meta.append(el("p","",perf.memory.unavailable));
+      if (perf.memory.unavailable) {
+        const message = needsPsutil ?
+          tr("Memory sampling needs psutil.", "メモリの計測には psutil が必要です。") :
+          tr("Memory sampling was unavailable.", "メモリを計測できませんでした。");
+        meta.append(el("p", "memory-note", message),
+          details(tr("Original diagnostic", "診断の原文"), code(perf.memory.unavailable)));
+      }
       for (const t of perf.passes) {
         const prefix = t.device ? names[t.device] + " #" + t.candidate : tr("Input","入力");
         meta.append(keyval(prefix + " · " + t.passes.join(" + "), time(t.elapsedNs)));

@@ -16,7 +16,7 @@ from llvqm.artifacts import verify
 from llvqm.core import PASSES, ROOT, block, digest, flow, instruction as op
 from llvqm.profiles import DEVICES, PINS
 from test_build import EX, launch
-from test_report import model
+from test_report import check_artifact, model
 
 FILES = ["kingston.qasm", "forte.json", "h2.bc"]
 
@@ -58,7 +58,7 @@ class Integration(unittest.TestCase):
             if item["status"]:
                 self.assertNotIn("artifact", item)
                 continue
-            self.assertEqual(item["artifact"], view["devices"][name]["artifact"])
+            check_artifact(self, view["devices"][name]["artifact"], item["artifact"])
             report = item["search"]
             self.assertEqual(report["objective"], "two-qubit")
             winner = report["candidates"][report["selected"]]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
@@ -30,6 +31,27 @@ def _path(src, bindings, samples, result, events, max_qubits):
                 events=events, samples=samples, command=command)
 
 
+def _artifact(receipt):
+    """Keep exact decimal maxima per unit without duplicating the angle ledger."""
+    maxima = {}
+    nonzero = 0
+    rows = receipt["rounding"]
+    for row in rows:
+        try:
+            bound = Decimal(row["absoluteErrorUpperBound"])
+        except (InvalidOperation, TypeError, KeyError) as exc:
+            raise Error("invalid rounding bound") from exc
+        if not bound.is_finite() or bound < 0:
+            raise Error("invalid rounding bound")
+        unit = row["unit"]
+        maxima[unit] = max(maxima.get(unit, bound), bound)
+        nonzero += int(not bound.is_zero())
+    result = {k: v for k, v in receipt.items() if k != "rounding"}
+    result["roundingSummary"] = dict(count=len(rows), nonzero=nonzero,
+                                     maxAbsoluteErrorUpperBound={k: str(v) for k, v in maxima.items()})
+    return result
+
+
 def report_data(build, records=(), *, paths=(), max_qubits=20):
     """Project the saved verdicts without reranking or filtering devices by path."""
     if build["schema"] != "llvqm.build/1":
@@ -46,10 +68,11 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
             continue
         if item["device"] != key or (item["status"] == 0) != ("artifact" in item):
             raise Error("inconsistent device or file")
+        statuses.append(item["status"])
+        results[key] = {k: v for k, v in item.items() if k not in ("transformation", "artifact")}
         if "artifact" in item:
             files.append(item["artifact"]["file"])
-        statuses.append(item["status"])
-        results[key] = {k: v for k, v in item.items() if k != "transformation"}
+            results[key]["artifact"] = _artifact(item["artifact"])
     statuses.extend(3 if e["severity"] == "unverified" else 1 for e in build["diagnostics"])
     if (files != build["files"] or aggregate(statuses) != build["status"]
             or {0: "checked", 1: "failed", 3: "unverified"}[build["status"]] != build["verdict"]):
@@ -67,6 +90,7 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
     data["input"] = dict(name=src["name"], hash=src["hash"], locations=src.get("locations", []))
     data["input"]["qubits"] = src["ir"]["qubits"]
     data["input"]["blocks"] = src["ir"]["blocks"]
+    data["input"]["registers"] = src["ir"]["registers"]
     bindings = build["bindings"]
     execution = build.get("execution")
     if execution and "comparison" in execution:
