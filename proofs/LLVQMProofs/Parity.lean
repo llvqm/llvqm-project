@@ -139,7 +139,7 @@ theorem fan_apply (line : Bool) (a : Angle) (t : Fin n) (cs : List (Fin n))
     obtain ⟨ht,hcs⟩ := List.nodup_cons.mp valid
     simp only [List.mem_cons,not_or] at ht
     obtain ⟨hc,nd⟩ := List.nodup_cons.mp hcs
-    let sub := if line then [swap t c] ++ fan line a c cs ++ [swap t c]
+    let sub := if line && !cs.isEmpty then [swap t c] ++ fan line a c cs ++ [swap t c]
                else fan line a t cs
     have aux (B : Reg n) (k : Basis n) : (product n sub * B) k j =
         cis (sign (k t) (shift a cs k)) * B k j := by
@@ -190,13 +190,14 @@ theorem scalar (line : Bool) (a : Angle) (ts : List (Fin n))
   rw [Matrix.mul_one,cancel] at h
   exact h
 
-theorem synthesize_sound {line : Bool} {labels : List ℕ} {a : Angle} {ops : List Op}
-    (ok : synthesize n labels line a = .ok ops) :
+theorem synthesize_sound {g : Routing.Graph} {line : Bool} {labels : List ℕ} {a : Angle} {ops : List Op}
+    (ok : synthesize n labels line g a = .ok ops) :
     Native.ideal n ops = cis (Exact.value a) • (1 : Reg n) := by
   unfold synthesize at ok
   split at ok
   · dsimp only at ok
-    obtain ⟨used,_,h⟩ := Exact.bind_ok ok
+    obtain ⟨_,_,h⟩ := Exact.bind_ok ok
+    obtain ⟨used,_,h⟩ := Exact.bind_ok h
     split at h
     · rename_i valid
       rw [emitted h]

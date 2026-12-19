@@ -255,17 +255,20 @@ def Necessary (b : Backend) (p : Target.Program) (capacity : ℕ) (init : Bool)
     ∃ xs, Phase.amounts b.family p.flow = .ok xs ∧
       ∃ a ∈ xs, Phase.obstructed b.family p.placement.length a = .ok true
 
-theorem successful {p : Target.Program} {cap : ℕ} {init : Bool} {o : Output}
-    (ok : translate b cap init p = .ok o) :
+theorem successful {p : Target.Program} {graph : Routing.Graph} {init : Bool} {o : Output}
+    (ok : translate b graph init p = .ok o) :
     o.source = p ∧ o.ctx.n = p.flow.qubits ∧ o.ctx.aux = o.program.ancilla ∧
     o.program.placement = p.placement ∧ o.program.flow.blocks.size = p.flow.blocks.size ∧
-    (∀ q, o.program.ancilla = some q → Necessary b p cap init q) ∧ Covered o := by
+    (∀ q, o.program.ancilla = some q → Necessary b p graph.capacity init q) ∧ Covered o := by
   unfold translate at ok
   obtain ⟨debts,hd,h⟩ := Exact.bind_ok ok
   obtain ⟨plan,hp,h⟩ := Exact.bind_ok h
   split at h
   case isFalse => contradiction
+  obtain ⟨_,_,h⟩ := Exact.bind_ok h
   obtain ⟨traces,ht,r⟩ := Exact.bind_ok h
+  split at r
+  case isFalse => contradiction
   cases r
   obtain ⟨size,each⟩ := Optimize.array_mapM_spec _ _ _ ht
   refine ⟨rfl,rfl,rfl,rfl,by simp [Output.program,size],?_,?_⟩

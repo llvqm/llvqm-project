@@ -51,6 +51,26 @@ class PhysicalKingston(unittest.TestCase):
         with self.assertRaises(RouteError):
             lower(ir, "kingston", labels=[0, 2])
 
+    def test_correction_path(self):
+        from llvqm.core import UnknownCapability
+        from llvqm.metrics import metrics
+        # Sorted addresses would try to couple 4 and 16 after routing.
+        placements = [[3, 23, 22, 16, 2, 4, 1], [1, 16, 4, 3, 23, 22, 2]]
+        data = profile("kingston")
+        ir = flow(7, [block([op("p", 0, angles=["pi/8"])])], 0)
+        for labels in placements:
+            result = lower(ir, data, labels=labels)
+            out = result["program"]["flow"]
+            pairs = [u["wires"] for u in out["blocks"][0]["ops"] if u["name"] == "cz"]
+            self.assertTrue(pairs)
+            self.assertTrue(all(pair in data["coupling"] for pair in pairs))
+            self.assertEqual(result["phase"]["gates"], metrics(out)["gates"] - 1)
+            self.assertEqual(result["phase"]["two_qubit"], len(pairs))
+            self.assertIsNone(result["program"]["ancilla"])
+        full = flow(7, [block([op("p", 0, angles=["pi/32"])])], 0)
+        with self.assertRaisesRegex(UnknownCapability, "coupled path of 7"):
+            lower(full, data, labels=placements[0])
+
     def test_operators(self):
         labels = [2, 0, 1]
         angles = ["theta+17*pi/3", "-2*theta/3+-pi/4", "1/7+3*pi", "-5*theta/2"]

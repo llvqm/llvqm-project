@@ -213,6 +213,10 @@ def diagnostic(exc, stage):
         code, tip = "phase-capacity", "Free one zero-initialized wire or select a larger target."
     elif "capacity" in reason or "qubit count" in reason:
         code, tip = "capacity", "Reduce circuit width or choose a target with more qubits."
+    elif "native correction gates" in reason:
+        code, tip = "phase-limit", "Reduce the phase correction cost or choose another target."
+    elif "coupled path" in reason:
+        code, tip = "phase-placement", "Try a different placement or another target."
     elif "phase synthesis" in reason:
         code, tip = "phase-unverified", "Use a supported exact phase or a different target."
     elif any(term in reason for term in ("parameter", "binding", "unbound angle", "unknown angle")):
@@ -248,7 +252,7 @@ def _prepare(ir, plan, cache, timings, index):
 
 def _coverage(result, data, plan, optimized):
     """Require the concrete inputs and device projection of the audited reconstruction."""
-    fields = {"optimized", "program", "expanded", "parts", "hints", "allocation",
+    fields = {"optimized", "program", "expanded", "parts", "hints", "allocation", "phase",
               "constraints", "control", "theorem"}
     projection = {"h2": {"qir"}, "forte": {"terminal"}, "kingston": set()}[data["device"]]
     if not (fields | projection) <= result.keys() or result.get("theorem") != THEOREM:
@@ -325,7 +329,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             target = result["program"]
             checks.update(proof="checked", constraints="checked")
             row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
-                       ancillas=int(target["ancilla"] is not None), allocation=result["allocation"])
+                       ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
+                       phase=result["phase"])
             stage = "readback"
             receipt = store.stage(target, CODECS[name])
             if (not receipt.checks or receipt.checks.get("readback") != "checked"

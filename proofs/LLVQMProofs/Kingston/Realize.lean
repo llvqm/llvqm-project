@@ -110,11 +110,23 @@ theorem product_acts (θ : String → ℝ) (xs : List Inst) (ops : List Op)
 end Kingston
 open Kingston
 
+private theorem generated_product (d : Scalars ℂ) (keep : Bool) (us : List Inst) :
+    product d n (generated keep us) = product d n us := by
+  cases keep
+  · induction us with
+    | nil => rfl
+    | cons u us ih =>
+      simp [generated] at ih
+      cases u <;> simp [generated, product, matrix, ih]
+  · rfl
+
+variable {barriers : Bool}
+
 /-- Reparse the actual output of realize and compare matrices before passing
 to density matrices. The equality includes global phase. -/
 theorem realize_matrix (env : Env) (ps : List String) (op : Op) (ops : List Op)
     (name : ¬["measure","barrier","reset"].contains op.name = true)
-    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) :
+    (ok : realize n env ps op barriers = .ok ops) (θ : String → ℝ) :
     ∃ c us, op.asCall ps = .ok c ∧ ops.mapM decode = .ok us ∧
       product (standard θ) n us = Exact.denote (standard (assignment env)) n c ∧
       Acts θ [] ops (Exact.denote (standard (assignment env)) n c) := by
@@ -136,16 +148,17 @@ theorem realize_matrix (env : Env) (ps : List String) (op : Op) (ops : List Op)
         | error e => rw [hs] at ok; contradiction
         | ok us =>
           rw [hs] at ok
-          obtain ⟨parsed,he⟩ := product_acts (n := n) θ us ops ok
-          have eq := (decompose_sound θ _ _ _ _ hw hs).trans (reduce_sound n env c xs hx θ)
+          obtain ⟨parsed,he⟩ := product_acts (n := n) θ (generated barriers us) ops ok
+          have eq := (generated_product (n := n) (standard θ) barriers us).trans
+            ((decompose_sound θ _ _ _ _ hw hs).trans (reduce_sound n env c xs hx θ))
           rw [eq] at he
-          exact ⟨c, us, rfl, parsed, eq, he⟩
+          exact ⟨c, generated barriers us, rfl, parsed, eq, he⟩
     · contradiction
 
 /-- A successful realization preserves the path including its state and private
 measurement bits. The target angles are closed, so θ can be arbitrary. -/
 theorem realize_preserves (env : Env) (ps : List String) (op : Op) (ops : List Op)
-    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) (p : Path n) :
+    (ok : realize n env ps op barriers = .ok ops) (θ : String → ℝ) (p : Path n) :
     code θ [] ops [p] = code (assignment env) ps [op] [p] := by
   by_cases name : ["measure","barrier","reset"].contains op.name = true
   · unfold realize at ok

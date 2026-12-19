@@ -86,7 +86,10 @@ one. The remaining keys, in order, are
 Metrics refer to the checked physical graph. They count CZ on Kingston,
 ZZ on Forte and two-operand QIR gate calls on H2, before any vendor
 optimizations. A candidate records its proposal, proof identifier,
-constraint and file checks, phase allocation reason, metrics and rank or
-a diagnostic. SHA-256 digests bind the source, parameters, pinned profile,
+constraint and file checks, phase allocation reason, [correction gate
+counts](Phase.md#cost-and-limits), metrics and rank or a diagnostic. A
+rejected candidate keeps its own diagnostic. If no candidate qualifies,
+the device summary identifies the common cause or the set of failure
+codes. SHA-256 digests bind the source, parameters, pinned profile,
 transformation record, exact target, readback and file bytes. They detect
 changes against a trusted report and do not authenticate its author.

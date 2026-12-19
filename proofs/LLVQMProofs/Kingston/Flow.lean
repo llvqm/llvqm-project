@@ -4,7 +4,7 @@ import LLVQMProofs.Kingston.Realize
 noncomputable section
 namespace LLVQM.OpenQASM
 open IR LLVQM.Dynamic Kingston
-variable {n : ℕ}
+variable {n : ℕ} {barriers : Bool}
 
 private theorem code_distrib (θ : String → ℝ) (ps : List String) (ops : List Op)
     (xs ys : List (Path n)) :
@@ -16,7 +16,7 @@ private theorem code_distrib (θ : String → ℝ) (ps : List String) (ops : Lis
     exact ih _ _
 
 private theorem chunk_preserves (env : Env) (ps : List String) (op : Op) (ops : List Op)
-    (ok : realize n env ps op = .ok ops) (θ : String → ℝ) (paths : List (Path n)) :
+    (ok : realize n env ps op barriers = .ok ops) (θ : String → ℝ) (paths : List (Path n)) :
     code θ [] ops paths = code (assignment env) ps [op] paths := by
   induction paths with
   | nil =>
@@ -42,7 +42,7 @@ private theorem mapM_ok_cons {α β : Type} {f : α → Result β} {x : α} {xs 
       exact ⟨y, zs, rfl, rfl, (Except.ok.inj h).symm⟩
 
 private theorem chunks_preserve (env : Env) (ps : List String) (ops : List Op)
-    (chunks : List (List Op)) (ok : ops.mapM (realize n env ps) = .ok chunks)
+    (chunks : List (List Op)) (ok : ops.mapM (realize (barriers := barriers) n env ps) = .ok chunks)
     (θ : String → ℝ) (paths : List (Path n)) :
     code θ [] chunks.flatten paths = code (assignment env) ps ops paths := by
   induction ops generalizing chunks paths with
@@ -56,9 +56,9 @@ private theorem chunks_preserve (env : Env) (ps : List String) (ops : List Op)
     rw [← code_append, List.singleton_append]
 
 private theorem blocks_at (env : Env) (ps : List String) (before after : List Block)
-    (h : before.mapM (lowerBlock n env ps) = .ok after) :
+    (h : before.mapM (lowerBlock (barriers := barriers) n env ps) = .ok after) :
     after.length = before.length ∧ ∀ i : ℕ,
-      lowerBlock n env ps (before[i]?.getD {}) = .ok (after[i]?.getD {}) := by
+      lowerBlock n env ps (before[i]?.getD {}) barriers = .ok (after[i]?.getD {}) := by
   induction before generalizing after with
   | nil =>
     cases h
@@ -73,7 +73,7 @@ private theorem blocks_at (env : Env) (ps : List String) (before after : List Bl
     | succ i => exact atIndex i
 
 private theorem walk_eq (c : Flow) (bs : Array Block) (env : Env)
-    (h : ∀ i : ℕ, lowerBlock c.qubits env c.params (c.blocks[i]?.getD {}) =
+    (h : ∀ i : ℕ, lowerBlock c.qubits env c.params (c.blocks[i]?.getD {}) barriers =
       .ok (bs[i]?.getD {})) (θ : String → ℝ) (fuel i : ℕ) (p : Path c.qubits) :
     walk {c with blocks := bs, params := [], coefficients := {}} θ fuel i p =
       walk c (assignment env) fuel i p := by
@@ -84,7 +84,7 @@ private theorem walk_eq (c : Flow) (bs : Array Block) (env : Env)
     dsimp only
     have hi := h i
     unfold lowerBlock at hi
-    cases hm : (c.blocks[i]?.getD {}).ops.mapM (realize c.qubits env c.params) with
+    cases hm : (c.blocks[i]?.getD {}).ops.mapM (realize (barriers := barriers) c.qubits env c.params) with
     | error e => rw [hm] at hi; contradiction
     | ok chunks =>
       rw [hm] at hi
@@ -101,7 +101,7 @@ private theorem array_map_ok {α β : Type} (f : α → Result β) (xs : Array �
 paths at the supplied parameter bindings. This includes intermediate bits
 used by later branches, resets, joins and the public readout. -/
 theorem kingston_preserves_walk (p q : Checked) (bindings : Bindings)
-    (ok : kingston p bindings = .ok q) :
+    (ok : kingston p bindings barriers = .ok q) :
     q.flow.qubits = p.flow.qubits ∧ q.flow.registers = p.flow.registers ∧
     q.flow.blocks.size = p.flow.blocks.size ∧ q.flow.params = [] ∧
     ∃ env, environment {params := p.flow.params} bindings = .ok env ∧
@@ -120,7 +120,7 @@ theorem kingston_preserves_walk (p q : Checked) (bindings : Bindings)
     | ok env =>
       rw [he] at ok
       dsimp only at ok
-      cases hb : p.flow.blocks.mapM (lowerBlock p.flow.qubits env p.flow.params) with
+      cases hb : p.flow.blocks.mapM (lowerBlock (barriers := barriers) p.flow.qubits env p.flow.params) with
       | error e => rw [hb] at ok; contradiction
       | ok bs =>
         rw [hb] at ok

@@ -34,10 +34,33 @@ def rows(ir, view=None):
     return result
 
 
+def _findings(rows):
+    """Summarize repeated ISA failures without losing the first location."""
+    grouped = {}
+    for item in rows:
+        key = (item.get("severity"), item["message"])
+        first, count = grouped.get(key, (item, 0))
+        grouped[key] = first, count + 1
+    messages = []
+    for first, count in list(grouped.values())[:5]:
+        message = first["message"]
+        if count > 1:
+            message += f" ({count} occurrences)"
+        if first.get("line") is not None:
+            where = " first" if count > 1 else ""
+            message += f"{where} at native instruction {first['line']}"
+            if first.get("instruction"):
+                message += " (" + first["instruction"] + ")"
+        messages.append(message)
+    if len(grouped) > len(messages):
+        messages.append(f"{len(grouped)-len(messages)} other distinct findings")
+    return " · ".join(messages)
+
+
 def require_checked(report):
     if report["status"]:
         error = UnknownCapability if report["status"] == 3 else Error
-        raise error("; ".join(item["message"] for item in report["findings"]))
+        raise error(_findings(report["findings"]))
     return report
 
 
@@ -69,7 +92,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # Normalize optional or ignored input metadata through the same
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
-    expanded = kernel(optimized, "kingston", bindings=bindings)
+    expanded = kernel(optimized, "expand", bindings=bindings)
     lines = _expanded_lines(ir, expanded, lines)
     view = check_control(expanded, data, lines)
     if hints is None:
@@ -79,7 +102,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
                         revision=data["revision"], graph=topology, placement=labels,
                         hints=hints, alternate=alternate, initialZero=data["initial_zero"])
     except Error as exc:
-        if "phase synthesis exceeds" in str(exc):
+        if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc
         raise
     if result.get("theorem") != THEOREM:
