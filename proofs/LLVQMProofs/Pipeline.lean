@@ -1,5 +1,6 @@
 import LLVQM.Target.Check
 import LLVQMProofs.H2
+import LLVQMProofs.Emission
 import LLVQMProofs.Forte
 import LLVQMProofs.Optimization
 import LLVQMProofs.Transport
@@ -58,6 +59,95 @@ theorem project_sound {p : Program} {f : Phase.Family} {v : View}
     obtain ⟨a,b,c,d,e,_,_,z⟩ := H2.pack_sound h
     exact ⟨image_eq h,a,b,c,d,e,z⟩
 
+/-- H2 reindexes results, but preserves the physical addresses used to
+identify the clean carrier. Projecting onto the data commutes with packing. -/
+private theorem data_graph (p : Program) (xs : H2.Addresses) :
+    Native.dataFlow {p with flow := H2.graph xs p.flow} =
+    H2.graph xs (Native.dataFlow p) := by
+  have same : Native.onRegister p.ancilla ∘ H2.operation xs = Native.onRegister p.ancilla := by
+    funext u
+    unfold Function.comp H2.operation
+    split <;> rfl
+  have commute : Native.dataBlock p.ancilla ∘ H2.region xs =
+      H2.region xs ∘ Native.dataBlock p.ancilla := by
+    funext b
+    simp only [Function.comp_apply, Native.dataBlock, H2.region, List.filter_map, same]
+  simp only [Native.dataFlow, H2.graph, Array.map_map, commute]
+
+theorem packed_data_walk {p : Program} {im : H2.Image} (ok : H2.pack p = .ok im)
+    {n : ℕ} (fuel i : ℕ) (path : Path n) :
+    walk (Native.dataFlow im.program) Exact.θ fuel i (H2.remap im.results path) =
+      walk (Native.dataFlow p) Exact.θ fuel i path := by
+  rw [image_eq ok, data_graph]
+  unfold H2.pack at ok
+  obtain ⟨_,_,h⟩ := Exact.bind_ok ok
+  dsimp only at h
+  split at h
+  case isFalse => contradiction
+  rename_i valid
+  obtain ⟨⟨⟩,_,r⟩ := Exact.bind_ok h
+  cases r
+  apply H2.walk_sound _ valid.1
+  apply Array.all_eq_true.mpr
+  intro j hj
+  have hi : j < p.flow.blocks.size := by simpa [Native.dataFlow] using hj
+  have before := Array.all_eq_true.mp valid.2 j hi
+  simp [Native.dataFlow, Native.dataBlock, H2.covered, List.all_eq_true] at before ⊢
+  exact ⟨⟨fun u mem => Or.inr (before.1.1 u mem), before.1.2⟩, before.2⟩
+
+/-- Read only the published operations and result-address image. Kingston
+and H2 use the standard Flow walk. Forte uses the physical pulse matrices. -/
+def executeProgram (r : Output) {n : ℕ} (fuel i : ℕ) (path : Path n) : List (Path n) :=
+  let g := Native.dataFlow r.program
+  match r.view with
+  | .kingston => walk g Exact.θ fuel i path
+  | .forte _ => Native.readWalk .forte g fuel i path
+  | .h2 im => walk g Exact.θ fuel i (H2.remap im.results path)
+
+def emittedBlocks (o : Native.Output) (v : View) : Array Block :=
+  let blocks := o.traces.map fun t =>
+    {t.input with ops := t.segments.flatMap fun s => s.data.ops ++ s.extra}
+  match v with
+  | .h2 im => blocks.map (H2.region im.results)
+  | _ => blocks
+
+set_option maxHeartbeats 1000000 in
+theorem program_json (r : Output) :
+    r.json.getObjVal? "program" = .ok (Lean.toJson r.program) := by
+  rcases r with ⟨q,c,v⟩
+  cases v <;> rfl
+
+theorem program_sound {c : Native.Candidate} {v : View} {f : Phase.Family} (q : Checked)
+    (ok : project c.native.program f = .ok v) (same : c.native.ctx.backend.family = f)
+    (covered : Native.Covered c.native) :
+    let r := Output.mk q c v
+    r.program.flow.blocks = emittedBlocks c.native v ∧
+    ∀ (fuel i : ℕ) (path : Path c.native.ctx.n),
+      executeProgram r fuel i path = Native.execute c.native fuel i path := by
+  have emitted := Native.emitted_walk covered
+  rw [same] at emitted
+  dsimp only
+  cases f with
+  | kingston =>
+    cases ok
+    refine ⟨rfl, fun fuel i path => ?_⟩
+    exact (Native.readWalk_standard (family := .kingston) (by decide)
+      (Native.dataFlow c.native.program) rfl fuel i path).symm.trans (emitted _ _ _)
+  | forte =>
+    obtain ⟨_,_,h⟩ := Exact.bind_ok ok
+    cases h
+    exact ⟨rfl,emitted⟩
+  | h2 =>
+    obtain ⟨im,h,r⟩ := Exact.bind_ok ok
+    cases r
+    constructor
+    · simp only [Output.program, image_eq h, H2.graph]
+      rfl
+    · intro fuel i path
+      exact (packed_data_walk h fuel i path).trans
+        ((Native.readWalk_standard (family := .h2) (by decide)
+          (Native.dataFlow c.native.program) rfl fuel i path).symm.trans (emitted _ _ _))
+
 /-- The certificate ties the published view, phase condition, emitted
 operator products and decoded execution to one concrete reconstruction. -/
 theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
@@ -67,6 +157,10 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
     r.candidate.native.source = r.candidate.routed.program ∧
     r.candidate.native.program.placement = s.placement ∧
     Native.Covered r.candidate.native ∧
+    r.json.getObjVal? "program" = .ok (Lean.toJson r.program) ∧
+    r.program.flow.blocks = emittedBlocks r.candidate.native r.view ∧
+    (∀ (fuel i : ℕ) (path : Path r.candidate.native.ctx.n),
+      executeProgram r fuel i path = Native.execute r.candidate.native fuel i path) ∧
     Published r.candidate.native.program f r.view ∧
     r.program.placement = s.placement ∧
     r.program.ancilla = r.candidate.native.program.ancilla ∧
@@ -89,7 +183,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
         ∀ (fuel i : ℕ) (path : Path p.flow.qubits),
           List.Forall₂ Routing.Transport.Matches
             (walk p.flow (OpenQASM.Kingston.assignment env) fuel i path)
-            (Native.execute r.candidate.native fuel i (Routing.Transport.embed entry path)) := by
+            (executeProgram r fuel i (Routing.Transport.embed entry path)) := by
   unfold rebuild at ok
   obtain ⟨f,hf,h⟩ := Exact.bind_ok ok
   obtain ⟨q,hq,h⟩ := Exact.bind_ok h
@@ -99,7 +193,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
   rename_i transport
   obtain ⟨v,hv,rfl'⟩ := Exact.bind_ok h
   cases rfl'
-  obtain ⟨src,pl,covered,aux,native,recover,env,henv,paths⟩ := Native.compile_sound hc
+  obtain ⟨src,backend_eq,pl,covered,aux,native,recover,env,henv,paths⟩ := Native.compile_sound hc
   obtain ⟨width,_,_,params,_⟩ := Optimize.successful p q s.passes hq
   rw [width] at paths
   rw [params] at henv
@@ -114,7 +208,10 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
       walk (Routing.recover c.routed) Exact.θ fuel i path =
         walk p.flow (OpenQASM.Kingston.assignment env) fuel i path :=
     (paths fuel i path).trans (optimize_preserves_walk p q s.passes hq _ _ _ path)
-  refine ⟨f,hf,hq,src,pl,covered,project_sound hv,shape.1,shape.2,?_,native,recover,?_,env,henv,same,?_⟩
+  have device : c.native.ctx.backend.family = f := by rw [backend_eq]; cases f <;> rfl
+  obtain ⟨blocks,program⟩ := program_sound (c := c) q hv device covered
+  refine ⟨f,hf,hq,src,pl,covered,program_json _,blocks,program,project_sound hv,shape.1,shape.2,
+    ?_,native,recover,?_,env,henv,same,?_⟩
   · intro wire hwire
     exact aux wire (shape.2.symm.trans hwire)
   · exact fun d law i state => optimize_preserves_segments p q s.passes hq d law i state
@@ -125,7 +222,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
     refine ⟨entry,frame,?_⟩
     intro fuel i path
     dsimp only
-    rw [native,← same,recover]
+    rw [program,native,← same,recover]
     exact Routing.Transport.walk_lift frame transport _ _ _ _
 
 end LLVQM.Target.Check

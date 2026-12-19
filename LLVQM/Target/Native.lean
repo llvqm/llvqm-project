@@ -146,9 +146,31 @@ def Trace.origins (t : Trace) (sources : List Origin) : List Origin := Id.run do
     out := out ++ (List.replicate seg.extra.length last).toArray
   return out.toList
 
+def onRegister (aux : Option Nat) (u : Op) : Bool :=
+  aux.all fun q => !u.wires.contains q
+
+/-- Operations that also have a standard, closed Flow interpretation. -/
+def standardPulse (u : Op) : Bool :=
+  u.name != "gpi" && u.name != "gpi2" && u.name != "zz" &&
+    match u.wires with
+    | [_] => (Exact.readOne u).toOption.isSome
+    | [_,_] => (Exact.readTwo u).toOption.isSome
+    | _ => false
+
+/-- Check that the data operations can be recovered from the emitted
+wires alone. The clean carrier has its own exact zero-column certificate. -/
+def readable (c : Context) (s : Segment) : Bool :=
+  let ops := s.emit.filter (onRegister c.aux)
+  match s.group with
+  | .event _ => decide (ops = s.emit)
+  | .run _ =>
+    (c.aux.isNone || decide (ops = s.data.ops)) &&
+      ops.all fun u => !fence u && (decide (c.backend.family = .forte) || standardPulse u)
+
 def lowerBlock (c : Context) (b : Block) : Result Trace := do
   let segments ← (groups b.ops).mapM (lower c)
   unless segments.flatMap (·.group.inputs) = b.ops do throw "native segmentation mismatch"
+  unless segments.all (readable c) do throw "native readback does not isolate the clean phase wire"
   return ⟨b,segments⟩
 
 structure Output where
@@ -163,7 +185,7 @@ def Output.program (o : Output) : Program :=
     | none => o.source.flow.qubits
   {o.source with
     ancilla := o.plan.wire
-    flow := {o.source.flow with qubits, blocks := o.traces.map Trace.emit}
+    flow := {o.source.flow with qubits, params := [], blocks := o.traces.map Trace.emit}
     origins := o.traces.mapIdx fun i t => t.origins (o.source.origins[i]?.getD [])}
 
 structure CorrectionStats where

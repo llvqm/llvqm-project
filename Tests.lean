@@ -138,6 +138,19 @@ private def testH2 : IO Unit := do
     for i in [:16] do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 8)))
 
+private def testReadback : IO Unit := do
+  let ctx : Target.Native.Context := ⟨Target.Kingston.backend false,2,[0,1],some 2,⟨3,none,true⟩⟩
+  let gate := Op.mk "x" [0] [] 0
+  let pulse := Op.mk "rz" [2] ["pi/4"] 0
+  let seg : Target.Native.Segment := ⟨.run [gate],⟨[gate],[1],Target.Phase.zero⟩,[pulse]⟩
+  requireTest (Target.Native.readable ctx seg) "ordinary data and phase pulses"
+  requireTest (!Target.Native.readable ctx {seg with extra := [{pulse with wires := [0]}]})
+    "correction address leaks into the data"
+  requireTest (!Target.Native.readable ctx {seg with data := {seg.data with ops := [pulse]}})
+    "data pulse hidden on the phase wire"
+  requireTest (!Target.Native.readable ctx {seg with data := {seg.data with ops := [⟨"gpi",[1],["0"],0⟩]}})
+    "Forte pulse silently read as a standard gate"
+
 private def testTransport : IO Unit := do
   let xs := [2,0]
   let physical := Op.mk "x" [0] [] 0
@@ -159,6 +172,7 @@ private def testTransport : IO Unit := do
 def main : IO Unit := do
   testTransport
   testH2
+  testReadback
   testForte
   testPhysical
   testPlacement

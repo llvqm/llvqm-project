@@ -99,7 +99,8 @@ def Sound (c : Context) (s : Segment) : Prop :=
   | .event op => Phase.fence op ∧ s.emit = [op]
   | .run xs =>
     projected c s = ideal c.n xs ∧ ReturnsZero c s (ideal c.n xs) ∧
-    OpenQASM.Kingston.Acts Exact.θ [] xs (projected c s)
+    OpenQASM.Kingston.Acts Exact.θ [] xs (projected c s) ∧
+    ideal c.n xs = cis (Exact.value s.data.amount) • Exact.matrix c.n s.data.ops
 
 theorem lower_sound {g : Group} {s : Segment} (ok : lower c g = .ok s) :
     Sound c s := by
@@ -120,7 +121,7 @@ theorem lower_sound {g : Group} {s : Segment} (ok : lower c g = .ok s) :
     simp only [Sound]
     suffices projected c ⟨.run xs,d,ops⟩ = ideal c.n xs ∧
         ReturnsZero c ⟨.run xs,d,ops⟩ (ideal c.n xs) from
-      ⟨this.1,this.2,by rw [this.1]; exact acts⟩
+      ⟨this.1,this.2,by rw [this.1]; exact acts, eq⟩
     cases hw : c.aux with
     | none =>
       rw [fixup,hw] at he
@@ -164,7 +165,7 @@ theorem advance_sound {s : Segment} (hs : Sound c s) (p : Path c.n) :
     simp only [hs.2,Group.inputs]
   | run xs =>
     rw [hg] at hs
-    obtain ⟨⟨⟨M,_⟩,bits⟩,out,hb,hM⟩ := hs.2.2 p
+    obtain ⟨⟨⟨M,_⟩,bits⟩,out,hb,hM⟩ := hs.2.2.1 p
     rw [Group.inputs,out]
     change bits = p.bits at hb
     change M = _ at hM
@@ -185,13 +186,18 @@ theorem mapM_sound {gs : List Group} {ss : List Segment}
 def Trace.recover (t : Trace) := {t.input with ops := t.segments.flatMap (fun s : Segment => s.group.inputs)}
 
 theorem block_sound {src : Block} {t : Trace} (ok : lowerBlock c src = .ok t) :
-    t.recover = src ∧ ∀ s ∈ t.segments, Sound c s := by
+    t.recover = src ∧ ∀ s ∈ t.segments, Sound c s ∧ readable c s := by
   unfold lowerBlock at ok
   obtain ⟨ss,h,h'⟩ := Exact.bind_ok ok
+  dsimp only at h'
   split at h'
   · rename_i same
-    cases h'
-    exact ⟨by simp [Trace.recover,same], mapM_sound h⟩
+    split at h'
+    · rename_i read
+      cases h'
+      exact ⟨by simp [Trace.recover,same],
+        fun s mem => ⟨mapM_sound h s mem, List.all_eq_true.mp read s mem⟩⟩
+    · contradiction
   · contradiction
 
 def stream (c : Context) (ss : List Segment) (paths : List (Path c.n)) :=
@@ -221,9 +227,10 @@ theorem stream_sound (ss : List Segment) (valid : ∀ s ∈ ss, Sound c s)
 
 def atBlock (o : Output) (i : ℕ) : Trace := o.traces[i]?.getD ⟨{},[]⟩
 
-def Covered (o : Output) : Prop := ∀ i,
+def Covered (o : Output) : Prop :=
+  o.program.ancilla = o.ctx.aux ∧ ∀ i,
   (atBlock o i).recover = o.source.flow.blocks[i]?.getD {} ∧
-    ∀ s ∈ (atBlock o i).segments, Sound o.ctx s
+    ∀ s ∈ (atBlock o i).segments, Sound o.ctx s ∧ readable o.ctx s
 
 /-- Evaluate the emitted matrices and the actual branch, measurement,
 reset and output fields. A block's source instructions are never run. -/
@@ -242,10 +249,10 @@ theorem execute_sound {o : Output} (covered : Covered o)
   induction fuel generalizing i p with
   | zero => rfl
   | succ fuel ih =>
-    obtain ⟨eq,h⟩ := covered i
+    obtain ⟨eq,h⟩ := covered.2 i
     rw [execute, walk]
     dsimp only
-    rw [← eq,stream_sound _ h]
+    rw [← eq,stream_sound _ (fun s mem => (h s mem).1)]
     simp only [Trace.emit, Trace.recover, ih]
     rfl
 
@@ -257,7 +264,7 @@ def Necessary (b : Backend) (p : Target.Program) (capacity : ℕ) (init : Bool)
 
 theorem successful {p : Target.Program} {graph : Routing.Graph} {init : Bool} {o : Output}
     (ok : translate b graph init p = .ok o) :
-    o.source = p ∧ o.ctx.n = p.flow.qubits ∧ o.ctx.aux = o.program.ancilla ∧
+    o.source = p ∧ o.ctx.backend = b ∧ o.ctx.n = p.flow.qubits ∧ o.ctx.aux = o.program.ancilla ∧
     o.program.placement = p.placement ∧ o.program.flow.blocks.size = p.flow.blocks.size ∧
     (∀ q, o.program.ancilla = some q → Necessary b p graph.capacity init q) ∧ Covered o := by
   unfold translate at ok
@@ -271,7 +278,7 @@ theorem successful {p : Target.Program} {graph : Routing.Graph} {init : Bool} {o
   case isFalse => contradiction
   cases r
   obtain ⟨size,each⟩ := Optimize.array_mapM_spec _ _ _ ht
-  refine ⟨rfl,rfl,rfl,rfl,by simp [Output.program,size],?_,?_⟩
+  refine ⟨rfl,rfl,rfl,rfl,rfl,by simp [Output.program,size],?_,rfl,?_⟩
   · intro q w
     obtain ⟨a,b',i,_,e⟩ := Phase.allocation_sound hp (q:=q) w
     exact ⟨a,b',i,debts,hd,e⟩
@@ -297,7 +304,7 @@ The full matrices are recorded for each coherent segment in Covered. -/
 theorem compile_sound {p : Checked} {args : Bindings} {device rev : String}
     {labels : List ℕ} {g : Routing.Graph} {init : Bool} {hints : Array (List Routing.Hint)}
     {r : Candidate} (ok : compile p args b device rev labels g init hints = .ok r) :
-    r.native.source = r.routed.program ∧
+    r.native.source = r.routed.program ∧ r.native.ctx.backend = b ∧
     r.native.program.placement = labels ∧ Covered r.native ∧
     (∀ q, r.native.program.ancilla = some q → Necessary b r.routed.program g.capacity init q) ∧
     (∀ fuel i (path : Path r.native.ctx.n), execute r.native fuel i path =
@@ -315,10 +322,10 @@ theorem compile_sound {p : Checked} {args : Bindings} {device rev : String}
   obtain ⟨routed,hr,h⟩ := Exact.bind_ok h
   obtain ⟨o,ho,h⟩ := Exact.bind_ok h
   cases h
-  obtain ⟨source,_,_,place,_,necessary,coverage⟩ := successful ho
+  obtain ⟨source,backend,_,_,place,_,necessary,coverage⟩ := successful ho
   obtain ⟨render,_,recover,_⟩ := Routing.successful hr
   obtain ⟨_,_,_,_,env,henv,walks⟩ := OpenQASM.kingston_preserves_walk _ _ _ hs
-  refine ⟨source,?_,coverage,necessary,?_,recover,env,henv,?_⟩
+  refine ⟨source,backend,?_,coverage,necessary,?_,recover,env,henv,?_⟩
   · dsimp only
     rw [place,render]
     rfl
