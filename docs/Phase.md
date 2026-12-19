@@ -1,4 +1,4 @@
-# Exact scalar corrections
+# Global phase at device export
 
 The common lowering keeps LLVQM's existing `u3` convention. A template returns
 a sequence with matrix V and a residual angle a such that the intended matrix
@@ -62,10 +62,9 @@ at native lowering, including the phase of its entanglers.
 
 ## Cost and limits
 
-Device builds preserve exact phase even for a terminal measurement. This
-keeps one operator contract when the sequence is reused or placed under
-control. A separate [projective export contract](https://github.com/llvqm/llvqm-project/issues/110)
-is tracked for v0.1.1. Unused declared wires count toward the determinant test, so
+Device builds preserve exact phase by default, even for terminal measurement.
+This keeps one operator contract when a sequence is reused or placed under
+control. Unused declared wires count toward the determinant test, so
 adding one can make a costly data-only correction possible. For example,
 a single `p(pi/4)` on four data wires needs 505 extra gates in the primary
 Kingston template, including 70 CZ operations. Eight consecutive
@@ -90,3 +89,76 @@ under `metrics`. `runs` counts all coherent segments, `corrected` counts
 segments with a nonempty correction, and `limit` records the cap. The
 checker compares the emitted count against the preflight count. These
 are graph-wide counts, so each block contributes once.
+
+## Standalone measured output
+
+With [`build --global-phase projective`](Build.md#choose-the-operator-contract)
+the user opts into a single measured execution. The original and optimized
+flows must each be one static return block with a coherent body, optional
+barriers and a nonempty terminal measurement suffix. At least one public
+bit must come from a measurement. Reset, feedback and operations after
+a measurement are rejected. Device constraints still apply. An exact
+build that exceeds a limit never switches modes.
+
+The [boundary rule](../proofs/LLVQMProofs/Projective.lean) matches all
+9N gates of C_N in wire order, following optional X preparation and
+barriers. It removes the matched body and records the exponent N. Other
+bodies remain in place with exponent zero, including a controlled C₄
+or a sequence missing a T. The rule sees the checked operations, so a
+circuit name grants no permission to simplify it. Neither optimization
+nor linking invokes this rule.
+
+The [standalone theorem](../proofs/LLVQMProofs/Standalone.lean)
+`LLVQM.Target.Projective.rebuild_sound` establishes
+
+```text
+J_exit U = u V J_entry
+u = ζ₈^k exp(i a)          star(u) u = 1
+```
+
+U is the intended coherent product, including preparation. V is the
+coherent product of the emitted device operations before measurement.
+The two isometries insert data on the physical wires at entry and exit,
+accounting for swaps. The checker verifies every pulse template and
+accumulates the residual angle a across runs, including barriers.
+The projective path allocates no correction wire. The same theorem
+compares the ordered measured paths and the mass of every public event
+in the complex model. Equivalent histograms alone do not establish the
+operator relation. The device IR and its scalar are exact. The separate
+[file checks](Artifacts.md) record numerical rounding.
+
+For C₁ the factor is non-real. For C₄ it is −1, and for C₈ it is 1.
+A minus sign on only one branch of a controlled operation changes the
+result of an X-basis measurement. Before coherent reuse, rebuild the
+original source with `--global-phase exact` and verify that new artifact.
+Changing the metadata cannot restore the phase.
+
+## Four-wire comparison
+
+[The measured example](../examples/phase-cost.llq) uses H on wire 0,
+controlled SWAP on 0, 1, 2 and measurement of wire 0. Wire 3 stays idle.
+These v0.1.1 baseline counts use `--budget 1`, seed 0, the identity
+placement and the pinned offline profiles. Both modes passed
+`verify-build` on all three devices. Counts include the correction.
+
+| Profile | Mode | All gates | Two-qubit gates | Correction gates | Two-qubit corrections | Residual angle |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Kingston | exact | 661 | 90 | 505 | 70 | 0 |
+| Kingston | projective | 156 | 20 | 0 | 0 | π/8 |
+| Forte | exact | 323 | 30 | 231 | 22 | 0 |
+| Forte | projective | 92 | 8 | 0 | 0 | −15π/8 |
+| H2 | exact | 18 | 8 | 0 | 0 | 0 |
+| H2 | projective | 18 | 8 | 0 | 0 | 0 |
+
+The family exponent is zero throughout this example. H2 already has
+zero residual in the primary template. These are offline counts before
+any provider optimization.
+
+```sh
+for mode in exact projective
+do
+  bin/llvqm build examples/phase-cost.llq --target all --budget 1 \
+    --global-phase "$mode" --report "$mode.html" --json > "$mode.json"
+  bin/llvqm verify-build "$mode.json"
+done
+```

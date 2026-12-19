@@ -7,12 +7,44 @@ THEOREM = "LLVQM.Target.Check.rebuild_sound"
 SEGMENTS = "LLVQM.Target.Check.rebuild_segments"
 
 
-def realization(ir):
+PROJECTIVE = "LLVQM.Target.Projective.rebuild_sound"
+PROJECTIVE_SEGMENTS = "LLVQM.Target.Projective.rebuild_segments"
+
+
+def theorem_for(global_phase):
+    if global_phase == "exact":
+        return THEOREM
+    if global_phase == "projective":
+        return PROJECTIVE
+    raise Error("global phase must be exact or projective")
+
+
+def contract(global_phase, theorem, residual, correction):
+    if theorem != theorem_for(global_phase):
+        raise UnknownCapability("missing audited pipeline theorem for requested global phase")
+    if global_phase == "projective":
+        if (not isinstance(residual, dict) or set(residual) != {"zeta8Exponent", "nativeAngle"}
+                or type(residual["zeta8Exponent"]) is not int or residual["zeta8Exponent"] < 0
+                or not isinstance(residual["nativeAngle"], str) or not residual["nativeAngle"]
+                or any(correction[k] != 0 for k in ("gates", "two_qubit", "corrected"))):
+            raise Error("invalid projective scalar witness or correction cost")
+        scope = "standalone-terminal-readout"
+    else:
+        if residual is not None:
+            raise Error("unexpected projective scalar in exact mode")
+        residual = dict(zeta8Exponent=0, nativeAngle="0")
+        scope = "exact-segments"
+    return dict(requested=global_phase, effective=global_phase, scope=scope, theorem=theorem,
+                residual=residual, correction=correction)
+
+
+def realization(ir, global_phase="exact"):
     """Describe the logical coefficients before the device's complex lowering."""
     model = ir["coefficients"]
     name = model["name"] or ""
     stage = int(name.split("/")[1]) if name.startswith("llvqm.dyadic/") else None
-    return dict(coefficients=model, target="complex", stage=stage, term=SEGMENTS)
+    return dict(coefficients=model, target="complex", stage=stage,
+                term=PROJECTIVE_SEGMENTS if global_phase == "projective" else SEGMENTS)
 
 
 def rows(ir, view=None):
@@ -92,7 +124,8 @@ def _expanded_lines(ir, expanded, lines):
 
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
-          alternate=False, lines=None, hints=None, passes=(), optimized=None):
+          alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact"):
+    theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
     topology = graph(data)
@@ -101,22 +134,28 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # Normalize optional or ignored input metadata through the same
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
-    expanded = kernel(optimized, "expand", bindings=bindings)
+    if global_phase == "projective":
+        preview = kernel(optimized, "projectivePreview", bindings=bindings)
+        expanded = preview["expanded"]
+        action = "projectivePipeline"
+    else:
+        expanded = kernel(optimized, "expand", bindings=bindings)
+        action = "pipeline"
     lines = _expanded_lines(ir, expanded, lines)
     view = check_control(expanded, data, lines)
     if hints is None:
         hints = propose(expanded, labels, topology, retain=retain, reverse=reverse, lines=lines)
     try:
-        result = kernel(ir, "pipeline", passes=passes, bindings=bindings, device=data["device"],
+        result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
                         hints=hints, alternate=alternate, initialZero=data["initial_zero"])
     except Error as exc:
         if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc
         raise
-    if result.get("theorem") != THEOREM:
+    if result.get("theorem") != theorem:
         raise UnknownCapability("missing audited pipeline theorem")
-    if result.get("realization") != realization(optimized):
+    if result.get("realization") != realization(optimized, global_phase):
         raise Error("coefficient realization differs from the original declaration")
     if result.get("optimized") != optimized or result.get("expanded") != expanded:
         raise Error("native input differs from proposed circuit")
@@ -127,6 +166,12 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
             or (aux is not None and (not data["initial_zero"] or aux in labels
                                       or not 0 <= aux < data["qubits"]))):
         raise Error("inconsistent native target or phase allocation")
+    result["equivalence"] = contract(global_phase, theorem, result.pop("residual", None), result["phase"])
+    if global_phase == "projective":
+        exponent = result["equivalence"]["residual"]["zeta8Exponent"]
+        if (preview.get("mode") != global_phase or exponent != preview.get("zeta8Exponent")
+                or exponent not in (0, ir["qubits"]) or aux is not None):
+            raise Error("projective input or phase allocation differs from preview")
     physical = program["flow"]
     if check_control(physical, data) != view:
         raise Error("native control structure changed")

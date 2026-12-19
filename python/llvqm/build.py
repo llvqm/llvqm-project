@@ -5,7 +5,7 @@ import tempfile
 from .artifacts import Artifacts, Verified, compare, recheck
 from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
-from .native import lower
+from .native import contract, lower, theorem_for
 from .profiles import DEVICES, profile
 from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
                      options, proposals, rank, search)
@@ -91,29 +91,34 @@ def _failure(exc, stage):
                 verdict=diag["severity"], diagnostics=[diag])
 
 
-def _reconstruct(ir, bindings, data, winner, candidate):
+def _artifact_name(name, global_phase):
+    return name + (".projective" if global_phase == "projective" else "") + CODECS[name].suffix
+
+
+def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
     """Rebuild the selected proposal before publication and again during verification."""
     plan = winner["plan"]
     optimized, history = trace(ir, plan["passes"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                    optimized=optimized)
+                    optimized=optimized, global_phase=global_phase)
     rebuilt["trace"] = history
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
     compare(rebuilt["allocation"], winner["allocation"])
     compare(rebuilt["phase"], winner["phase"])
+    compare(rebuilt["equivalence"], winner["equivalence"])
     compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
     compare(rebuilt["theorem"], winner["theorem"])
     return rebuilt
 
 
-def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
+def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, global_phase):
     data = profile(name)
     local = []
     try:
         selection = search(ir, data, store, bindings=bindings, seed=seed, budget=budget,
-                           objective=objective, timings=local, lines=lines)
+                           objective=objective, timings=local, lines=lines, global_phase=global_phase)
     finally:
         timings.extend(dict(device=name, **row) for row in local)
     report = selection.report
@@ -136,14 +141,14 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
                 message=f"No checked candidate in {len(errors)} attempts ({', '.join(codes)}).",
                 suggestion="Inspect individual candidate diagnostics in the report or JSON output."))
         return result
-    winner = rank(report["candidates"], objective)[0]
+    winner = rank(report["candidates"], objective, global_phase=global_phase)[0]
     if winner["id"] != report["selected"] or selection.result is None or selection.receipt is None:
         raise Error("missing selected candidate")
-    candidate = _reconstruct(ir, bindings, data, winner, selection.result)
+    candidate = _reconstruct(ir, bindings, data, winner, selection.result, global_phase)
     receipt = selection.receipt
-    compare(winner["evidence"], evidence(ir, bindings, data, winner["plan"], candidate, receipt))
+    compare(winner["evidence"], evidence(ir, bindings, data, winner["plan"], candidate, receipt, global_phase))
     result["transformation"] = candidate
-    result["artifact"] = store.publish(receipt, name+CODECS[name].suffix)
+    result["artifact"] = store.publish(receipt, _artifact_name(name, global_phase))
     return result
 
 
@@ -152,7 +157,7 @@ _ERRORS = (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeErro
 
 def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=None, paths=(),
           bindings=(), objective="two-qubit", budget=DEFAULT_BUDGET, seed=0, samples=None,
-          simulate=False, jit=False, max_qubits=20, report=None, report_paths=()):
+          simulate=False, jit=False, max_qubits=20, report=None, report_paths=(), global_phase="exact"):
     """Check each selected device and keep only accepted files in a fresh directory."""
     if (report is not None and not isinstance(source, dict) and str(source) != "-"
             and Path(source).resolve() == Path(report).resolve()):
@@ -161,12 +166,14 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
         raise Error("report paths require a report destination")
     names = devices(targets)
     options(objective, budget, seed)
+    theorem_for(global_phase)
     if type(max_qubits) is not int or max_qubits < 0:
         raise Error("nonnegative qubit limit required")
     bindings = [list(item) for item in (bindings.items() if isinstance(bindings, dict) else bindings)]
     if any(len(item) != 2 or any(not isinstance(v, str) for v in item) for item in bindings):
         raise Error("expected parameter and exact angle string pairs")
-    result = dict(schema="llvqm.build/1", maxQubits=max_qubits, targets=names, bindings=bindings, devices={},
+    result = dict(schema="llvqm.build/1", globalPhase=global_phase, maxQubits=max_qubits,
+                  targets=names, bindings=bindings, devices={},
                   files=[], diagnostics=[], directory=None)
     with Compilation() as observations:
         stage = "input"
@@ -198,7 +205,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
                 for name in names:
                     try:
                         item = _device(ir, name, store, bindings, seed, budget, objective,
-                                       observations.passes, lines)
+                                       observations.passes, lines, global_phase)
                     except Exception as exc:
                         # A device adapter can raise its own exception type. Always
                         # finish the remaining devices, including on adapter failures.
@@ -237,7 +244,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
 
 def describe(result):
     title = f"LLVQM {result['verdict']}  {len(result['files'])}/{len(result['targets'])} devices"
-    lines = [title]
+    lines = [title, f"  Global phase requested {result['globalPhase']}"]
     if "optimization" in result:
         opt = result["optimization"]
         a, b = opt["before"], opt["after"]
@@ -253,13 +260,19 @@ def describe(result):
         if item["status"] == 0:
             report = item["search"]
             best = report["candidates"][report["selected"]]
+            eq = best["equivalence"]
+            scalar = eq["residual"]
             lines.append(f"  {name}  checked  {item['artifact']['file']}  "
+                         f"{eq['effective']} ({eq['scope']})  "
                          f"max 2Q {best['metrics']['path_two_qubit_max']}  "
                          f"depth ≤ {best['metrics']['path_depth_bound']}  "
                          f"phase wires {best['ancillas']}  "
                          f"phase correction {best['phase']['gates']}/{best['metrics']['gates']} gates, "
                          f"{best['phase']['two_qubit']}/{best['metrics']['two_qubit']} 2Q  "
                          f"candidate #{best['id']}  {report['eligible']}/{report['tried']} eligible")
+            if eq["effective"] == "projective":
+                lines.append(f"    U = ζ₈^{scalar['zeta8Exponent']} exp(i·({scalar['nativeAngle']})) V"
+                             "  Restore and verify the scalar before coherent reuse.")
         else:
             lines.append(f"  {name}  {item['verdict']}")
         for issue in item["diagnostics"]:
@@ -275,7 +288,7 @@ def describe(result):
     return "\n".join(lines)
 
 
-def _recheck_device(ir, bindings, item, folder):
+def _recheck_device(ir, bindings, item, folder, global_phase):
     name = item["device"]
     data = profile(name)
     try:
@@ -288,12 +301,21 @@ def _recheck_device(ir, bindings, item, folder):
             or item["sources"] != data["sources"] or report["device"] != name
             or item["verdict"] != "checked" or report["status"] != 0 or report["verdict"] != "checked"):
         raise Error("stale or inconsistent hardware profile")
+    compare(global_phase, report["globalPhase"])
     options(report["objective"], report["budget"], report["seed"])
     plans = list(proposals(ir, data, report["budget"], report["seed"]))
     trials = report["candidates"]
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
-    ordered = rank(trials, report["objective"])
+    for row in trials:
+        if row["status"] != 0:
+            continue
+        eq = row["equivalence"]
+        residual = eq["residual"] if global_phase == "projective" else None
+        compare(contract(global_phase, row["theorem"], residual, row["phase"]), eq)
+        compare(digest(eq), row["evidence"]["fields"]["equivalence"])
+        compare(digest(row["evidence"]["fields"]), row["evidence"]["sha256"])
+    ordered = rank(trials, report["objective"], global_phase=global_phase)
     compare(report["tried"], len(plans))
     compare(report["eligible"], len(ordered))
     compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])
@@ -302,12 +324,12 @@ def _recheck_device(ir, bindings, item, folder):
     winner = ordered[0]
     plan = winner["plan"]
     candidate = item["transformation"]
-    rebuilt = _reconstruct(ir, bindings, data, winner, candidate)
+    rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase)
     codec = CODECS[name]
-    path = folder/(name+codec.suffix)
+    path = folder/_artifact_name(name, global_phase)
     info = recheck(rebuilt["program"], codec, path, item["artifact"])
     compare(dict(proof="checked", constraints="checked", **info["checks"]), winner["checks"])
-    compare(evidence(ir, bindings, data, plan, rebuilt, Verified(path, **info)), winner["evidence"])
+    compare(evidence(ir, bindings, data, plan, rebuilt, Verified(path, **info), global_phase), winner["evidence"])
     return path.name
 
 
@@ -316,6 +338,8 @@ def recheck_build(result, directory=None):
     try:
         if result["schema"] != "llvqm.build/1":
             raise Error("invalid build schema")
+        global_phase = result["globalPhase"]
+        theorem_for(global_phase)
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
         optimization, _ = _optimize(ir, None)
@@ -336,7 +360,7 @@ def recheck_build(result, directory=None):
             if not item["status"]:
                 if not location:
                     raise Error("missing artifact directory")
-                files.append(_recheck_device(ir, result["bindings"], item, Path(location)))
+                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase))
             states.append(item["status"])
         states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
         compare(files, result["files"])

@@ -6,7 +6,7 @@ import LLVQM.Target.Model
 import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Routing
-import LLVQM.Target.Projective
+import LLVQM.Target.Standalone
 import Lean
 
 open LLVQM Lean
@@ -86,7 +86,7 @@ private def kernel (input : String) : LLVQM.Result String := do
   match r.action with
   | "check" => return p.render
   | "structure" => return (toJson (← Routing.structured p)).compress
-  | "native" | "pipeline" =>
+  | "native" | "pipeline" | "projectivePipeline" =>
     let some placement := r.placement | throw "missing placement"
     let some graph := r.graph | throw "missing routing graph"
     let some hints := r.hints | throw "missing routing proposal"
@@ -98,6 +98,8 @@ private def kernel (input : String) : LLVQM.Result String := do
       passes := if r.action == "native" then [] else r.passes.getD p.defaultPasses
       alternate := r.alternate.getD false
       initialZero := r.initialZero.getD false }
+    if r.action == "projectivePipeline" then
+      return (← Target.Projective.rebuild p s).json.compress
     return (← Target.Check.rebuild p s).json.compress
   | "route" =>
     let some labels := r.placement | throw "missing placement"

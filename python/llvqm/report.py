@@ -80,7 +80,7 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
     src = build.get("input")
     if src and digest(src["ir"]) != src["hash"]:
         raise Error("build input mismatch")
-    data = {k: build[k] for k in ("status", "verdict", "targets", "files", "directory",
+    data = {k: build[k] for k in ("status", "verdict", "targets", "files", "directory", "globalPhase",
                                   "diagnostics", "bindings", "performance", "optimization") if k in build}
     data.update(schema="llvqm.report/1", devices=results, paths=[])
     if not src:

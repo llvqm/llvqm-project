@@ -55,6 +55,7 @@
   const values = {
     "two-qubit": "最悪経路の2量子ビットゲート数", depth: "深さ", total: "2量子ビットゲート総数",
     "data-only phase": "データ量子ビットだけで補正",
+    "standalone measured output with global phase witness": "単独実行の終端測定用に全体位相を記録",
     "determinant excludes a data-only phase correction": "行列式の制約により補助量子ビットが必要",
     checked: "合格", pending: "未実行", error: "エラー", violation: "制約違反", unverified: "未確認",
     ancillas: "補助量子ビット数", path_two_qubit_max: "最悪経路の2量子ビットゲート数",
@@ -91,6 +92,7 @@
         ["LLVM ツールを起動できません。", "LLVM_BIN に必要なツールのあるディレクトリを指定してください。--jit には lli も必要です。"],
       "simulation-limit": ["ローカルシミュレーションの上限を超えました。", "--max-qubits と実行環境の上限を確認するか、シミュレーションを省いてください。"],
       simulation: ["シミュレーションに失敗しました。", "乱数列、量子ビット数、パラメータ、LLVM 環境を確認してください。"],
+      "projective-scope": ["射影モードは公開する終端測定を含む単一の静的ブロックでのみ使用できます。", "制御フローやリセットを使う回路、再利用する回路には厳密モードを指定してください。"],
       "phase-capacity": ["位相補正用の配線が不足しています。", "ゼロに初期化した量子ビットを1個確保するか、より大きな機種を選んでください。"],
       "phase-limit": [limit ?
         "位相補正には少なくとも " + limit[1] + " ゲートが必要です（上限 " + limit[2] + "）。" :
@@ -190,8 +192,13 @@
     if (item.revision) left.append(details(tr("Profile and proof scope", "機種情報と証明の範囲"),
       keyval(tr("Revision", "リビジョン"), item.revision), keyval("SHA-256", item.profileHash),
       ...item.sources.map(url => el("p", "mono", url)),
-      el("p", "", tr("Lean covers the checked transformation to exact device IR under its stated assumptions. File decoding, numerical rounding and hardware behavior are outside that theorem.",
-                        "Lean の証明範囲は所定の仮定に基づく機種別の厳密な中間表現までです。読み戻し、数値の丸め、実機の挙動は別に扱います。"))));
+      keyval(tr("Requested global phase", "指定した位相モード"), data.globalPhase || "exact"),
+      el("p", "", data.globalPhase === "projective" ?
+        tr("Lean compares whole operators up to the recorded scalar for standalone terminal readout. Restore and verify it before coherent reuse.",
+           "単独実行での終端測定に限り、記録した位相因子を含めて回路全体の作用を Lean で照合します。コヒーレントな再利用には位相の復元と検証が必要です。") :
+        tr("Lean preserves exact operators between observations.", "Lean で各観測区間の作用素の厳密な一致を確認します。")),
+      el("p", "", tr("File decoding, numerical rounding and hardware behavior are outside the device IR theorem.",
+                        "証明は機種別の中間表現までです。読み戻し、数値の丸め、実機の挙動は別に扱います。"))));
     if (!search?.candidates?.length) {
       host.replaceChildren(left);
       return;
@@ -240,6 +247,17 @@
         c.evidence ? keyval(tr("Evidence", "照合記録"), c.evidence.sha256) : null);
       body.replaceChildren(checks);
       if (score) body.append(score);
+      if (c.equivalence) {
+        const eq = c.equivalence;
+        body.append(keyval(tr("Global phase · requested → effective", "位相モード・指定 → 適用"),
+          eq.requested + " → " + eq.effective));
+        body.append(keyval(tr("Proof scope", "証明範囲"), eq.scope));
+        body.append(keyval(tr("Residual scalar", "残る位相因子"),
+          "ζ₈^" + eq.residual.zeta8Exponent + " exp(i·(" + eq.residual.nativeAngle + "))"));
+        if (eq.effective === "projective") body.append(el("p", "",
+          tr("Standalone terminal readout only. Restore and verify the scalar before coherent reuse.",
+             "単独の終端測定専用です。コヒーレントな再利用には位相の復元と検証が必要です。")));
+      }
       if (c.phase && c.metrics) {
         const phase = c.phase;
         body.append(keyval(tr("Phase correction", "位相補正"),

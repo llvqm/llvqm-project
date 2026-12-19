@@ -73,6 +73,9 @@ H2's result allocation. The proof audit replays project theorems and checks thei
 Python separately checks the pinned constraints, replay of the proposed
 optimization and [the staged file](Artifacts.md).
 
+Ranking requires the theorem for the requested [operator contract](Phase.md).
+An explicit projective run checks the residual for the entire standalone
+artifact with a separate [pipeline proof](../proofs/LLVQMProofs/Standalone.lean).
 The ranking excludes any trial missing a check. Whenever an eligible
 candidate uses no phase wire, it takes precedence over candidates using
 one. The remaining keys, in order, are

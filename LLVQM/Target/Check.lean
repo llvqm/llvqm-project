@@ -65,20 +65,23 @@ def rebuild (p : Checked) (s : Proposal) : Result Output := do
 /-- Audit.lean checks this exported name against the actual composition theorem. -/
 def theoremName := "LLVQM.Target.Check.rebuild_sound"
 
-def Output.json (r : Output) : Lean.Json :=
+def Output.describe (r : Output) (contract segmentTheorem : String) : Lean.Json :=
   let base := (r.candidate.json.setObjVal! "program" (Lean.toJson r.program)).setObjVal!
     "optimized" (Lean.toJson r.optimized.flow)
-  let base := base.setObjVal! "theorem" (Lean.toJson theoremName)
+  let base := base.setObjVal! "theorem" (Lean.toJson contract)
   let base := base.setObjVal! "realization" (Lean.Json.mkObj [
     ("coefficients",Lean.toJson r.optimized.flow.coefficients),
     ("target",.str "complex"),
     ("stage",Lean.toJson (r.optimized.flow.coefficients.stage?.toOption.join)),
-    ("term",.str "LLVQM.Target.Check.rebuild_segments")])
+    ("term",.str segmentTheorem)])
   match r.view with
   | .kingston => base
   | .forte t => base.setObjVal! "terminal" (Lean.toJson t)
   | .h2 image => base.setObjVal! "qir" (Lean.Json.mkObj [
       ("major",Lean.toJson image.major), ("minor",Lean.toJson image.minor),
       ("results",Lean.toJson image.results)])
+
+def Output.json (r : Output) : Lean.Json :=
+  r.describe theoremName "LLVQM.Target.Check.rebuild_segments"
 
 end LLVQM.Target.Check

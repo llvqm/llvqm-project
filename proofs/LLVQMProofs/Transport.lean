@@ -113,7 +113,7 @@ theorem gate_lift (f : Fin n ↪ Fin m) (g : Gate) (args : List ℝ) (qs : List 
     simp only [Quantum.gate]
     exact single qs _ (by intro h; simp [h] at len)
 
-private theorem asCall_map (u : LLVQM.Op) (fn : ℕ → ℕ) :
+theorem asCall_map (u : LLVQM.Op) (fn : ℕ → ℕ) :
     (Placement.renameOp fn u).asCall [] =
       (u.asCall []).map fun c => {c with wires := c.wires.map fn} := by
   simp only [Op.asCall,Placement.renameOp,List.length_map]
@@ -125,7 +125,7 @@ private theorem asCall_map (u : LLVQM.Op) (fn : ℕ → ℕ) :
     · cases h : u.angles.mapM (parseAngle []) <;> rfl
     · rfl
 
-private theorem arity {u : LLVQM.Op} {c : IR.Call} (ok : u.asCall [] = .ok c) :
+theorem arity {u : LLVQM.Op} {c : IR.Call} (ok : u.asCall [] = .ok c) :
     c.wires = u.wires ∧ c.wires.length = c.gate.arity := by
   unfold Op.asCall at ok
   cases h : findGate u.name with

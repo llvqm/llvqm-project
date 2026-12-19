@@ -8,7 +8,7 @@ from . import h2, ionq, kingston
 from .artifacts import Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
 from .metrics import metrics
-from .native import THEOREM, lower
+from .native import THEOREM, contract, lower, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
 from .routing import RouteError
@@ -34,13 +34,14 @@ def options(objective, budget, seed):
         raise Error("expected a nonnegative integer seed")
 
 
-def rank(rows, objective="two-qubit"):
+def rank(rows, objective="two-qubit", *, global_phase="exact"):
     """Order eligible trials. A faster candidate cannot justify a new zero wire."""
     fields = OBJECTIVES[objective]
+    theorem = theorem_for(global_phase)
 
     def eligible(r):
         return (type(r.get("status")) is int and r["status"] == 0 and r.get("verdict") == "checked"
-                and r.get("theorem") == THEOREM
+                and r.get("theorem") == theorem
                 and type(r.get("ancillas")) is int and r["ancillas"] in (0, 1)
                 and all(r.get("checks", {}).get(k) == "checked"
                         for k in ("proof", "constraints", "readback", "isa"))
@@ -211,6 +212,8 @@ def diagnostic(exc, stage):
                else "Set LLVM_BIN to a complete LLVM installation including lli for --jit.")
     elif isinstance(exc, ImportError) and "openqasm3" in reason:
         code, tip = "adapter", "Install python/requirements.txt for Kingston validation."
+    elif "projective export requires" in reason:
+        code, tip = "projective-scope", "Use exact mode for reusable, dynamic or unmeasured circuits."
     elif "spare wire" in reason:
         code, tip = "phase-capacity", "Free one zero-initialized wire or select a larger target."
     elif "capacity" in reason or "qubit count" in reason:
@@ -252,13 +255,15 @@ def _prepare(ir, plan, cache, timings, index):
     return cache[order]
 
 
-def _coverage(result, data, plan, optimized):
-    """Require the concrete inputs and device projection of the audited reconstruction."""
+def _coverage(result, data, plan, optimized, global_phase):
+    """Check the conditions of the selected reconstruction independently of search."""
     fields = {"optimized", "program", "expanded", "parts", "hints", "allocation", "phase",
-              "constraints", "control", "theorem"}
+              "constraints", "control", "theorem", "equivalence"}
     projection = {"h2": {"qir"}, "forte": {"terminal"}, "kingston": set()}[data["device"]]
-    if not (fields | projection) <= result.keys() or result.get("theorem") != THEOREM:
+    if not (fields | projection) <= result.keys() or result.get("theorem") != theorem_for(global_phase):
         raise UnknownCapability("missing audited proof conditions or device projection")
+    residual = result["equivalence"]["residual"] if global_phase == "projective" else None
+    compare(contract(global_phase, result["theorem"], residual, result["phase"]), result["equivalence"])
     checks = result["constraints"]
     if (checks.get("status") != 0 or checks.get("verdict") != "checked"
             or checks.get("isa") != data["revision"] or checks.get("placement_unverified") != []):
@@ -281,23 +286,23 @@ def _coverage(result, data, plan, optimized):
         raise UnknownCapability("missing proof projection for the pinned device")
 
 
-def _check(ir, data, bindings, plan, optimized, lines):
+def _check(ir, data, bindings, plan, optimized, lines, global_phase):
     result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                   optimized=optimized, lines=lines)
-    if result.get("theorem") != THEOREM:
+                   optimized=optimized, lines=lines, global_phase=global_phase)
+    if result.get("theorem") != theorem_for(global_phase):
         raise UnknownCapability("missing audited pipeline theorem")
-    _coverage(result, data, plan, optimized)
+    _coverage(result, data, plan, optimized, global_phase)
     return result
 
 
-def evidence(ir, bindings, data, plan, result, receipt):
+def evidence(ir, bindings, data, plan, result, receipt, global_phase="exact"):
     """Bind one reconstruction to the selected bytes, including classical decoding."""
-    _coverage(result, data, plan, result["optimized"])
+    _coverage(result, data, plan, result["optimized"], global_phase)
     doc = dict(source=digest(ir), bindings=digest(bindings), profile=digest(data),
                proposal=digest(plan), transformation=digest(result),
                target=digest(result["program"]), artifact=receipt.sha256,
-               readback=receipt.readbackHash)
+               readback=receipt.readbackHash, equivalence=digest(result["equivalence"]))
     if receipt.tools:
         doc["tools"] = digest(receipt.tools)
     if (doc["target"] != receipt.targetHash or receipt.device != data["device"]
@@ -307,14 +312,15 @@ def evidence(ir, bindings, data, plan, result, receipt):
 
 
 def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
-           objective="two-qubit", lines=None, timings=None):
+           objective="two-qubit", lines=None, timings=None, global_phase="exact"):
+    theorem_for(global_phase)
     options(objective, budget, seed)
     data = profile(device) if isinstance(device, str) else require(device)
     name = data["device"]
     ir = kernel(ir)
     bindings = [list(pair) for pair in bindings]
     report = dict(device=name, revision=data["revision"], compiler=VERSION, seed=seed,
-                  budget=budget, objective=objective, unit=UNITS[name], selected=None,
+                  budget=budget, objective=objective, globalPhase=global_phase, unit=UNITS[name], selected=None,
                   order=["ancillas", *OBJECTIVES[objective], "id"], candidates=[])
     trials = report["candidates"]
     cache, best = {}, None
@@ -326,23 +332,23 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
         try:
             optimized, records = _prepare(ir, plan, cache, timings, i)
             stage = "native"
-            result = _check(ir, data, bindings, plan, optimized, lines)
+            result = _check(ir, data, bindings, plan, optimized, lines, global_phase)
             result["trace"] = records
             target = result["program"]
             checks.update(proof="checked", constraints="checked")
             row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
                        ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
-                       phase=result["phase"])
+                       phase=result["phase"], equivalence=result["equivalence"])
             stage = "readback"
             receipt = store.stage(target, CODECS[name])
             if (not receipt.checks or receipt.checks.get("readback") != "checked"
                     or receipt.checks.get("isa") != "checked"
                     or any(v != "checked" for v in receipt.checks.values())):
                 raise UnknownCapability("incomplete file verification")
-            binding = evidence(ir, bindings, data, plan, result, receipt)
+            binding = evidence(ir, bindings, data, plan, result, receipt, global_phase)
             checks.update(receipt.checks)
             row.update(status=0, verdict="checked", evidence=binding)
-            if best is None or rank([best[0], row], objective)[0] is row:
+            if best is None or rank([best[0], row], objective, global_phase=global_phase)[0] is row:
                 best = row, result, receipt
         except (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeError) as exc:
             failure = diagnostic(exc, stage)
@@ -352,7 +358,7 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             key = "proof" if failure["code"] == "proof" or stage == "optimization" else "constraints"
             checks["readback" if stage == "readback" else key] = row["verdict"]
     report["tried"] = len(trials)
-    qualified = rank(trials, objective)
+    qualified = rank(trials, objective, global_phase=global_phase)
     report["eligible"] = len(qualified)
     if not qualified:
         unknown = any(row["status"] == 3 for row in trials)

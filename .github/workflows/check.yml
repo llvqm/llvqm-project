@@ -39,8 +39,10 @@ jobs:
           python ci/package.py
           python ci/package.py --check
           dest="$(mktemp -d)"
-          tar -xzf dist/llvqm-0.1.0.tar.gz -C "$dest"
-          echo "SUITE_ROOT=$dest/llvqm-0.1.0" >> "$GITHUB_ENV"
+          root="$(python -c 'from ci.package import ROOT; print(ROOT)')"
+          tar -xzf "dist/$root.tar.gz" -C "$dest"
+          echo "PACKAGE_ROOT=$root" >> "$GITHUB_ENV"
+          echo "SUITE_ROOT=$dest/$root" >> "$GITHUB_ENV"
       - name: Fetch proof dependencies
         if: matrix.suite == 'proofs' || matrix.suite == 'all'
         run: |
@@ -58,14 +60,14 @@ jobs:
       - name: Build and check the extracted candidate
         if: matrix.suite == 'all'
         run: |
-          python "$SUITE_ROOT/ci/check_candidate.py" dist/llvqm-0.1.0.tar.gz --output dist/checks
+          python "$SUITE_ROOT/ci/check_candidate.py" "dist/$PACKAGE_ROOT.tar.gz" --output dist/checks
       - name: Build and smoke-test the supplementary Linux x86_64 bundle
         if: matrix.suite == 'all'
         run: |
           commit="$(git rev-parse HEAD)"
-          source=dist/llvqm-0.1.0.tar.gz
+          source="dist/$PACKAGE_ROOT.tar.gz"
           python ci/linux_bundle.py "$source" --commit "$commit" --adapters --output dist/linux
-          python ci/linux_bundle.py "$source" --commit "$commit" --check dist/linux/llvqm-0.1.0-linux-x86_64.tar.gz
+          python ci/linux_bundle.py "$source" --commit "$commit" --check "dist/linux/$PACKAGE_ROOT-linux-x86_64.tar.gz"
       - name: Check the separate release assessment if present
         if: matrix.suite == 'all' && hashFiles('evaluation/test_*.py') != ''
         run: python -m unittest discover -s evaluation -v

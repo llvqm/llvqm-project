@@ -154,8 +154,21 @@ run_cmd do
     ``Target.Projective.gates_matrix, ``Target.Projective.eligible_sound,
     ``Target.Projective.shorten_sound, ``Target.Projective.reduced_shape,
     ``Target.Projective.reduce_sound, ``Target.Projective.distribution,
-    ``Target.Projective.four, ``Target.Projective.relative_minus]
+    ``Target.Projective.four, ``Target.Projective.relative_minus,
+    ``Target.Projective.decoded_matrix, ``Target.Projective.expansion,
+    ``Target.Projective.lift_action, ``Target.Projective.lift_exchange,
+    ``Target.Projective.lift_marks, ``Target.Projective.lift_route,
+    ``Target.Projective.phase_norm, ``Target.Projective.emit_sound,
+    ``Target.Projective.segments_sound, ``Target.Projective.lower_sound,
+    ``Target.Projective.rebuilt, ``Target.Projective.rebuild_segments,
+    ``Target.Projective.h2_matrix, ``Target.Projective.view_sound,
+    ``Target.Projective.program_json, ``Target.Projective.logical,
+    ``Target.Projective.combine, ``Target.Projective.matched_readout,
+    ``Target.Projective.rebuild_sound]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
+  let projective := ``Target.Projective.rebuild_sound
+  unless targets.contains projective && Target.Projective.theoremName == projective.toString do
+    throwError "projective output is outside the audited pipeline"
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do
     throwError "kernel result names a theorem outside the audited pipeline"
@@ -170,6 +183,7 @@ run_cmd do
     let record := Lean.Json.mkObj [
       ("schema", Lean.toJson "llvqm.audit/1"),
       ("pipeline", Lean.toJson pipeline.toString),
+      ("projectivePipeline", Lean.toJson projective.toString),
       ("passes", Lean.toJson Optimize.registered),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
       ("kernelReplay", .str "Lean.Kernel.Environment.replay"),

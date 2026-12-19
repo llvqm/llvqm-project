@@ -28,3 +28,4 @@ import LLVQMProofs.Forte
 import LLVQMProofs.H2
 import LLVQMProofs.Transport
 import LLVQMProofs.Pipeline
+import LLVQMProofs.Standalone
