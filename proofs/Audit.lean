@@ -113,7 +113,12 @@ run_cmd do
     ``Target.Check.program_json, ``Target.Check.program_sound, ``Target.Check.rebuild_sound,
     ``Routing.Transport.initial, ``Routing.Transport.gate_lift, ``Routing.Transport.step_lift,
     ``Routing.Transport.exchange_lift, ``Routing.Transport.stream_lift, ``Routing.Transport.observes,
-    ``Routing.Transport.walk_lift]
+    ``Routing.Transport.walk_lift,
+    ``IR.FiniteStage.den_dvd, ``IR.FiniteStage.embed_injective,
+    ``IR.FiniteStage.root_primitive, ``IR.FiniteStage.constants,
+    ``IR.FiniteStage.phase_embed, ``IR.FiniteStage.phase_add,
+    ``IR.FiniteStage.phase_star, ``IR.FiniteStage.phase_norm, ``IR.FiniteStage.Model.laws,
+    ``IR.FiniteStage.rule]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do

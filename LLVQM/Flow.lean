@@ -50,6 +50,26 @@ structure Flow where
 
 def Flow.width (c : Flow) : Nat := (c.registers.map (·.width)).sum
 
+/-- Reserved theory names keep the LLQ IR/1 data schema unchanged. -/
+def Coefficients.dyadic (k : Nat) : Coefficients where
+  name := some s!"llvqm.dyadic/{k}"
+  features := ["phase", "cyclotomic", "half"]
+  equations := [⟨0, ["h","star"], ["h"]⟩, ⟨0, ["2","h","*","h","*"], ["1"]⟩]
+
+def Coefficients.stage? (c : Coefficients) : Result (Option Nat) := do
+  let some name := c.name | return none
+  unless name.startsWith "llvqm.dyadic/" do return none
+  let some k := (name.drop "llvqm.dyadic/".length).toString.toNat?
+    | throw "invalid dyadic stage index"
+  unless k ≥ 3 && name == s!"llvqm.dyadic/{k}" do throw "expected dyadic stage k >= 3"
+  unless c.features.contains "half" do throw "dyadic stage requires an inverse of two"
+  unless c.features.contains "phase" && c.features.contains "cyclotomic" do
+    throw "dyadic stage requires phase and cyclotomic data"
+  unless c.symbols.isEmpty && c.hadamard == ["h"] &&
+      c.equations == (dyadic k).equations do
+    throw "expected the dyadic Hadamard and involution equations"
+  return some k
+
 def findGate (s : String) := Gate.all.find? (·.name == s)
 
 def parseAngle (params : List String) (s : String) : Result IR.Angle := do
@@ -144,6 +164,21 @@ private def checkBlock (c : Flow) (model : IR.Program) (location : Nat → Nat �
     incoming := arrive (arrive incoming b.one available) b.zero available
   return ⟨i,incoming,checked.written⟩
 
+/-- Check closed parameters now and repeat after substitution. A free
+    parameter cannot be used by a numerical or device realization. -/
+def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none) :
+    Result Unit := do
+  let some k ← c.coefficients.stage? | return ()
+  for b in c.blocks do
+    for op in b.ops do
+      if !op.angles.isEmpty then
+        let call ← op.asCall c.params
+        for a in call.args, i in [:call.args.length] do
+          if env.isNone && a.any (fun t => c.params.contains t.symbol) then continue
+          let (rad, pi) ← IR.coefficients (env.getD []) a
+          unless rad == 0 && IR.inStage k (IR.turnsFor call.gate i pi) do
+            throw s!"{op.name} argument {i}: unsupported angle in dyadic stage {k}"
+
 private def Flow.checkHeader (c : Flow) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
   if c.blocks.isEmpty then throw "missing entry block"
@@ -151,6 +186,7 @@ private def Flow.checkHeader (c : Flow) : Result Unit := do
     throw "duplicate or invalid parameter"
   unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do
     throw "invalid output register"
+  c.checkStage
 
 /-- Visit blocks from the entry downwards and instructions in source order.
 The successful folds are also witnesses for the individual gate checks. -/
@@ -267,6 +303,7 @@ def Checked.numeric (p : Checked) (bindings : IR.Bindings := []) : Result Checke
   let model : IR.Program := { (← c.coefficients.model) with params := c.params }
   unless decide model.Standard do throw "cannot realize these coefficient assumptions in the numerical backend"
   let env ← IR.environment model bindings
+  c.checkStage (some env)
   let blocks ← c.blocks.mapM fun b => do
     let ops ← b.ops.mapM fun op => do
       if op.angles.isEmpty then return op
@@ -282,6 +319,8 @@ def Checked.numeric (p : Checked) (bindings : IR.Bindings := []) : Result Checke
         args := args.push literal
       return {op with angles := args.toList}
     return {b with ops}
-  Flow.validate { c with blocks, params := [] }
+  -- The rounded literal belongs to the numerical realization, outside A_k.
+  let coefficients := if (← c.coefficients.stage?).isSome then {} else c.coefficients
+  Flow.validate { c with blocks, params := [], coefficients }
 
 end LLVQM
