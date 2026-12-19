@@ -69,6 +69,35 @@ structure Context where
   n : Nat
   labels : List Nat
   aux : Option Nat
+  graph : Routing.Graph
+
+def parityFor (c : Context) (a : Angle) : Result (List Op) :=
+  Parity.synthesize c.n c.labels (c.backend.family == .kingston) c.graph a
+
+/-- Bound the aggregate expansion before performing any exact matrix checks
+on the proposed corrections. A resource limit cannot justify a new wire. -/
+def correctionLimit : Nat := 8192
+
+def correctionSize (c : Context) (a : Angle) : Result Nat := do
+  if c.aux.isSome then return (pulses c.backend.family a).length
+  let q := c.labels.headD 0
+  match c.backend.scalar q a with
+  | .ok ops => return ops.length
+  | .error _ =>
+    let parity ← parityFor c a
+    let mut size := 0
+    for op in parity do
+      size := size + (← c.backend.expand op).length
+    let residual ← total c.backend.family parity
+    return size + (← c.backend.scalar q residual).length
+
+def preflight (c : Context) (debts : List Angle) : Result Nat := do
+  let mut size := 0
+  for a in debts do
+    size := size + (← correctionSize c a)
+    if size > correctionLimit then
+      throw s!"phase synthesis requires at least {size} native correction gates (limit {correctionLimit})"
+  return size
 
 /-- Prefer the one-wire correction. A wider dyadic scalar can be checked
 on data alone. Each CX occurs in a pair, so the residual of the parity
@@ -78,7 +107,7 @@ def onData (c : Context) (a : Angle) : Result (List Op) := do
   match scalar c.backend c.n q a with
   | .ok ops => return ops
   | .error _ =>
-    let parity ← Parity.synthesize c.n c.labels (c.backend.family == .kingston) a
+    let parity ← parityFor c a
     let d ← raw c.backend c.n parity
     let tail ← scalar c.backend c.n q d.amount
     return d.ops ++ tail
@@ -137,15 +166,39 @@ def Output.program (o : Output) : Program :=
     flow := {o.source.flow with qubits, blocks := o.traces.map Trace.emit}
     origins := o.traces.mapIdx fun i t => t.origins (o.source.origins[i]?.getD [])}
 
-def translate (backend : Backend) (capacity : Nat) (initialZero : Bool) (p : Program) :
+structure CorrectionStats where
+  gates : Nat := 0
+  two_qubit : Nat := 0
+  runs : Nat := 0
+  corrected : Nat := 0
+  limit : Nat := correctionLimit
+  deriving Lean.ToJson
+
+/-- Count the actual appended operations across all blocks, once per run. -/
+def stats (traces : Array Trace) : CorrectionStats := Id.run do
+  let mut result : CorrectionStats := {}
+  for t in traces do
+    for s in t.segments do
+      if let .run _ := s.group then
+        result := { result with
+          gates := result.gates + s.extra.length
+          two_qubit := result.two_qubit + s.extra.countP (fun op => op.wires.length == 2)
+          runs := result.runs + 1
+          corrected := result.corrected + (if s.extra.isEmpty then 0 else 1) }
+  return result
+
+def translate (backend : Backend) (graph : Routing.Graph) (initialZero : Bool) (p : Program) :
     Result Output := do
+  let capacity := graph.capacity
   let debts ← amounts backend.family p.flow
   let plan ← allocate backend.family p.placement capacity initialZero true debts
   unless plan.wire.all (fun q => q < capacity && !p.placement.contains q &&
       p.flow.blocks.all (fun b => b.ops.all fun op => !op.wires.contains q)) do
     throw "phase wire overlaps data or exceeds device capacity"
-  let c : Context := ⟨backend,p.flow.qubits,p.placement,plan.wire⟩
+  let c : Context := ⟨backend,p.flow.qubits,p.placement,plan.wire,graph⟩
+  let predicted ← preflight c debts
   let traces ← p.flow.blocks.mapM (lowerBlock c)
+  unless (stats traces).gates = predicted do throw "phase correction size mismatch"
   return ⟨p,c,traces,plan⟩
 
 structure Candidate where
@@ -156,6 +209,7 @@ structure Candidate where
 def Candidate.json (r : Candidate) : Lean.Json :=
   Lean.Json.mkObj [("program", Lean.toJson r.native.program),
     ("allocation", Lean.toJson r.native.plan),
+    ("phase", Lean.toJson (stats r.native.traces)),
     ("parts", Lean.toJson r.routed.parts),
     ("expanded", Lean.toJson r.expanded.flow)]
 
@@ -167,7 +221,7 @@ def compile (p : Checked) (bindings : Bindings) (b : Backend) (device revision :
   unless (← family device) = b.family do throw "inconsistent native backend"
   let expanded ← OpenQASM.kingston p bindings false
   let routed ← Routing.route expanded device revision labels g hints
-  let native ← translate b g.capacity initialZero routed.program
+  let native ← translate b g initialZero routed.program
   return ⟨expanded,routed,native⟩
 
 end LLVQM.Target.Native

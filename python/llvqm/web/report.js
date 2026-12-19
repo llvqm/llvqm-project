@@ -167,7 +167,7 @@
         metric(tr("Depth bound", "深さ上限"), c.metrics.path_depth_bound),
         metric(tr("Phase ancillas", "位相補助"), c.ancillas)) : null;
       const plan = details(tr("Placement and reasoning", "配置と選定理由"),
-        el("p", "", c.reason), keyval(tr("Objective", "目的"), search.objective),
+        c.diagnostic ? null : el("p", "", c.reason), keyval(tr("Objective", "目的"), search.objective),
         keyval(tr("Initial placement", "初期配置"), "[" + c.plan.placement.join(", ") + "]"),
         keyval(tr("Passes", "最適化"), c.plan.passes.join(" → ") || "—"),
         keyval(tr("Template", "分解方式"), c.plan.alternate ? "alternate" : "standard"),
@@ -178,7 +178,13 @@
         c.evidence ? keyval(tr("Evidence", "照合記録"), c.evidence.sha256) : null);
       body.replaceChildren(checks);
       if (score) body.append(score);
-      if (c.diagnostic) body.append(el("p", "candidate-reason", c.diagnostic.message));
+      if (c.phase && c.metrics) {
+        const phase = c.phase;
+        body.append(keyval(tr("Phase correction", "位相補正"),
+          phase.gates + " / " + c.metrics.gates + tr(" gates · ", " ゲート · ") +
+          phase.two_qubit + " / " + c.metrics.two_qubit + tr(" two-qubit", " 2量子ビットゲート")));
+      }
+      if (c.diagnostic) body.append(diagnostic(c.diagnostic));
       body.append(plan);
     };
     selector.addEventListener("change", change);

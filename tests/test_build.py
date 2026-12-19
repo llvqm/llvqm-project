@@ -161,6 +161,49 @@ class Batch(unittest.TestCase):
             self.assertIsNone(failure["directory"])
             self.assertEqual(len(list(Path(tmp).glob("run-*"))), 1)
 
+    def test_phase_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)
+            result = llvqm.build(case, targets="kingston", budget=2, output_dir=tmp)
+            self.assertEqual((result["status"], result["files"], result["directory"]), (3, [], None))
+            diag, = result["diagnostics"]
+            self.assertEqual(diag["code"], "phase-limit")
+            self.assertIn("8192", diag["message"])
+            self.assertIn("13793", diag["message"])
+            for row in result["devices"]["kingston"]["search"]["candidates"]:
+                self.assertEqual(row["verdict"], "unverified")
+                self.assertNotIn("allocation", row)
+
+    def test_rejected_proposal_diagnostics(self):
+        from llvqm.native import require_checked
+        from llvqm.core import Error
+        from llvqm.build import describe
+        import llvqm.search as search
+        reasons = [dict(message=f"not supported on ({a}, {b})", line=i+11,
+                        instruction=f"cz {a}, {b}", severity="violation")
+                   for i, (a, b) in enumerate([("$4", "$16"), ("$16", "$4")]*100)]
+        with self.assertRaises(Error) as ctx:
+            require_checked(dict(status=1, findings=reasons))
+        message = str(ctx.exception)
+        self.assertEqual(message.count("100 occurrences"), 2)
+        self.assertIn("native instruction 11", message)
+        self.assertIn("native instruction 12", message)
+        self.assertLess(len(message), 240)
+        original = search.lower
+
+        def reject_alternate(*args, **kwargs):
+            if kwargs["alternate"]:
+                raise Error(message)
+            return original(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(search, "lower", reject_alternate):
+            ir = flow(1, [block([op("x", 0)])], 0)
+            result = llvqm.build(ir, targets="forte", budget=2, output_dir=tmp)
+            device = result["devices"]["forte"]
+            self.assertEqual((result["status"], result["diagnostics"], device["diagnostics"]), (0, [], []))
+            self.assertNotIn(message, describe(result))
+            self.assertEqual(device["search"]["candidates"][1]["diagnostic"]["message"], message)
+
     def test_mixed_devices_and_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = flow(1, [block([op("x", 0)])], 0)

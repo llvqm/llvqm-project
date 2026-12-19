@@ -69,6 +69,8 @@ class Phase(unittest.TestCase):
                 actual = result["program"]["flow"]["blocks"][0]["ops"]
                 self.assertFalse(any(u["name"] == "barrier" for u in actual))
                 self.assertEqual(sum(len(u["wires"]) == 2 for u in actual), 16)
+                self.assertEqual(result["phase"]["runs"], 1)
+                self.assertEqual(result["phase"]["two_qubit"], 0)
         # Authored fences still split the run, even on the same two wires.
         barrier = op("barrier", 0, 1)
         self.assertEqual(plan(cp, barrier, cp, device="kingston", n=5, capacity=6)["residuals"],

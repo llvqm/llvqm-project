@@ -101,6 +101,7 @@ def _reconstruct(ir, bindings, data, winner, candidate):
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
     compare(rebuilt["allocation"], winner["allocation"])
+    compare(rebuilt["phase"], winner["phase"])
     compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
     compare(rebuilt["theorem"], winner["theorem"])
     return rebuilt
@@ -119,13 +120,20 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
                   profileHash=digest(data), sources=data["sources"], search=report,
                   status=report["status"], verdict=report["verdict"], diagnostics=[])
     if report["status"]:
-        seen = set()
-        for row in report["candidates"]:
-            diag = row["diagnostic"]
-            key = digest(diag)
-            if key not in seen:
-                result["diagnostics"].append(diag)
-                seen.add(key)
+        # Report a common cause once. Placement-specific details stay with
+        # the candidate that failed, including when none qualified.
+        errors = [row["diagnostic"] for row in report["candidates"]]
+        if all(item == errors[0] for item in errors):
+            result["diagnostics"].append(errors[0])
+        elif all(item["code"] == "phase-limit" for item in errors):
+            note = f"All {len(errors)} candidates exceed the phase limit. Candidate #0 {errors[0]['message']}"
+            result["diagnostics"].append(dict(errors[0], message=note))
+        else:
+            codes = sorted({item["code"] for item in errors})
+            result["diagnostics"].append(dict(
+                code="candidates", severity=report["verdict"],
+                message=f"No checked candidate in {len(errors)} attempts ({', '.join(codes)}).",
+                suggestion="Inspect individual candidate diagnostics in the report or JSON output."))
         return result
     winner = rank(report["candidates"], objective)[0]
     if winner["id"] != report["selected"] or selection.result is None or selection.receipt is None:
@@ -248,6 +256,8 @@ def describe(result):
                          f"max 2Q {best['metrics']['path_two_qubit_max']}  "
                          f"depth ≤ {best['metrics']['path_depth_bound']}  "
                          f"phase wires {best['ancillas']}  "
+                         f"phase correction {best['phase']['gates']}/{best['metrics']['gates']} gates, "
+                         f"{best['phase']['two_qubit']}/{best['metrics']['two_qubit']} 2Q  "
                          f"candidate #{best['id']}  {report['eligible']}/{report['tried']} eligible")
         else:
             lines.append(f"  {name}  {item['verdict']}")
