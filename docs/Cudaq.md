@@ -19,6 +19,16 @@ bytes. Specify `--to cudaq` explicitly on the CLI. The default remains
 IR. Other targets, OpenQASM consumer settings and projective requests
 are errors. A failed export leaves any existing output untouched.
 
+For a family, first specialize the size and data through the ordinary
+Lean entry. A concrete checked `.llqir` file contains the coefficient
+declaration and the terminal readout.
+
+```sh
+bin/llvqm compile examples/phase-family.llq \
+  --entry 'measured 4 #v[true,false,false,false] with stage 3 4' -o measured.llqir
+bin/llvqm export measured.llqir --to cudaq -o measured.cpp
+```
+
 ## Interface and readout
 
 - `__qpu__ void llvqm_apply(cudaq::qview<> q)` applies the coherent
@@ -41,7 +51,12 @@ are errors. A failed export leaves any existing output untouched.
 
 ## Domain and exact correspondence
 
-The example supports 1 through 20 wires and the standard complex profile.
+The example supports 1 through 20 wires. It accepts the standard complex
+profile and the complex embedding of a checked `llvqm.dyadic/k` stage
+for k ≥ 3. The kernel validates the stage and bound angles before
+optimization. Only the declared passes run with their required laws
+(see [Verification](Verification.md)). The finite field realization is
+outside this simulator interface.
 Unconditional jumps are allowed. Feedback, reset, barriers and gates
 after measurement are rejected, including gates that could cancel in
 optimization. Supply every binding before export. Each closed angle is

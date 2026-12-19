@@ -50,6 +50,27 @@ class Source(unittest.TestCase):
         self.assertIn("r1<cudaq::ctrl>(((1.0 / 4.0) * M_PI), q[1], q[0]);", text)
         self.assertNotIn("theta", text)
 
+    def test_family_stage_and_binding(self):
+        source = ROOT/"examples/phase-family.llq"
+        for n in (4, 8):
+            payload = ",".join(["true"] + ["false"]*(n-1))
+            entry = f"measured {n} #v[{payload}] with stage 3 {n}"
+            ir = l.load(source, entry)
+            text = l.export(ir, "cudaq").decode()
+            self.assertIn("llvqm.dyadic/3", text)
+            self.assertEqual(text.count("  h(q["), 3*n)
+            self.assertEqual(text.count("  t(q["), 6*n)
+            self.assertIn(f"cudaq::qvector q({n});", text)
+            self.assertIn(f"raw.at({n-1})", text)
+        ir["params"] = ["a"]
+        ir["blocks"][0]["ops"][:0] = [op("rz", 0, angles=[v]) for v in ("a", "-a")]
+        with self.assertRaisesRegex(l.Error, "unsupported angle in dyadic stage 3"):
+            l.export(ir, "cudaq", [["a", "pi/4"]])
+        self.assertNotIn(b"rz(", l.export(ir, "cudaq", [["a", "pi/2"]]))
+        ir["coefficients"]["equations"] = []
+        with self.assertRaisesRegex(l.Error, "involution"):
+            l.export(ir, "cudaq", [["a", "pi/2"]])
+
     def test_vocabulary_and_scalars(self):
         text = l.export(vocabulary(), "cudaq").decode()
         self.assertIn("x<cudaq::ctrl>(q[0], q[1], q[2])", text)

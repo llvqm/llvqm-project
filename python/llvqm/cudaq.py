@@ -94,14 +94,18 @@ def render(ir, bindings=()):
     checked = kernel(ir, "bind", bindings=bindings)
     if checked["params"]:
         raise Error("CUDA-Q needs bindings for " + ", ".join(checked["params"]))
-    if checked["coefficients"]["name"] is not None:
-        raise Error("CUDA-Q requires the standard complex coefficient profile")
+    # Flow.validate checks the entire reserved declaration and the bound
+    # angles. A user-defined model has no implicit complex realization.
+    name = checked["coefficients"]["name"]
+    if name is not None and not name.startswith("llvqm.dyadic/"):
+        raise Error("CUDA-Q requires the standard complex coefficient profile or a dyadic stage")
     n = checked["qubits"]
     if not 1 <= n <= 20:
         raise Error("CUDA-Q state example requires 1 to 20 wires")
     _static(checked)  # Unsupported operations must not disappear in optimization.
     body, bits = _static(optimize(checked))
     return f"""// LLVQM CUDA-Q export. Exact ideal gates, binary64 simulator angles.
+// Profile: {name or "complex"} embedded in C. Global phase: exact.
 // q[k] is logical wire k. The caller supplies {n} distinct wires.
 #include <cudaq.h>
 #include <cmath>
