@@ -169,7 +169,24 @@ private def testTransport : IO Unit := do
   requireTest (!Routing.Transport.valid 3 xs [⟨0,.execute ⟨"x",[1],[],0⟩⟩])
     "unassigned physical operand"
 
+private def testGateSupport : IO Unit := do
+  let p : Flow := {
+    qubits := 2
+    registers := [⟨"out",1⟩]
+    coefficients := {name := some "example", features := ["hadamard"]}
+    blocks := #[{ops := [⟨"x",[1],[],0⟩, ⟨"h",[0],[],0⟩, ⟨"measure",[0],[],0⟩], output := [0]},
+      {ops := [⟨"cx",[0,1],[],0⟩], test := -2}] }
+  let c ← IO.ofExcept p.validate
+  requireTest (c.flow.blocks[0]!.ops.length == 3) "gate segment missing from checked flow"
+  let bad := {p with coefficients := {p.coefficients with features := []}}
+  match bad.check with
+  | .error msg =>
+    requireTest (msg == "block 0, instruction 1: h: missing LLVQM.IR.Feature.hadamard")
+      "coefficient feature location"
+  | .ok _ => throw (IO.userError "accepted h without declared support")
+
 def main : IO Unit := do
+  testGateSupport
   testTransport
   testH2
   testReadback

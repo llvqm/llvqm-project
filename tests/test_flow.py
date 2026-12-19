@@ -37,6 +37,21 @@ class Core(unittest.TestCase):
         cls.rot = l.load(EX / "rotations.llq")
         cls.bell = l.load(EX / "bell.llq")
 
+    def test_declared_segments_on_both_branches(self):
+        ir = flow(2, [
+            block([op("x", 1), op("h", 1), op("measure", 1, slot=1)], [1]),
+            block([op("reset", 1), op("h", 1), op("measure", 1, slot=2)], [2]),
+            block([op("measure", 0)], test=0, one=1, zero=0)], 1)
+        ir["coefficients"]["name"] = "declared"
+        with self.assertRaisesRegex(l.Error, "block 1, instruction 1: h: missing .*hadamard"):
+            l.kernel(ir)
+        ir["blocks"][1]["ops"].pop(1)
+        with self.assertRaisesRegex(l.Error, "block 0, instruction 1: h: missing .*hadamard"):
+            l.kernel(ir)
+        ir["coefficients"]["features"] = ["hadamard"]
+        self.assertEqual(word(l.run(ir, [.25, .25])), "1")
+        self.assertEqual(word(l.run(ir, [.25, .75])), "0")
+
     def test_readout(self):
         for samples, expected in CASES:
             shot = l.run(self.ir, samples)

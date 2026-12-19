@@ -92,8 +92,8 @@ private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := d
   | _ =>
     let call ← op.asCall c.params
     if model.theory.isSome then
-      for req in call.needs do
-        unless decide (model.provides req) do throw s!"{op.name}: missing {repr req}"
+      if let some req := call.needs.find? (fun req => !decide (model.provides req)) then
+        throw s!"{op.name}: missing {repr req}"
 
 abbrev Slots := Std.HashSet Nat
 
@@ -104,41 +104,63 @@ private def arrive (ins : Array (Option Slots)) (dst : Nat) (slots : Slots) :=
     | none => slots
     | some before => before.filter (slots.contains ·)))
 
-def Flow.checkWith (c : Flow) (location : Nat → Nat → String) : Result Unit := do
+private structure BlockState where
+  position : Nat
+  available : Slots
+  written : Slots
+
+private def checkInstruction (c : Flow) (model : IR.Program) (location : Nat → String)
+    (s : BlockState) (op : Op) : Result BlockState := do
+  if let .error msg := checkOp c model op then throw s!"{location s.position}: {msg}"
+  if op.name == "measure" then
+    if s.written.contains op.slot then throw s!"{location s.position}: duplicate result ID {op.slot}"
+    return ⟨s.position + 1, s.available.insert op.slot, s.written.insert op.slot⟩
+  return {s with position := s.position + 1}
+
+private structure GraphState where
+  remaining : Nat
+  incoming : Array (Option Slots)
+  written : Slots
+
+private def checkBlock (c : Flow) (model : IR.Program) (location : Nat → Nat → String)
+    (s : GraphState) (b : Block) : Result GraphState := do
+  let i := s.remaining - 1
+  let some before := s.incoming[i]! | throw s!"unreachable block {i}"
+  let checked ← b.ops.foldlM (checkInstruction c model (location i)) ⟨0,before,s.written⟩
+  let available := checked.available
+  let mut incoming := s.incoming
+  if b.test == -1 then
+    unless b.one == 0 && b.zero == 0 && b.output.length == c.width do
+      throw s!"block {i}: return width or target mismatch"
+    for bit in b.output do
+      unless bit == -1 || bit == -2 || (bit >= 0 && available.contains bit.toNat) do
+        throw s!"block {i}: undefined result {bit}"
+  else if b.test == -2 then
+    unless b.one == b.zero && b.one < i && b.output.isEmpty do throw s!"block {i}: invalid jump"
+    incoming := arrive incoming b.one available
+  else
+    unless b.test >= 0 && available.contains b.test.toNat do throw s!"block {i}: unmeasured condition"
+    unless b.output.isEmpty && b.one < i && b.zero < i do throw s!"block {i}: invalid edge or cycle"
+    incoming := arrive (arrive incoming b.one available) b.zero available
+  return ⟨i,incoming,checked.written⟩
+
+private def Flow.checkHeader (c : Flow) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
-  let n := c.blocks.size
-  if n == 0 then throw "missing entry block"
+  if c.blocks.isEmpty then throw "missing entry block"
   unless c.params.Nodup && c.params.all (fun s => IR.ident s && s != "pi" && s != "π") do
     throw "duplicate or invalid parameter"
   unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do
     throw "invalid output register"
+
+/-- Visit blocks from the entry downwards and instructions in source order.
+The successful folds are also witnesses for the individual gate checks. -/
+def Flow.checkWith (c : Flow) (location : Nat → Nat → String) : Result Unit := do
+  c.checkHeader
   let model ← c.coefficients.model
-  let mut incoming : Array (Option Slots) := (Array.replicate n none).set! (n-1) (some {})
-  let mut written : Slots := {}
-  for j in [:n] do
-    let i := n-1-j
-    let b := c.blocks[i]!
-    let some before := incoming[i]! | throw s!"unreachable block {i}"
-    let mut available := before
-    for op in b.ops, k in [:b.ops.length] do
-      if let .error msg := checkOp c model op then throw s!"{location i k}: {msg}"
-      if op.name == "measure" then
-        if written.contains op.slot then throw s!"{location i k}: duplicate result ID {op.slot}"
-        written := written.insert op.slot
-        available := available.insert op.slot
-    if b.test == -1 then
-      unless b.one == 0 && b.zero == 0 && b.output.length == c.width do
-        throw s!"block {i}: return width or target mismatch"
-      for bit in b.output do
-        unless bit == -1 || bit == -2 || (bit >= 0 && available.contains bit.toNat) do
-          throw s!"block {i}: undefined result {bit}"
-    else if b.test == -2 then
-      unless b.one == b.zero && b.one < i && b.output.isEmpty do throw s!"block {i}: invalid jump"
-      incoming := arrive incoming b.one available
-    else
-      unless b.test >= 0 && available.contains b.test.toNat do throw s!"block {i}: unmeasured condition"
-      unless b.output.isEmpty && b.one < i && b.zero < i do throw s!"block {i}: invalid edge or cycle"
-      incoming := arrive (arrive incoming b.one available) b.zero available
+  let n := c.blocks.size
+  let incoming := (Array.replicate n none).set! (n-1) (some {})
+  let _ ← c.blocks.toList.reverse.foldlM (checkBlock c model location) ⟨n,incoming,{}⟩
+  return ()
 
 def Flow.check (c : Flow) : Result Unit :=
   c.checkWith fun i j => s!"block {i}, instruction {j}"
@@ -146,6 +168,76 @@ def Flow.check (c : Flow) : Result Unit :=
 structure Checked where
   flow : Flow
   valid : flow.check = .ok ()
+
+private theorem check_bind {α β : Type} {x : Result α} {f : α → Result β} {y : β}
+    (h : x >>= f = .ok y) : ∃ a, x = .ok a ∧ f a = .ok y := by
+  cases x with
+  | error => contradiction
+  | ok a => exact ⟨a,rfl,h⟩
+
+private theorem checked_item {α σ : Type} {f : σ → α → Result σ} {xs : List α}
+    {s z : σ} {x : α} (ok : xs.foldlM f s = .ok z) (mem : x ∈ xs) :
+    ∃ a b, f a x = .ok b := by
+  induction xs generalizing s with
+  | nil => contradiction
+  | cons y ys ih =>
+    rw [List.foldlM_cons] at ok
+    obtain ⟨v,h,tail⟩ := check_bind ok
+    rcases List.mem_cons.mp mem with rfl|h'
+    · exact ⟨s,v,h⟩
+    · exact ih tail h'
+
+private theorem checked_op {p : Checked} {model : IR.Program}
+    (coeff : p.flow.coefficients.model = .ok model)
+    {b : Block} (block : b ∈ p.flow.blocks.toList) {u : Op} (op : u ∈ b.ops) :
+    checkOp p.flow model u = .ok () := by
+  have ok := p.valid
+  unfold Flow.check Flow.checkWith at ok
+  obtain ⟨_,_,h⟩ := check_bind ok
+  obtain ⟨m,hm,h⟩ := check_bind h
+  rw [coeff] at hm
+  cases hm
+  obtain ⟨_,blocks,_⟩ := check_bind h
+  obtain ⟨before,after,hb⟩ := checked_item blocks (List.mem_reverse.mpr block)
+  unfold checkBlock at hb
+  dsimp only at hb
+  split at hb
+  case h_2 => contradiction
+  obtain ⟨_,items,_⟩ := check_bind hb
+  obtain ⟨_,_,hu⟩ := checked_item items op
+  unfold checkInstruction at hu
+  cases hc : checkOp p.flow model u with
+  | error e => rw [hc] at hu; contradiction
+  | ok v => cases v; rfl
+
+/-- Every actual gate of a checked block parses and, for a declared
+coefficient theory, the declaration provides all required features. -/
+theorem Checked.gate_support (p : Checked) {model : IR.Program}
+    (coeff : p.flow.coefficients.model = .ok model)
+    {b : Block} (block : b ∈ p.flow.blocks.toList) {u : Op} (op : u ∈ b.ops)
+    (gate : u.name ∉ ["measure","reset","barrier"]) :
+    ∃ c, u.asCall p.flow.params = .ok c ∧
+      (model.theory.isSome → ∀ f ∈ c.needs, model.provides f) := by
+  have ok := checked_op coeff block op
+  unfold checkOp at ok
+  simp at gate
+  dsimp only at ok
+  split at ok
+  · contradiction
+  split at ok
+  case isFalse => contradiction
+  split at ok
+  · contradiction
+  split at ok
+  · grind
+  · grind
+  · grind
+  obtain ⟨call,hc,h⟩ := check_bind ok
+  refine ⟨call,hc,fun declared => ?_⟩
+  rw [ite_eq_left declared] at h
+  cases missing : call.needs.find? (fun req => !decide (model.provides req)) with
+  | some f => rw [missing] at h; contradiction
+  | none => simpa using List.find?_eq_none.mp missing
 
 def Flow.validate (c : Flow) : Result Checked :=
   match h : c.check with
