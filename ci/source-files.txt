@@ -110,11 +110,13 @@ proofs/LLVQMProofs/Lawvere.lean
 proofs/LLVQMProofs/Map.lean
 proofs/LLVQMProofs/MathImports.lean
 proofs/LLVQMProofs/Native.lean
+proofs/LLVQMProofs/Naturality.lean
 proofs/LLVQMProofs/Optimization.lean
 proofs/LLVQMProofs/Parity.lean
 proofs/LLVQMProofs/Period.lean
 proofs/LLVQMProofs/Phase.lean
 proofs/LLVQMProofs/PhaseFamily.lean
+proofs/LLVQMProofs/PhaseRoutes.lean
 proofs/LLVQMProofs/PiBounds.lean
 proofs/LLVQMProofs/PiSign.lean
 proofs/LLVQMProofs/Pipeline.lean

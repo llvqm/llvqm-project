@@ -4,6 +4,15 @@ from .profiles import UnknownCapability, inspect, profile, require
 from .routing import check_control, graph, propose
 
 THEOREM = "LLVQM.Target.Check.rebuild_sound"
+SEGMENTS = "LLVQM.Target.Check.rebuild_segments"
+
+
+def realization(ir):
+    """Describe the logical coefficients before the device's complex lowering."""
+    model = ir["coefficients"]
+    name = model["name"] or ""
+    stage = int(name.split("/")[1]) if name.startswith("llvqm.dyadic/") else None
+    return dict(coefficients=model, target="complex", stage=stage, term=SEGMENTS)
 
 
 def rows(ir, view=None):
@@ -107,6 +116,8 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         raise
     if result.get("theorem") != THEOREM:
         raise UnknownCapability("missing audited pipeline theorem")
+    if result.get("realization") != realization(optimized):
+        raise Error("coefficient realization differs from the original declaration")
     if result.get("optimized") != optimized or result.get("expanded") != expanded:
         raise Error("native input differs from proposed circuit")
     program = result["program"]

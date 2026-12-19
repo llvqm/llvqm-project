@@ -113,6 +113,25 @@ class Ranking(unittest.TestCase):
         with self.assertRaises(Error):
             lower(ir, "h2", hints=[[]])
 
+    def test_finite_reconstruction(self):
+        ir = load(ROOT/"examples/phase-family.llq")
+        src = ir["blocks"][0]
+        src["ops"][:0] = [op("x", 0), op("x", 0)]
+        for passes in (["x"], ["t", "x"]):
+            result = lower(ir, "h2", passes=passes)
+            self.assertEqual(result["optimized"]["blocks"][0]["ops"], src["ops"][2:])
+            self.assertEqual(result["optimized"]["blocks"][0]["output"], [0, 1, 2, 3])
+            self.assertEqual(result["realization"], dict(coefficients=ir["coefficients"],
+                             target="complex", stage=3, term="LLVQM.Target.Check.rebuild_segments"))
+            self.assertIsNone(result["expanded"]["coefficients"]["name"])
+        # A fusion that removes both uses must not erase the input obligations.
+        ir["params"] = ["a"]
+        src["ops"][:2] = [op("rz", 0, angles=[a]) for a in ("a", "-a")]
+        with self.assertRaisesRegex(Error, "unsupported angle in dyadic stage 3"):
+            lower(ir, "h2", bindings=[["a", "pi/4"]], passes=["merge-rz"])
+        self.assertEqual(lower(ir, "h2", bindings=[["a", "pi/2"]],
+                               passes=["merge-rz"])["optimized"]["blocks"][0]["ops"], src["ops"][2:])
+
     def test_empty_pipeline_normalizes_input(self):
         original = flow(1, [block([op("x", 0)])], 0)
         ir = copy.deepcopy(original)
