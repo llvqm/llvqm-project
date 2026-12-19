@@ -30,10 +30,10 @@ private partial def visit (mod : Name) (chain : String) (stdlib : System.FilePat
 private def preflight (source file : String) : IO Unit := do
   let sysroot ← findSysroot
   initSearchPath sysroot
-  let (imports, _, messages) ← Lean.Elab.parseImports source file
+  let (header, _, messages) ← Parser.parseHeader (Parser.mkInputContext source file)
   if messages.hasErrors then throw (IO.userError s!"{file}: invalid import header")
   let mut done : NameSet := {}
-  for imp in imports do
+  for imp in Lean.Elab.headerToImports header do
     done ← visit imp.module file (← getLibDir sysroot) done
 
 private structure Request where

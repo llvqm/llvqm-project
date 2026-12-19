@@ -1,5 +1,6 @@
 -- Adapted from the LLVQM mathematical kernel (Apache-2.0).
 import LLVQM.Gate
+import LLVQM.Number
 import LLVQM.IR.Theory
 namespace LLVQM.IR
 /-- Signed rational multiple of one formal generator. Empty name denotes a radian. -/
@@ -46,7 +47,16 @@ inductive Fraction : List String → String → Nat → Prop where
   | whole {s} : Fraction [s] s 1
   | divided {s} {d : String} {n} : d.toNat? = some n → 0 < n → Fraction [s,d] s n
 
+/-- Parse a single signed decimal term exactly, before any binary64 lowering. -/
+def decimal? (s : String) : Option Rat := do
+  let neg := s.startsWith "-"
+  let t := if neg then (s.drop 1).toString else s
+  let parser := Number.exactLiteral <* Std.Internal.Parsec.eof
+  let .ok (r, _) := parser.run t | none
+  return if neg then -r else r
+
 inductive ParsesPiece (params : List String) (s : String) : Piece → Prop where
+  | decimal {r} : decimal? s = some r → ParsesPiece params s ⟨r, ""⟩
   | intro {num den k x} : Fraction (s.splitOn "/") num den →
       Numerator (num.splitOn "*") k x →
       (x = "" ∧ num.toInt?.isSome ∨ x = "pi" ∨ x = "π" ∨ x ∈ params) →
@@ -107,17 +117,21 @@ private theorem numerator_sound {xs k x} (h : numerator? xs = some (k,x)) :
       · exact .negative s e
   · cases h
 
-def piece? (params : List String) (s : String) : Option Piece := do
+private def rationalPiece? (params : List String) (s : String) : Option Piece := do
   let (num, den) ← fraction? (s.splitOn "/")
   let (k, x) ← numerator? (num.splitOn "*")
   guard (x = "" ∧ num.toInt?.isSome ∨ x = "pi" ∨ x = "π" ∨ x ∈ params)
   return ⟨(k : Rat) / (den : Rat), if x == "π" then "pi" else x⟩
 
+def piece? (params : List String) (s : String) : Option Piece :=
+  rationalPiece? params s <|> (decimal? s).map (fun r => ⟨r, ""⟩)
+
 def angle? (params : List String) (s : String) : Option Angle :=
   (s.splitOn "+").mapM (piece? params)
 
-theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece params s p := by
-  unfold piece? at h
+private theorem rationalPiece_sound {params s p} (h : rationalPiece? params s = some p) :
+    ParsesPiece params s p := by
+  unfold rationalPiece? at h
   cases f : fraction? (s.splitOn "/") with
   | none => simp [f] at h
   | some v =>
@@ -134,6 +148,18 @@ theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece pa
         exact .intro (fraction_sound f) (numerator_sound g) orig
       · simp only [String.isSome_toInt?] at hx
         simp [f,g,hx,guard] at h; cases h
+
+theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece params s p := by
+  cases e : rationalPiece? params s with
+  | some q =>
+    simp [piece?, e] at h
+    exact h ▸ rationalPiece_sound e
+  | none =>
+    cases d : decimal? s with
+    | none => simp [piece?, e, d] at h
+    | some r =>
+      simp [piece?, e, d] at h
+      exact h ▸ ParsesPiece.decimal d
 
 theorem angle_sound {params s a} (h : angle? params s = some a) : ParsesAngle params s a :=
   fieldsOf_map piece_sound h
