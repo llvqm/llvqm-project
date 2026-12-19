@@ -1,9 +1,10 @@
 # Comparing developer tasks with LLVM
 
-This protocol measures the time a circuit developer takes to obtain a correct
-answer. Compiler throughput, formal verification and device checks have separate
-tests. CI checks the fixtures, graders and thresholds. Only observations from
-people can establish a usability result.
+**On hold for v0.1.0.** The proposed 12-developer comparison is suspended.
+A replacement method remains undecided. The original protocol below is kept
+for reference. CI continues to check the fixtures, graders and thresholds.
+These checks cannot establish a usability result. Compiler throughput, formal
+verification and device checks are assessed separately.
 
 ## Set up a session
 
@@ -73,7 +74,7 @@ llvm-reduce -j 1 --delta-passes=instructions --max-pass-iterations=1 \
 python3 ci/check_ux.py reduce .lake/ux/reduced.ll
 ```
 
-## Decide whether to release
+## Score the original protocol
 
 Use a JSON array of 36 records. Each record has `participant` (1–12), `task`
 (`repair`, `replay`, or `reduce`), `llvm_ms` and `llvqm_ms` (positive integer

@@ -82,7 +82,9 @@ def write(dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp)/NAME
-        with staged.open("wb") as out, gzip.GzipFile(filename="", mode="wb", mtime=0, fileobj=out) as stream:
+        # The default compression level differs between Python releases.
+        with staged.open("wb") as out, gzip.GzipFile(
+                filename="", mode="wb", compresslevel=9, mtime=0, fileobj=out) as stream:
             with tarfile.open(mode="w", fileobj=stream, format=tarfile.PAX_FORMAT) as tar:
                 for name, data in sorted(files.items()):
                     entry = tarfile.TarInfo(ROOT+"/"+name)

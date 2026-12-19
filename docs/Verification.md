@@ -75,7 +75,7 @@ The audit currently checks 84 results. Only `propext`, `Classical.choice` and `Q
 
 ## Verify an extracted candidate
 
-From the source checkout, first install the [toolchain](../README.md#compile-for-three-devices) and set `LLVM_BIN`. The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. Archive creation normalizes file order, timestamps, ownership and executable modes. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
+From the source checkout, first install the [toolchain](../README.md#compile-for-three-devices) and set `LLVM_BIN`. The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
 
 ```sh
 python3.12 ci/package.py
@@ -94,7 +94,7 @@ python3.12 -m venv .venv
 
 The last command runs `ci/check.sh all`, builds Bell via the CLI and the ordered `10` case via Python, compares HTML with build JSON and rechecks all six device files. It verifies the extracted sources against the archive before and after the run. Each run writes a fresh directory with the transcript, reports, manifests, files and, on success, `candidate.json`. That record binds the archive and inventory hashes to the version, platform, tools, suite counts, proof declarations, profile hashes, input identifiers, file hashes and readback hashes. Keep the original archive and evidence together.
 
-These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [human comparison](UX.md) is an independent release criterion. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
+These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [developer comparison](UX.md) is on hold pending a replacement method. Assess usability independently of the engineering checks. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
 
 ## Scope and limitations
 

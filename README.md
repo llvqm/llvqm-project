@@ -150,7 +150,7 @@ ci/check.sh all
 .venv/bin/python ci/package.py --check
 ```
 
-This produces `dist/llvqm-0.1.0.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. The [developer comparison](docs/UX.md) requires human measurements and a separate release decision.
+This produces `dist/llvqm-0.1.0.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. The [developer comparison](docs/UX.md) is on hold pending a replacement method. Publication requires a separate decision.
 
 - [Language, IR, CLI and API guide](docs/Guide.md)
 - [Per-file verification and rounding](docs/Artifacts.md)

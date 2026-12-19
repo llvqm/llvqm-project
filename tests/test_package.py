@@ -25,6 +25,8 @@ class Distribution(unittest.TestCase):
             archive = folder/package.NAME
             digest = package.write(archive)
             self.assertEqual(package.check(archive), digest)
+            # No flags, zero timestamp, maximum compression in the gzip header.
+            self.assertEqual(archive.read_bytes()[3:9], bytes.fromhex("00 00000000 02"))
             self.assertEqual(archive.name, "llvqm-" + llvqm.__version__ + ".tar.gz")
             with tarfile.open(archive) as tar:
                 tar.extractall(folder, filter="data")
