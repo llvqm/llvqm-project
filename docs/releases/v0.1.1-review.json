@@ -1,0 +1,7 @@
+{
+  "version": "0.1.1",
+  "archive": "3c0dfe07ada6466da012853683963e8e3f8a0a32b5169a0ac0c0dc0fe8e24e87",
+  "agent": "Codex",
+  "decision": "approve",
+  "reason": "The archive matched the checkout and extracted sources. The assessment confirmed 249 tests, 207 audited declarations and six device files. I verified exact and projective phase-family builds on all three offline targets, confirmed matching JIT results and saw verification reject a changed phase contract. No source release blocker found."
+}
