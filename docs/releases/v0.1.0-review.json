@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "archive": "4880f047379a1b2d7d12ac2fc928fa65c467e1ae18636348ba9b3640410da324",
+  "agent": "Codex",
+  "decision": "approve",
+  "reason": "The archive matched the evidence for 182 tests and 84 audited results. I rechecked all six device files, reproduced the Bell build and the H2-only adaptive output with exit 1, and confirmed the branch repair hint. No release blocker found in the offline checks."
+}

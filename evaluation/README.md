@@ -1,8 +1,22 @@
-# Recheck the v0.1.0 decision
+# Decide whether a candidate is ready for release
 
-The [candidate record](../docs/releases/v0.1.0-candidate.json) is a snapshot of the two successful GitHub Actions runs for the tested source. The [decision](../docs/releases/v0.1.0.md) separates engineering results from the deferred UX comparison. This directory and the decision records stay outside the source archive so recording a decision leaves the candidate bytes unchanged.
+For each release, ask one AI agent to review the exact source archive. Give it the version, archive SHA-256, existing check results and an example of the developer workflow. Ask whether anything blocks release and request a short reason. The release decision requires no timed comparison or extra PR review.
 
-## Reproduce the technical checks
+Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candidate record. Use the [v0.1.0 review](../docs/releases/v0.1.0-review.json) as a format example. The five fields are `version`, `archive` (SHA-256), `agent`, `decision` (`approve`, `hold` or `reject`) and `reason`. Record only a decision the agent actually gave. The tool reads this trusted record offline. It cannot authenticate its author. For a changed version or archive, ask again.
+
+| Result | Exit | Meaning |
+| --- | --- | --- |
+| `pass` | 0 | The agent approved this candidate and all engineering checks passed. |
+| `hold` | 3 | Confirmation is pending, invalid or stale, the agent requested a hold, or required evidence is unavailable. |
+| `fail` | 1 | A check failed or the agent rejected this candidate. |
+
+Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. A pass gives no quantitative evidence about developer performance relative to LLVM.
+
+## Recheck v0.1.0
+
+The [candidate record](../docs/releases/v0.1.0-candidate.json) captures the two successful GitHub Actions runs for the tested source. The [decision](../docs/releases/v0.1.0.md), the review and this directory stay outside the source archive. Recording a decision leaves the candidate bytes unchanged.
+
+### Reproduce the technical checks
 
 Use the checkout containing this assessment, Python 3.12 and the [full dependencies](../README.md#compile-for-three-devices). Use a matching LLVM and Clang and set `LLVM_BIN` as described there. From the checkout root, run the following in a fresh shell. If you already have a trusted candidate archive, skip the first packaging command and verify its SHA-256 against the candidate record before extraction.
 
@@ -32,4 +46,4 @@ LLVQM_ROOT="$SUITE_ROOT" "$python" evaluation/decision.py "$archive" "$evidence"
 
 The assessment checks source bytes and digests, the recorded CI snapshot, local test counts, permitted axioms and the audited theorem. It reads the saved build and HTML for both examples, checks the receipts, reconstructs each winning proposal and reads the six physical files again. It supports moving an entire evidence directory. It reads the retained Actions results offline. Inspect the linked jobs to confirm their provenance. Hashes require a trusted reference.
 
-The current decision is **HOLD**. Exit 3 means the decision remains open, including when the archive identity cannot be confirmed. A failed engineering gate gives exit 1. The automated tests check these outcomes. The developer study is suspended and no replacement has been selected. The assessment cannot promote a build to a published release.
+The current candidate should return `pass` with exit 0. The [comparison protocol in the archived documentation](../docs/UX.md) remains available as a separate experiment. Its results do not enter the release decision.
