@@ -165,7 +165,7 @@ def compile (p : Checked) (bindings : Bindings) (b : Backend) (device revision :
     (labels : List Nat) (g : Routing.Graph) (initialZero : Bool)
     (hints : Array (List Routing.Hint)) : Result Candidate := do
   unless (← family device) = b.family do throw "inconsistent native backend"
-  let expanded ← OpenQASM.kingston p bindings
+  let expanded ← OpenQASM.kingston p bindings false
   let routed ← Routing.route expanded device revision labels g hints
   let native ← translate b g.capacity initialZero routed.program
   return ⟨expanded,routed,native⟩

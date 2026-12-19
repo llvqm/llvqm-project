@@ -128,6 +128,7 @@ private def kernel (input : String) : LLVQM.Result String := do
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
     return (toJson positions).compress
   | "opt" => return (← p.optimize r.passes).render
+  | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render
   | "lower" => return (← p.numeric r.bindings).render

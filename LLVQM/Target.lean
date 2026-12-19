@@ -67,30 +67,38 @@ def decompose (n : Nat) (g : Gate) (args : List IR.Angle) (wires : List Nat) :
 def reduce (g : Gate) (args : List (Rat × Rat)) : List IR.Angle :=
   args.mapIdx fun i x => IR.Angle.closed x.1 (IR.reducePi g i x.2)
 
+/-- Composer exports retain synchronization after a synthesized CX. In a
+native build these markers would split a single coherent expansion. Explicit
+source barriers bypass this filter in realize. -/
+def generated (keep : Bool) (code : List Inst) : List Inst :=
+  if keep then code else code.filter fun inst => match inst with
+    | .gate _ => true
+    | .barrier _ => false
+
 end Kingston
 
 open Kingston
 
 def realize (n : Nat) (env : List (String × (Rat × Rat)))
-    (params : List String) (op : Op) : Result (List Op) := do
+    (params : List String) (op : Op) (barriers := true) : Result (List Op) := do
   if ["measure","barrier","reset"].contains op.name then return [op]
   let c ← op.asCall params
   unless c.wires.all (· < n) && c.wires.Nodup do throw "invalid target operands"
   let args ← c.args.mapM (IR.coefficients env)
   let code ← decompose n c.gate (reduce c.gate args) c.wires
-  code.mapM Inst.emit
+  (generated barriers code).mapM Inst.emit
 
 def Kingston.lowerBlock (n : Nat) (env : List (String × (Rat × Rat)))
-    (params : List String) (b : Block) : Result Block := do
-  let chunks ← b.ops.mapM (realize n env params)
+    (params : List String) (b : Block) (barriers := true) : Result Block := do
+  let chunks ← b.ops.mapM (realize (barriers := barriers) n env params)
   return {b with ops := chunks.flatten}
 
-def kingston (p : Checked) (bindings : IR.Bindings) : Result Checked := do
+def kingston (p : Checked) (bindings : IR.Bindings) (barriers := true) : Result Checked := do
   let c := p.flow
   let model : IR.Program := { (← c.coefficients.model) with params := c.params }
   unless decide model.Standard do throw "target requires the standard coefficient model"
   let env ← IR.environment model bindings
-  let blocks ← c.blocks.mapM (lowerBlock c.qubits env c.params)
+  let blocks ← c.blocks.mapM (lowerBlock (barriers := barriers) c.qubits env c.params)
   Flow.validate {c with blocks, params := [], coefficients := {}}
 
 end LLVQM.OpenQASM

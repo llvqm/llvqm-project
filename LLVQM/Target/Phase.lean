@@ -124,7 +124,7 @@ def preview (p : Checked) (bindings : Bindings) (name : String) (capacity : Nat)
   let device ← family name
   let labels := layout.getD (List.range p.flow.qubits)
   Placement.check p.flow labels capacity none
-  let source ← OpenQASM.kingston p bindings
+  let source ← OpenQASM.kingston p bindings false
   let debts ← amounts device source.flow
   let plan ← allocate device labels capacity initialZero true debts
   let witnesses ← debts.mapM (obstructed device labels.length)

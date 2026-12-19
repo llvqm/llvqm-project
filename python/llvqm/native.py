@@ -69,7 +69,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # Normalize optional or ignored input metadata through the same
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
-    expanded = kernel(optimized, "kingston", bindings=bindings)
+    expanded = kernel(optimized, "expand", bindings=bindings)
     lines = _expanded_lines(ir, expanded, lines)
     view = check_control(expanded, data, lines)
     if hints is None:

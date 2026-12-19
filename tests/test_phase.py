@@ -56,6 +56,28 @@ class Phase(unittest.TestCase):
             self.assertEqual(exact["allocation"]["wire"], 1)
             self.assertEqual(exact["corrections"][0][0]["name"], "rz")
 
+    def test_coherent_expansion(self):
+        from llvqm.native import lower
+        cp = op("cp", 0, 1, angles=["pi/4"])
+        ops = [op("h", q) for q in range(5)] + [cp]*8
+        for device in ("kingston", "forte", "h2"):
+            with self.subTest(device=device):
+                base = plan(*ops, device=device, n=5, capacity=6)
+                self.assertEqual(len(base["residuals"]), 1)
+                self.assertIsNone(base["allocation"]["wire"])
+                result = lower(flow(5, [block(ops)], 0), device)
+                actual = result["program"]["flow"]["blocks"][0]["ops"]
+                self.assertFalse(any(u["name"] == "barrier" for u in actual))
+                self.assertEqual(sum(len(u["wires"]) == 2 for u in actual), 16)
+        # Authored fences still split the run, even on the same two wires.
+        barrier = op("barrier", 0, 1)
+        self.assertEqual(plan(cp, barrier, cp, device="kingston", n=5, capacity=6)["residuals"],
+                         ["pi/16", "pi/16"])
+        ir = flow(2, [block([cp, barrier, cp])], 0)
+        for action, count in [("expand", 1), ("kingston", 5)]:
+            gates = kernel(ir, action)["blocks"][0]["ops"]
+            self.assertEqual([op for op in gates if op["name"] == "barrier"], [barrier]*count)
+
     def test_controlled_superposition(self):
         import numpy as np
         # Independent matrix test using the two axes from the generated plan.
