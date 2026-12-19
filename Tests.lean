@@ -8,6 +8,10 @@ import LLVQM.Target.Transport
 
 open LLVQM
 
+-- Keep the gate count used in the verification guide tied to the enumeration.
+example : Gate.all.length = 29 ∧ Gate.all.Nodup := by decide
+example (g : Gate) : g ∈ Gate.all := by cases g <;> simp [Gate.all]
+
 private def requireTest (b : Bool) (msg : String) : IO Unit := do
   unless b do throw (IO.userError msg)
 

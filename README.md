@@ -2,6 +2,8 @@
 
 LLVQM 0.1.0 compiles Lean quantum circuits for three offline device profiles. Inspect the constraints, compare placements and replay measurement paths from a CLI, Python, or a self-contained English and Japanese HTML report.
 
+The [v0.1.0 release](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0) includes a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. Keep the hidden `.lake` directory when moving it.
+
 ## Compile for three devices
 
 Use Lean 4.36.0 with Lake, Python 3.12 and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `python3.12-venv`, `build-essential`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
@@ -150,7 +152,9 @@ ci/check.sh all
 .venv/bin/python ci/package.py --check
 ```
 
-This produces `dist/llvqm-0.1.0.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. The [developer comparison](docs/UX.md) is on hold pending a replacement method. Publication requires a separate decision.
+The packager reads tracked paths in a Git checkout, `SOURCE.json` in an extracted distribution, and [the source file list](ci/source-files.txt) in a GitHub “Source code” download or `git archive` of this revision. Older exports without that list need a Git checkout or the published source distribution. If you add, move or remove a source, stage the change and refresh the list with `python3.12 ci/package.py --list > ci/source-files.txt` from the checkout.
+
+Packaging produces `dist/llvqm-0.1.0.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. The [developer comparison](docs/UX.md) is on hold pending a replacement method. Publication requires a separate decision.
 
 - [Language, IR, CLI and API guide](docs/Guide.md)
 - [Per-file verification and rounding](docs/Artifacts.md)

@@ -55,13 +55,39 @@ class Distribution(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "mismatch"):
                     package.check(archive)
 
+    def test_git_archive_without_generated_manifest(self):
+        names = package.source_names()
+        self.assertEqual((ROOT/package.INDEX).read_text().splitlines(), names,
+                         "after staging source paths, run python3 ci/package.py --list > ci/source-files.txt")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            archive = folder/package.NAME
+            digest = package.write(archive)
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            exported = folder/package.ROOT
+            (exported/package.MANIFEST).unlink()
+            (exported/"examples"/"private.llq").write_text("local")
+            (exported/"python"/"llvqm"/"cache.pyc").write_bytes(b"generated")
+            with patch.object(package, "BASE", exported):
+                self.assertEqual(package.check(archive), digest)
+                self.assertEqual(package.write(folder/"export.tar.gz"), digest)
+                index = exported/package.INDEX
+                index.write_text(index.read_text() + "../outside\n")
+                with self.assertRaisesRegex(ValueError, "invalid export"):
+                    package.source_files()
+                index.unlink()
+                with self.assertRaisesRegex(ValueError, "Git checkout.*SOURCE.json.*exported tree"):
+                    package.source_files()
+
     def test_incomplete_sources(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(package, "BASE", Path(tmp)):
             (Path(tmp)/package.MANIFEST).write_text('{"files":{}}')
             with self.assertRaisesRegex(ValueError, "missing required"):
                 package.source_files()
         for name in ("profiles/../../outside", "/python/x", "python//module", "proofs/.lake/p",
-                     "docs/releases/v0.1.0.md", "evaluation/records.json", "output.bin", "ci\\other"):
+                     "python/one.pyc", "python/two.pyo", "docs/releases/v0.1.0.md",
+                     "evaluation/records.json", "output.bin", "ci\\other"):
             self.assertFalse(package.allowed(name), name)
 
     def test_version(self):
