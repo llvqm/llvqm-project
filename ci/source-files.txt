@@ -90,6 +90,7 @@ proofs/LLVQMProofs/ControlledPhase.lean
 proofs/LLVQMProofs/Dynamic.lean
 proofs/LLVQMProofs/Emission.lean
 proofs/LLVQMProofs/Exact.lean
+proofs/LLVQMProofs/FiniteStage.lean
 proofs/LLVQMProofs/FlowSemantics.lean
 proofs/LLVQMProofs/Forte.lean
 proofs/LLVQMProofs/Gates.lean

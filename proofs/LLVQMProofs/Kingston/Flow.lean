@@ -120,6 +120,10 @@ theorem kingston_preserves_walk (p q : Checked) (bindings : Bindings)
     | ok env =>
       rw [he] at ok
       dsimp only at ok
+      cases hd : p.flow.checkStage (some env)
+      case error e => rw [hd] at ok; contradiction
+      rw [hd] at ok
+      dsimp only at ok
       cases hb : p.flow.blocks.mapM (lowerBlock (barriers := barriers) p.flow.qubits env p.flow.params) with
       | error e => rw [hb] at ok; contradiction
       | ok bs =>

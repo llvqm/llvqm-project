@@ -37,6 +37,62 @@ class Core(unittest.TestCase):
         cls.rot = l.load(EX / "rotations.llq")
         cls.bell = l.load(EX / "bell.llq")
 
+    def test_finite_stages(self):
+        def source(k, gate, angle):
+            return f"""llq 1
+def body : Circuit Bool := do
+  let q ← qubit
+  gate .h q
+  applyGate .{gate} [q] ["{angle}"]
+  measure q
+#circuit body with {{ coefficients := LLVQM.Coefficients.dyadic {k} }}"""
+        for k in (3, 4):
+            ir = l.compile_source(source(k, "p", "pi/4"))
+            self.assertEqual(ir["coefficients"]["name"], f"llvqm.dyadic/{k}")
+            self.assertEqual(len(ir["coefficients"]["equations"]), 2)
+            self.assertEqual(ir, roundtrip(ir, "llqir"))
+            self.assertEqual(ir, roundtrip(ir, "llq"))
+            self.assertEqual(l.optimize(ir)["coefficients"], ir["coefficients"])
+            standard = deepcopy(ir)
+            standard["coefficients"] = flow(0, [block([])], 0)["coefficients"]
+            for sample in [.25, .75]:
+                self.assertEqual(l.run(ir, [sample]), l.run(standard, [sample]))
+        with self.assertRaisesRegex(l.Error, "unsupported angle"):
+            l.compile_source(source(3, "rz", "pi/4"))
+        with self.assertRaisesRegex(l.Error, "stage k"):
+            l.compile_source(source(2, "p", "pi/4"))
+        ir = l.compile_source(source(4, "rz", "pi/4"))
+        self.assertIsNone(l.kernel(ir, "lower")["coefficients"]["name"])
+        bad = deepcopy(ir)
+        bad["coefficients"]["features"].remove("half")
+        with self.assertRaisesRegex(l.Error, "inverse of two"):
+            l.kernel(bad)
+        bad = deepcopy(ir)
+        bad["coefficients"]["equations"][0]["rhs"] = ["h", "neg"]
+        with self.assertRaisesRegex(l.Error, "involution"):
+            l.kernel(bad)
+        ir["coefficients"]["name"] = "llvqm.dyadic/1000000000"
+        ir["blocks"][0]["ops"][1]["angles"] = ["-pi/1024"]
+        self.assertEqual(l.kernel(ir), ir)
+        for angle in ["pi/3", "0.125", "pi/8+1/4"]:
+            ir["blocks"][0]["ops"][1]["angles"] = [angle]
+            with self.assertRaisesRegex(l.Error, "unsupported angle"):
+                l.kernel(ir)
+
+    def test_stage_rechecks_exact_bindings(self):
+        ir = l.compile_source("""llq 1
+def body : Circuit Unit := do
+  let q ← qubit
+  applyGate .rz [q] ["theta"]
+#circuit body with {params := ["theta"], coefficients := LLVQM.Coefficients.dyadic 3}""")
+        for action in ("bind", "lower", "expand", "run"):
+            with self.subTest(action=action):
+                l.kernel(ir, action, bindings=[["theta", "pi/2"]])
+                with self.assertRaisesRegex(l.Error, "unsupported angle"):
+                    l.kernel(ir, action, bindings=[["theta", "pi/4"]])
+        with self.assertRaisesRegex(l.Error, "unbound angle"):
+            l.kernel(ir, "lower")
+
     def test_declared_segments_on_both_branches(self):
         ir = flow(2, [
             block([op("x", 1), op("h", 1), op("measure", 1, slot=1)], [1]),

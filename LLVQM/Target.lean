@@ -98,6 +98,7 @@ def kingston (p : Checked) (bindings : IR.Bindings) (barriers := true) : Result 
   let model : IR.Program := { (← c.coefficients.model) with params := c.params }
   unless decide model.Standard do throw "target requires the standard coefficient model"
   let env ← IR.environment model bindings
+  c.checkStage (some env)
   let blocks ← c.blocks.mapM (lowerBlock (barriers := barriers) c.qubits env c.params)
   Flow.validate {c with blocks, params := [], coefficients := {}}
 

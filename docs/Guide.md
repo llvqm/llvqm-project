@@ -43,6 +43,29 @@ bin/llvqm run examples/rotations.llq --entry 'interference with { params := ["th
   --bind theta=pi --samples .75
 ```
 
+### Choose a finite coefficient stage
+
+Use `with { coefficients := LLVQM.Coefficients.dyadic 3 }` to select
+A₃. For any natural k ≥ 3, the declaration denotes Aₖ = ℤ[1/2, ζ₂ᵏ]
+inside ℂ with complex conjugation. The reserved theory name
+`llvqm.dyadic/<k>`, the feature list and both Hadamard equations survive
+source and IR round trips. In the existing data format the equations
+specify that h is self-adjoint and 2 h² = 1. The half feature supplies
+the inverse of two. A coefficient map must also preserve the involution.
+
+An exponential with a rational number of turns belongs to the selected
+phase domain when its reduced denominator divides 2ᵏ. The phase gate
+`p(pi/4)` uses 1/8 turn. A rotation `rz(pi/4)` uses ±1/16 turn, so it
+needs at least A₄. The validator checks the half angles used by rotations
+and the residual phase in `u3`. Bindings are checked again before
+simulation or target lowering. Nonzero rational radians and odd factors in
+the reduced denominator of a turn are outside this domain.
+
+The numerical backend uses the complex embedding before rounding. Its
+machine literals no longer carry a finite stage assertion. Finite-field
+realizations support algebraic comparisons only. Sampling requires a
+separate probability interpretation.
+
 ### Control branch expansion
 
 A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.

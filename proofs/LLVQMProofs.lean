@@ -8,6 +8,7 @@ import LLVQMProofs.Certification
 import LLVQMProofs.Closed
 import LLVQMProofs.Map
 import LLVQMProofs.Rules
+import LLVQMProofs.FiniteStage
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization
 import LLVQMProofs.FlowSemantics

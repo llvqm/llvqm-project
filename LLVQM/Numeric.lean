@@ -61,6 +61,19 @@ def environment (p : Program) (bindings : Bindings) :
     env := (name, ← coefficients [] a) :: env
   return env
 
+/-- The denominator of a reduced number of turns must divide 2^k.
+    Avoid constructing 2^k from an untrusted stage index. -/
+def inStage (k : Nat) (turns : Rat) : Bool :=
+  turns.den == 2 ^ turns.den.log2 && turns.den.log2 ≤ k
+
+/-- Phase gates use the full angle. Rotations use both half angles.
+    The extra scalar of u3 also uses half angles for phi and lambda. -/
+def turnsFor (g : Gate) (i : Nat) (multipleOfPi : Rat) : Rat :=
+  match g with
+  | .p | .cp | .gphase => multipleOfPi / 2
+  | .u | .cu => if i == 0 then multipleOfPi / 4 else multipleOfPi / 2
+  | _ => multipleOfPi / 4
+
 def Angle.closed (rad pi : Rat) : Angle :=
   if pi == 0 then [⟨rad, ""⟩] else if rad == 0 then [⟨pi, "pi"⟩]
   else [⟨rad, ""⟩, ⟨pi, "pi"⟩]
