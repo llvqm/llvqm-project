@@ -7,6 +7,7 @@ import json
 import re
 from .core import Error, block, flow, instruction, kernel, width
 from .qir import slots
+from .qpy import MAX_WIDTH
 
 TEMP = "llvqm_internal"
 OUT = "llvqm_out"
@@ -21,6 +22,8 @@ _RESERVED = frozenset("""
     reset measure barrier true false im pi π tau τ euler ℇ U
     p x y z h s sdg t tdg sx rx ry rz cx cy cz cp crx cry crz ch swap ccx cswap
     cu CX phase cphase id u1 u2 u3
+    arccos arcsin arctan atan2 ceil cos exp floor log mod popcount pow
+    rotl rotr sin sqrt tan sizeof real imag
 """.split())
 
 
@@ -29,7 +32,10 @@ def _parameter_aliases(params):
     aliases = {}
     index = 0
     for name in params:
-        if name in _RESERVED or not name.isidentifier():
+        # A conservative subset of Identifier and FirstIdCharacter. Python
+        # also accepts combining marks, middle dots and non-ASCII digits.
+        if (name in _RESERVED or not name or name[0].isdigit()
+                or not all(c == "_" or c.isalpha() or "0" <= c <= "9" for c in name)):
             while f"llvqm_param_{index}" in used:
                 index += 1
             aliases[name] = f"llvqm_param_{index}"
@@ -62,7 +68,8 @@ def _qasm_register_names(params):
 def _qasm_angle(expr, names):
     expr = _rename_symbols(expr, names)
     # Integer / integer has integer semantics in OpenQASM.
-    expr = re.sub(r"(^|[+-])(\d+)/", r"\1\2.0/", expr)
+    expr = re.sub(r"(^|[+-])([0-9][0-9_]*)/",
+                  lambda m: m[1] + m[2].replace("_", "") + ".0/", expr)
     return expr.replace("+-", "-")
 
 
@@ -73,6 +80,18 @@ def _u_rotations(name, angles, wires):
         return [("p", angles[3], wires[:1]), ("cp", lam, wires),
                 ("cry", theta, wires), ("cp", phi, wires)]
     return [("p", lam, wires), ("ry", theta, wires), ("p", phi, wires)]
+
+
+def _direct_outputs(ir):
+    """Map each measurement ID to one public bit, including sparse IDs."""
+    if len(ir["blocks"]) != 1:
+        return None
+    block = ir["blocks"][0]
+    measured = {op["slot"] for op in block["ops"] if op["name"] == "measure"}
+    output = block["output"]
+    if len(measured) == len(output) and measured == set(output):
+        return {slot: i for i, slot in enumerate(output)}
+    return None
 
 
 def write(ir, fmt, bindings, version="3.0", consumer="standard"):
@@ -95,9 +114,8 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     lines += [f"input float[64] {k};" for k in params]
     if ir["qubits"]:
         lines.append(f'qubit[{ir["qubits"]}] {qreg};')
-    direct = (consumer == "ibm-composer-v1" and len(ir["blocks"]) == 1 and
-              sorted(ir["blocks"][0]["output"]) == list(range(slots(ir))))
-    addresses = {v: i for i,v in enumerate(ir["blocks"][0]["output"])} if direct else {}
+    addresses = _direct_outputs(ir) if consumer == "ibm-composer-v1" else None
+    direct = addresses is not None
     if slots(ir) and not direct:
         lines.append(f"bit[{slots(ir)}] {memory};")
     if width(ir):
@@ -153,11 +171,18 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
 def dump_qpy(ir):
     from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, qpy
     from qiskit.circuit.library import GlobalPhaseGate
+    addresses = _direct_outputs(ir)
+    # Dense private storage keeps sparse IR identifiers inexpensive.
+    private = {} if addresses is not None else {
+        slot: i for i, slot in enumerate(op["slot"] for b in ir["blocks"]
+                                        for op in b["ops"] if op["name"] == "measure")}
+    if ir["qubits"] + len(private) + width(ir) > MAX_WIDTH:
+        raise Error("QPY circuit width limit exceeded")
     q = QuantumRegister(ir["qubits"], "q")
     qc = QuantumCircuit(q)
     memory, out = [], []
-    if slots(ir):
-        memory = ClassicalRegister(slots(ir), TEMP)
+    if private:
+        memory = ClassicalRegister(len(private), TEMP)
         qc.add_register(memory)
     if width(ir):
         out = ClassicalRegister(width(ir), OUT)
@@ -174,7 +199,9 @@ def dump_qpy(ir):
         for op in b["ops"]:
             name, wires, angles = op["name"], op["wires"], list(map(float, op["angles"]))
             if name == "measure":
-                qc.measure(wires[0], memory[op["slot"]])
+                slot = op["slot"]
+                destination = out[addresses[slot]] if addresses is not None else memory[private[slot]]
+                qc.measure(wires[0], destination)
             elif name == "gphase":
                 qc.append(GlobalPhaseGate(angles[0]), [])
             elif name in ("U", "u3", "cu"):
@@ -194,10 +221,10 @@ def dump_qpy(ir):
             no = QuantumCircuit(*qc.qregs, *qc.cregs)
             emit(b["one"], yes)
             emit(b["zero"], no)
-            qc.if_else((memory[b["test"]], 1), yes, no, qc.qubits, qc.clbits)
-        else:
+            qc.if_else((memory[private[b["test"]]], 1), yes, no, qc.qubits, qc.clbits)
+        elif addresses is None:
             for k, x in enumerate(b["output"]):
-                qc.store(out[k], memory[x] if x >= 0 else x == -2)
+                qc.store(out[k], memory[private[x]] if x >= 0 else x == -2)
 
     emit(len(ir["blocks"])-1, qc)
     buf = io.BytesIO()
@@ -241,6 +268,7 @@ def read(data, fmt):
     outputs = []
     qs, cs, params, code = {}, {}, [], []
     nq = 0
+    declared = 0
     for s in nodes:
         if isinstance(s, a.Include) and s.filename == "stdgates.inc":
             continue
@@ -252,13 +280,19 @@ def read(data, fmt):
             exp.constants[s.identifier.name] = ({"":integer(s.init_expression,exp.constants)},True)
         elif isinstance(s, a.QubitDeclaration):
             count = integer(s.size,exp.constants) if s.size else 1
-            if s.qubit.name in qs or not 0 < count <= 1000000:
+            declared += count
+            if declared > MAX_WIDTH:
+                raise Error("OpenQASM total declared width limit exceeded")
+            if s.qubit.name in qs or count <= 0:
                 raise Error("invalid qubit declaration")
             qs[s.qubit.name] = list(range(nq, nq+count))
             nq += count
         elif isinstance(s, (a.ClassicalDeclaration, a.IODeclaration)) and isinstance(s.type, a.BitType):
             count = integer(s.type.size,exp.constants) if s.type.size else 1
-            if s.identifier.name in cs or not 0 < count <= 1000000:
+            declared += count
+            if declared > MAX_WIDTH:
+                raise Error("OpenQASM total declared width limit exceeded")
+            if s.identifier.name in cs or count <= 0:
                 raise Error("invalid bit declaration")
             cs[s.identifier.name] = [(s.identifier.name, i) for i in range(count)]
             if isinstance(s,a.IODeclaration):
@@ -281,9 +315,9 @@ def read(data, fmt):
             if x.name not in table:
                 raise Error(f"undeclared register {x.name}")
             return table[x.name]
-        if isinstance(x, a.IndexedIdentifier):
+        if isinstance(x, a.IndexedIdentifier) and len(x.indices) == 1:
             reg, indices = x.name.name, x.indices[0]
-        elif isinstance(x, a.IndexExpression):
+        elif isinstance(x, a.IndexExpression) and isinstance(x.collection, a.Identifier):
             reg, indices = x.collection.name, x.index
         else:
             raise Error(f"unsupported reference {type(x).__name__}")
@@ -331,6 +365,7 @@ def read(data, fmt):
                 s,env = s
             if isinstance(s, a.QuantumMeasurementStatement):
                 wires = refs(s.measure.qubit, qs, env)
+                exp.spend(len(wires))
                 keys = refs(s.target, cs, env) if s.target else [None]*len(wires)
                 for q, key in zip(wires, keys, strict=True):
                     ops.append(instruction("measure", q, slot=fresh))

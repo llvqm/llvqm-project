@@ -18,6 +18,15 @@ class Steps(unittest.TestCase):
         cls.sites = {}
         cls.ir = l.load(cls.src, locations=cls.sites)
 
+    def test_replay_requires_ir_before_constructing_a_session(self):
+        from unittest.mock import patch
+        from llvqm.core import digest
+        record = Debugger(self.ir, CASES[0][0]).record()
+        record["input"].update(ir="stored.llq", hash=digest("stored.llq"))
+        with patch.object(Debugger, "__init__", side_effect=AssertionError("unexpected session")):
+            with self.assertRaisesRegex(Error, "replay input mismatch"):
+                Debugger.replay(record)
+
     def test_paths(self):
         self.assertEqual(l.load(self.src), self.ir)
         for draws, expected in CASES:

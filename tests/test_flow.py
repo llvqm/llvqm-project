@@ -128,6 +128,23 @@ class Core(unittest.TestCase):
         with self.assertRaises(l.Error):
             l.run(self.rot, [.2],bindings=[["theta","1/0"]])
 
+    def test_decimal_terms_and_bindings(self):
+        def lower(angle, **bindings):
+            ir = flow(1, [block([op("rz", 0, angles=[angle])])], 0, params=bindings)
+            return l.kernel(ir, "lower", bindings=list(bindings.items()))["blocks"]
+        self.assertEqual(lower("0.4670+pi/2"), lower("pi/2+467/1000"))
+        self.assertEqual(lower("-0.4670+pi/2"), lower("pi/2+-467/1000"))
+        self.assertEqual(lower("theta", theta="0.5"), lower("1/2"))
+        self.assertEqual(lower("theta", theta="-0.125+pi/4"), lower("pi/4+-1/8"))
+        self.assertEqual(lower("1e+2"), lower("100"))
+        with self.assertRaisesRegex(l.Error, r"pi/2\+-pi/4"):
+            lower("pi/2 - pi/4")
+
+    def test_bad_import_has_no_panic(self):
+        with self.assertRaisesRegex(l.Error, "invalid import header") as ctx:
+            l.compile_source("llq 1\nimport\n")
+        self.assertNotIn("PANIC", str(ctx.exception))
+
     def test_numeric_lowering_is_idempotent(self):
         from fractions import Fraction
         import sys

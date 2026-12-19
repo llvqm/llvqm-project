@@ -54,7 +54,8 @@ def environment (p : Program) (bindings : Bindings) :
   for (name, value) in bindings do
     unless p.params.contains name do throw s!"unknown angle '{name}'"
     if (env.lookup name).isSome then throw s!"duplicate binding for '{name}'"
-    let some a := angle? [] value | throw s!"expected a closed IR angle for '{name}'"
+    let some a := angle? [] value <|> (decimal? value).map (fun r => [⟨r, ""⟩])
+      | throw s!"expected a closed IR angle for '{name}'"
     env := (name, ← coefficients [] a) :: env
   return env
 

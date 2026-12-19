@@ -7,7 +7,8 @@ from .core import Error, PASSES, digest, kernel, load, replay, samples_for, trac
 from .metrics import Compilation, metrics
 from .native import lower
 from .profiles import DEVICES, profile
-from .search import CODECS, DEFAULT_BUDGET, diagnostic, evidence, options, proposals, rank, search
+from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
+                     options, proposals, rank, search)
 
 
 def devices(targets):
@@ -252,6 +253,10 @@ def describe(result):
 def _recheck_device(ir, bindings, item, folder):
     name = item["device"]
     data = profile(name)
+    try:
+        check_capacity(ir, data)
+    except Error as exc:
+        raise Error(f"inconsistent build manifest: {exc}") from exc
     report = item["search"]
     if (item["profileHash"] != digest(data) or report["revision"] != data["revision"]
             or item["revision"] != data["revision"] or item["backend"] != data["backend"]

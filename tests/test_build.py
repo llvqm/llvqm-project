@@ -76,6 +76,21 @@ class Batch(unittest.TestCase):
             self.assertIn("stale", json.loads(rejected.stdout)["error"])
             self.assertEqual(llvqm.recheck_build(report)["rechecked"], 1)
 
+    def test_recheck_rejects_oversize_before_layout(self):
+        from llvqm.build import _optimize
+        from llvqm.core import digest, kernel
+        from llvqm.profiles import profile
+        with tempfile.TemporaryDirectory() as tmp:
+            ir = flow(1, [block([op("x", 0)])], 0)
+            result = llvqm.build(ir, targets="forte", output_dir=tmp, budget=1)
+            ir["qubits"] = profile("forte")["qubits"] + 1
+            ir = kernel(ir)
+            result["input"].update(ir=ir, hash=digest(ir))
+            result["optimization"] = _optimize(ir, None)[0]
+            with patch("llvqm.build.proposals", side_effect=AssertionError("unexpected layout")):
+                with self.assertRaisesRegex(llvqm.Error, "inconsistent build manifest: .*capacity"):
+                    llvqm.recheck_build(result)
+
     def test_changed_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)

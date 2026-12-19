@@ -54,11 +54,9 @@ def findGate (s : String) := Gate.all.find? (·.name == s)
 
 def parseAngle (params : List String) (s : String) : Result IR.Angle := do
   if let some a := IR.angle? params s then return a
-  let neg := s.startsWith "-"
-  let t := if neg then (s.drop 1).toString else s
-  let parser := LLVQM.Number.exactLiteral <* Std.Internal.Parsec.eof
-  let .ok (r, _) := parser.run t | throw s!"invalid or undeclared angle '{s}'"
-  return [⟨if neg then -r else r, ""⟩]
+  -- A positive exponent may contain the '+' otherwise used to separate terms.
+  if let some r := IR.decimal? s then return [⟨r, ""⟩]
+  throw s!"invalid or undeclared angle '{s}' (use pi/2+-pi/4 for subtraction)"
 
 def Op.asCall (op : Op) (params : List String) : Result IR.Call := do
   let some g := findGate op.name | throw s!"unknown gate {op.name}"

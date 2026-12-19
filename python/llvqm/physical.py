@@ -52,7 +52,7 @@ def check_physical(source, target):
         return int(name[1:])
 
     rows = []
-    lines = source.splitlines()
+    lines = source.split("\n")
 
     def visit(statements, depth=0):
         for s in statements:

@@ -127,6 +127,9 @@ class Debugger:
 
     @classmethod
     def _from_input(cls, src, samples, **options):
+        if (not isinstance(src, dict) or not isinstance(src.get("ir"), dict)
+                or digest(src["ir"]) != src.get("hash")):
+            raise Error("replay input mismatch")
         session = cls(src["ir"], samples, **options)
         if digest(session._input["ir"]) != src["hash"]:
             raise Error("replay input mismatch")
@@ -141,8 +144,6 @@ class Debugger:
         if record["schema"] != "llvqm.debug/1":
             raise Error("unexpected debugging schema")
         src = record["input"]
-        if digest(src["ir"]) != src["hash"]:
-            raise Error("replay input mismatch")
         session = cls._from_input(src, record["samples"], bindings=record["bindings"],
                                   max_qubits=max_qubits, max_amplitudes=max_amplitudes)
         if digest(session._events) != digest(record["events"]) or digest(session.result) != digest(record["result"]):
