@@ -1,0 +1,12 @@
+{
+  "target": "nvidia",
+  "llvqm": "0.1.1",
+  "system": "Darwin",
+  "machine": "arm64",
+  "tolerance": 1e-10,
+  "shots": 1024,
+  "cases": [],
+  "compiler": "nvq++ Version  (https://github.com/NVIDIA/cuda-quantum 1750574c92c613ff76c52fdbaa9289d864a3d640)",
+  "status": "unavailable",
+  "reason": "nvq++ does not list nvidia on this host"
+}

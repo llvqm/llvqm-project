@@ -41,6 +41,7 @@ Tests.lean
 bin/llvqm
 ci/check.sh
 ci/check_candidate.py
+ci/check_cudaq.py
 ci/check_ux.py
 ci/linux/NOTICE.md
 ci/linux/README.md
@@ -63,6 +64,8 @@ docs/Phase.md
 docs/Reports.md
 docs/UX.md
 docs/Verification.md
+docs/cudaq/nvidia.json
+docs/cudaq/qpp-cpu.json
 examples/Linked.lean
 examples/adaptive.llq
 examples/bell.llq

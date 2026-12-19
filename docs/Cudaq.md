@@ -90,3 +90,52 @@ On macOS with Xcode, if the packaged driver cannot find SDK headers or
 read the platform stubs, set `SDKROOT=$(xcrun --show-sdk-path)`, export
 `CUDAQ_SYSROOT_PATH="$SDKROOT"` and `NVQPP_LD_PATH=/usr/bin/ld`, then
 add `-isysroot"$SDKROOT"` to the CPU compiler invocation.
+
+## Reproduce the simulator checks
+
+Build LLVQM with `lake build`, activate its Python environment and put the
+SDK's `nvq++` on PATH. On macOS also export the variables above. Run each
+target separately from the source root.
+
+```sh
+python3.12 ci/check_cudaq.py --target qpp-cpu > cpu.json
+python3.12 ci/check_cudaq.py --target nvidia > gpu.json
+```
+
+The [runner](../ci/check_cudaq.py) compiles the generated translation
+units in a temporary directory and runs them locally. It also compiles
+a separate caller of `llvqm_apply` under `cudaq::control` and checks the
+actual state precision and processor. It requests
+[FP64 on NVIDIA](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/svsims.html).
+Exit 0 denotes a pass, 1 a failed check or execution, and 3 an unavailable
+compiler or target. A missing target leaves the case list empty. No
+simulator is required by the ordinary test suite.
+
+The recorded runs used the Darwin arm64 SDK 0.17.0, compiler revision
+`1750574c92c613ff76c52fdbaa9289d864a3d640`. The JSON records include
+the SHA-256 of each compiled LLVQM source and the observed counts when
+available. Sample counts can vary between runs.
+
+| Target and record | Precision | Absolute amplitude tolerance | Outcome |
+| --- | --- | --- | --- |
+| [qpp-cpu](cudaq/qpp-cpu.json) | FP64 verified | 10⁻¹⁰ | All 15 cases and external control passed. Maximum error 1.89 × 10⁻¹⁵. |
+| [nvidia](cudaq/nvidia.json) | FP64 requested | 10⁻¹⁰ | Unavailable on this host. No GPU case ran. |
+
+The checks compare ordered complex amplitudes without adjusting any
+phase. Each sampled circuit uses 1024 shots. Deterministic outcomes must
+account for every shot. For each QFT circuit all four keys must occur,
+with each frequency strictly within 0.125 of 0.25.
+
+| Input or circuit | Required result |
+| --- | --- |
+| Zero, X₀, X₁, both | Indices 0, 1, 2, 3 and full keys `00`, `10`, `01`, `11` respectively |
+| X₀ with reversed public slots | Index 1, full key `10`, public key `01` |
+| X₀ then CNOT 0→1 or 1→0 | `11` or `10`, respectively |
+| Positive two-wire QFT on `10` with final SWAP | (1, i, −1, −i)/2. Reversing the sign or omitting SWAP must fail this comparison even though the probabilities agree. |
+| Measured C₁, C₄, C₈ after X₀ | At index 1, the amplitudes are (1+i)/√2, −1, 1 respectively |
+| Controlled C₄ on a plus control, measured in the X basis | Full key `10000` and public key `1`. The separate coherent caller must also end at index 1. |
+| All 29 source gates in one three-wire circuit | Match every amplitude of the original flow in the Lean executor. The raw samples have empty public output. |
+
+A successful CPU run leaves the GPU portion of
+[issue #112](https://github.com/llvqm/llvqm-project/issues/112) open until a
+supported NVIDIA host passes the same checks.
