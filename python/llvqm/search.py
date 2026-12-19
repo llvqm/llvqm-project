@@ -6,7 +6,7 @@ import random
 
 from . import h2, ionq, kingston
 from .artifacts import Verified, compare
-from .core import Error, PASSES, VERSION, digest, kernel, replay, trace
+from .core import Error, LocalLimit, PASSES, ToolUnavailable, VERSION, digest, kernel, replay, trace
 from .metrics import metrics
 from .native import THEOREM, lower
 from .profiles import UnknownCapability, profile, require
@@ -129,7 +129,7 @@ def proposals(ir, data, budget, seed):
 def diagnostic(exc, stage):
     """Preserve a definite location if the backend supplied one."""
     if isinstance(exc, RouteError):
-        tips = {"branch": "Use H2 for control flow or remove feedback.",
+        tips = {"branch": "Use Kingston or H2 for control flow or remove feedback.",
                 "mid-measure": "Move readout to the end only if this preserves the circuit, or use H2.",
                 "repeat": "Measure each Forte data wire once or use H2.",
                 "conditional-op": "Use H2 for measurement or reset inside a conditional.",
@@ -140,7 +140,16 @@ def diagnostic(exc, stage):
     unknown = isinstance(exc, (UnknownCapability, ImportError, FileNotFoundError))
     code = stage
     tip = "Inspect the circuit and bindings, or select another device."
-    if "spare wire" in reason:
+    if isinstance(exc, LocalLimit):
+        code = "simulation-limit"
+        tip = "Check --max-qubits and the local executor limits, or omit local simulation."
+    elif isinstance(exc, ToolUnavailable):
+        code = "tool"
+        tip = ("Install the required Lean toolchain or use .llqir." if "Lean" in reason
+               else "Set LLVM_BIN to a complete LLVM installation including lli for --jit.")
+    elif isinstance(exc, ImportError) and "openqasm3" in reason:
+        code, tip = "adapter", "Install python/requirements.txt for Kingston validation."
+    elif "spare wire" in reason:
         code, tip = "phase-capacity", "Free one zero-initialized wire or select a larger target."
     elif "capacity" in reason or "qubit count" in reason:
         code, tip = "capacity", "Reduce circuit width or choose a target with more qubits."
@@ -154,7 +163,8 @@ def diagnostic(exc, stage):
         tip = "Check the pinned device profile, adapters and toolchain."
     elif stage == "readback":
         tip = "Inspect the decoded field and the tool versions before using this file."
-    return Diagnostic(code, reason, tip, "unverified" if unknown else "violation").json()
+    severity = "unverified" if unknown else "error" if code == "bindings" else "violation"
+    return Diagnostic(code, reason, tip, severity).json()
 
 
 @dataclass
@@ -222,6 +232,8 @@ def evidence(ir, bindings, data, plan, result, receipt):
                proposal=digest(plan), transformation=digest(result),
                target=digest(result["program"]), artifact=receipt.sha256,
                readback=receipt.readbackHash)
+    if receipt.tools:
+        doc["tools"] = digest(receipt.tools)
     if (doc["target"] != receipt.targetHash or receipt.device != data["device"]
             or receipt.revision != data["revision"]):
         raise Error("file does not belong to the checked target")
@@ -277,7 +289,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
     report["eligible"] = len(qualified)
     if not qualified:
         unknown = any(row["status"] == 3 for row in trials)
-        report.update(status=3 if unknown else 1, verdict="unverified" if unknown else "violation")
+        verdict = "error" if all(row["verdict"] == "error" for row in trials) else "violation"
+        report.update(status=3 if unknown else 1, verdict="unverified" if unknown else verdict)
         return Selection(report)
     winner = qualified[0]
     for index, row in enumerate(qualified):

@@ -7,6 +7,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -26,6 +27,18 @@ class Error(ValueError):
     pass
 
 
+class UnknownCapability(Error):
+    """The required device information or local capability is unavailable."""
+
+
+class ToolUnavailable(UnknownCapability):
+    """A required executable could not be located or started."""
+
+
+class LocalLimit(UnknownCapability):
+    """A local executor could not perform the requested check."""
+
+
 def binary64_angle(value: float, source: str) -> str:
     """Write the exact value because IR angle reduction uses rational arithmetic."""
     if not math.isfinite(value):
@@ -43,7 +56,12 @@ def invoke(args, text="", env=None):
 def kernel(flow, action="check", **options):
     options = {"passes": list(PASSES), "samples": [], "bindings": [], "maxQubits": 20, **options}
     request = json.dumps(dict(flow=flow, action=action, **options), allow_nan=False)
-    return json.loads(invoke([KERNEL, "--kernel"], request))
+    try:
+        return json.loads(invoke([KERNEL, "--kernel"], request))
+    except Error as exc:
+        if action in ("run", "runMany", "observe") and str(exc).startswith("state-vector capacity exceeded"):
+            raise LocalLimit(str(exc)) from exc
+        raise
 
 
 def _source_sites(ir, source, filename, sites):
@@ -76,6 +94,9 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     if first.strip() != "llq 1":
         hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
         raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL){hint}")
+    if not shutil.which("lean"):
+        toolchain = (ROOT / "lean-toolchain").read_text().strip().split(":v")[-1]
+        raise ToolUnavailable(f".llq input requires Lean {toolchain} on PATH, .llqir needs no Lean installation")
     # Keep source line numbers intact. Use Lean's parser for imports and terms.
     body = "import LLVQM\n" + rest
     env = os.environ.copy()

@@ -1,7 +1,7 @@
 """Frozen device constraints. A checked result only covers this offline subset."""
 import json
 
-from .core import ROOT, Error, digest
+from .core import ROOT, Error, UnknownCapability, digest
 from .physical import _inspect
 
 PINS = {
@@ -10,10 +10,6 @@ PINS = {
     "h2": "83185380b97134c601a453ac11de8be96ce22f830bb9b9f95e10e0b60ee36247",
 }
 DEVICES = tuple(PINS)
-
-
-class UnknownCapability(Error):
-    """A requested capability cannot be established from a pinned profile."""
 
 
 def profile(device):

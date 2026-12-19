@@ -152,7 +152,7 @@ class Integration(unittest.TestCase):
                 saved = llvqm.build(ir, output_dir=self.root, targets="forte", budget=1)
                 self.assertEqual(saved["status"], 3)
                 self.assertEqual(saved["files"], [])
-                self.assertFalse(list(Path(saved["directory"]).iterdir()))
+                self.assertIsNone(saved["directory"])
         good = llvqm.build(ir, output_dir=self.root, targets="forte", budget=1)
         for key in ("theorem", "allocation", "trace", "parts", "hints", "terminal"):
             bad = deepcopy(good)
@@ -196,6 +196,6 @@ class Integration(unittest.TestCase):
             self.assertEqual(proc.returncode, status)
             self.assertEqual((result["files"], result["status"]), ([], status))
             self.assertEqual(model(page.read_text())["status"], status)
-            self.assertFalse(list(Path(result["directory"]).iterdir()))
+            self.assertIsNone(result["directory"])
             for v in result["devices"].values():
                 self.assertEqual(v["diagnostics"][0]["code"], code)

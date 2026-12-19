@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from llvqm import h2, qir
 from llvqm.artifacts import Artifacts, Rounding, recheck, verify
-from llvqm.core import Error, ROOT, block, flow, instruction as op, load
+from llvqm.core import Error, ROOT, ToolUnavailable, block, flow, instruction as op, load
 from llvqm.native import lower
 from llvqm.profiles import UnknownCapability
 from test_targets import all_gates
@@ -42,9 +42,13 @@ class Contract(unittest.TestCase):
                 qir._double_angle(s)
 
     def test_missing_tools(self):
-        with patch.object(qir, "disassemble", side_effect=Error("LLVM tool llvm-dis not found")):
+        with patch.object(qir, "disassemble", side_effect=ToolUnavailable("LLVM tool llvm-dis not found")):
             with self.assertRaises(UnknownCapability):
                 h2.read(b"")
+        with patch.object(qir, "disassemble", side_effect=Error("entry point not found")):
+            with self.assertRaisesRegex(Error, "^LLVM verification failed") as caught:
+                h2.read(b"")
+            self.assertNotIsInstance(caught.exception, UnknownCapability)
         with patch.dict("sys.modules", {"quantinuum_qircheck": None}):
             with self.assertRaises(UnknownCapability):
                 h2.check(b"", {})
@@ -60,6 +64,9 @@ class Files(unittest.TestCase):
                 self.assertEqual(receipt.checks, dict(llvm="checked", qirVersion="checked",
                                  h2="checked", isa="checked", readback="checked"))
                 report = store.publish(receipt, f"image{i}.bc")
+                self.assertEqual(report["tools"]["quantinuum-qircheck"], "0.9.0")
+                for tool in ("llvm-as", "opt", "llvm-dis"):
+                    self.assertRegex(report["tools"][tool], r"^\d+\.")
                 path = Path(folder)/report["file"]
                 text = qir.disassemble(path.read_bytes())
                 self.assertNotIn("llvqm.registers", text)

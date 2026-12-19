@@ -1,5 +1,7 @@
 """Independent reader for the emitted H2 QIR subset. Imported bytes never reach ORC."""
 import copy
+from importlib import metadata
+from pathlib import Path
 from fractions import Fraction
 import re
 
@@ -15,10 +17,6 @@ def _llvm(tool, arg):
         return tool(arg)
     except (FileNotFoundError, PermissionError) as exc:
         raise UnknownCapability(f"LLVM tool unavailable: {exc}") from exc
-    except Error as exc:
-        if "not found" in str(exc):
-            raise UnknownCapability(str(exc)) from exc
-        raise
 
 
 def write(program):
@@ -206,7 +204,36 @@ def read(data):
     return _Reader(text).module()
 
 
+def _validator():
+    try:
+        import quantinuum_qircheck as module
+        dist = metadata.distribution("quantinuum-qircheck")
+    except ImportError as exc:
+        raise UnknownCapability("install python/requirements-h2.txt for H2 validation") from exc
+    pin = profile("h2")["format"].split("/quantinuum-qircheck ")[-1]
+    version = getattr(module, "__version__", dist.version)
+    location = getattr(module, "__file__", None)
+    if dist.version != pin or version != pin:
+        raise UnknownCapability(f"H2 requires quantinuum-qircheck {pin}, found {version} "
+                                f"(installed distribution {dist.version})")
+    if not location or Path(location).resolve() != Path(dist.locate_file("quantinuum_qircheck/__init__.py")).resolve():
+        raise UnknownCapability(f"cannot associate imported quantinuum-qircheck with distribution {pin}")
+    return version
+
+
+def versions():
+    result = {"quantinuum-qircheck": _validator()}
+    for tool in ("llvm-as", "opt", "llvm-dis"):
+        output = qir.llvm_run([qir.llvm(tool), "--version"])
+        version = re.search(r"\bLLVM version (\S+)", output)
+        if not version:
+            raise UnknownCapability(f"cannot determine {tool} version")
+        result[tool] = version[1]
+    return result
+
+
 def check(data, observed):
+    _validator()
     try:
         from quantinuum_qircheck import qircheck
         from quantinuum_qircheck.qircheck import ValidationError
@@ -230,4 +257,4 @@ def check(data, observed):
     return dict(llvm="checked", qirVersion="checked", h2="checked", isa="checked")
 
 
-CODEC = Codec("h2", ".bc", write, expected, read, check)
+CODEC = Codec("h2", ".bc", write, expected, read, check, tools=versions)
