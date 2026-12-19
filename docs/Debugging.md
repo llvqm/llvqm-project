@@ -64,3 +64,43 @@ the portable IR. These locations also help explain rejected build candidates.
 This debugger observes a local floating-point simulation. A replay describes
 one sampled path and cannot establish equivalence across all possible inputs.
 No device job is submitted.
+
+## Find the first change in behavior
+
+```sh
+bin/llvqm debug examples/rotations.llq --bind theta=pi/3 --samples .25 --diff --jit
+bin/llvqm debug examples/rotations.llq --bind theta=pi/3 --samples .25 --diff --jit --json > trace.json
+```
+
+`--diff` compares the input and each successive optimization stage under
+the same bindings and draws. `--jit` also checks each stage against an LLVM ORC
+execution. This can be expensive. The local runtime records actual block entries,
+conditional reads, measurements, reset results and consumed draws. Probes are
+added only to regenerated, checked QIR in the temporary ORC session.
+Exported QIR and ordinary shot JSON keep their original format.
+
+To inspect an external transformation, use `--passes '' --against modified.ll`.
+Repeat `--against` for successive stages with the same input conventions.
+In Python call `session.compare(passes=[], stages=[("edited", other_ir)], jit=True)`.
+Each supplied stage must be valid and have enough samples. The comparison
+assumes stable block, wire and measurement identifiers. Renumbering can
+produce an observable difference. Run separate comparisons for different
+draw lists to avoid comparing unrelated branches.
+
+The first mismatch reports the stage, observation, changed fields and available
+source lines. The CLI exits 1 on a mismatch. For the built-in passes, each group
+of cancellations shares a stack. The record identifies original instructions
+even after a nested cancellation. A fused Rz carries all contributing positions.
+Candidate changes and a possible floating-point boundary crossing are clues,
+not a proof of causation. A probability difference greater than `1e-12` is
+reported. Smaller differences can still change an outcome, which is always
+reported. Equality here covers the sampled observations, not equality of
+the full quantum states. See [Verification](Verification.md) for theorem scope.
+
+`build --simulate` and `build --jit` include the comparison under
+`execution.comparison`. A separate replay of explicit shots uses
+`bin/llvqm run PATH --jit --samples-file samples.txt --json`. The first
+line gives the qubit count, result slot count and shot count. Each subsequent
+line gives a draw count and the draws for one shot, separated by spaces.
+Python callers can use `run_samples(ir, rows, jit=True)` with an iterable of
+draw lists.

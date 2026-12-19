@@ -43,7 +43,7 @@ the row out and hold the decision pending a replacement paired session.
    branch fails the graph comparison.
 2. **Replay** the six sample sequences in [paths.json](../tests/ux/paths.json)
    on `replay.ll`. Provide only the sample columns to participants. Use
-   `bin/llvqm run PATH --jit --json --samples VALUES` for each row, or
+   `bin/llvqm run PATH --jit --json --samples-file .lake/ux/samples.txt` or
    `lli --jit-kind=orc --entry-function=llvqm_batch --dlopen=.lake/ux/runtime.so .lake/ux/driver.ll < .lake/ux/samples.txt`.
    The driver adds the LLVQM batch entry to the same validated QIR. Use only
    the prepared driver. Both routes use the same C simulator. Collect one JSON

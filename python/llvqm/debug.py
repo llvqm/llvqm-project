@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from .build import _input
-from .core import Error, digest, kernel, samples_for
+from .core import PASSES, Error, digest, kernel, samples_for
 
 KINDS = ("gate", "barrier", "measure", "reset", "branch", "jump", "return")
 
@@ -116,10 +116,24 @@ class Debugger:
                 return self.seek(row["index"])
         raise Error("no matching breakpoint on this execution path")
 
+    def compare(self, *, passes=PASSES, stages=(), jit=False):
+        """Compare adjacent stages and optionally the ORC path at each stage."""
+        return _compare(self, passes, stages, jit)
+
     def record(self):
         return deepcopy(dict(schema="llvqm.debug/1", input=self._input, bindings=self._bindings,
                              samples=self._samples, result=self._result, events=self._events,
                              cursor=self._cursor, state=self._state))
+
+    @classmethod
+    def _from_input(cls, src, samples, **options):
+        session = cls(src["ir"], samples, **options)
+        if digest(session._input["ir"]) != src["hash"]:
+            raise Error("replay input mismatch")
+        session._input = deepcopy(src)
+        session._sites = _locations(session._input)
+        _annotate(session._events, session._sites)
+        return session
 
     @classmethod
     def replay(cls, record, *, max_qubits=20, max_amplitudes=256):
@@ -129,11 +143,8 @@ class Debugger:
         src = record["input"]
         if digest(src["ir"]) != src["hash"]:
             raise Error("replay input mismatch")
-        session = cls(src["ir"], record["samples"], bindings=record["bindings"],
-                      max_qubits=max_qubits, max_amplitudes=max_amplitudes)
-        session._input = deepcopy(src)
-        session._sites = _locations(session._input)
-        _annotate(session._events, session._sites)
+        session = cls._from_input(src, record["samples"], bindings=record["bindings"],
+                                  max_qubits=max_qubits, max_amplitudes=max_amplitudes)
         if digest(session._events) != digest(record["events"]) or digest(session.result) != digest(record["result"]):
             raise Error("recorded execution mismatch")
         session.seek(record["cursor"], offset=record["state"]["offset"])
@@ -169,4 +180,233 @@ def describe(record):
         rows.append("  Partial state. Use --offset and --max-amplitudes to change the range.")
     bits = "".join("1" if b else "0" for b in record["result"]["bits"])
     rows.append(f"  Replayed output  {bits}")
+    return "\n".join(rows)
+
+
+def _observable(events):
+    return [e for e in events if e["kind"] not in ("gate", "barrier")]
+
+
+def _mismatch(index, expected, actual, fields):
+    # Numerical evidence can suggest a boundary crossing, never its unique cause.
+    near = False
+    if (expected and actual and expected.get("kind") in ("measure", "reset")
+            and actual.get("kind") == expected["kind"] and "bit" in fields
+            and expected["sample"] == actual["sample"] and expected["wire"] == actual["wire"]):
+        near = all(abs(e["sample"]-e["p1"]) <= 1e-12 for e in (expected, actual))
+    return dict(observation=index, fields=fields, expected=expected, actual=actual,
+                possibleRounding=near)
+
+
+def difference(reference, other):
+    """Find the earliest unequal observation under a fixed list of samples."""
+    from itertools import zip_longest
+    a, b = (_observable(run["events"]) for run in (reference, other))
+    for i, (x, y) in enumerate(zip_longest(a, b)):
+        if not x or not y or x["kind"] != y["kind"]:
+            return _mismatch(i, x, y, ["kind"])
+        keys = ["block", "draws"]
+        if x["kind"] in ("measure", "reset"):
+            keys += ["slot", "wire", "sample", "bit"]
+        elif x["kind"] == "branch":
+            keys += ["slot", "bit", "next"]
+        elif x["kind"] == "jump":
+            keys += ["next"]
+        else:
+            keys += ["bits"]
+        changed = [key for key in keys if x[key] != y[key]]
+        if "p1" in x and abs(x["p1"] - y["p1"]) > 1e-12:
+            changed.append("p1")
+        if changed:
+            return _mismatch(i, x, y, changed)
+    changed = [k for k in ("bits", "draws", "measurements", "path")
+               if reference["result"][k] != other["result"][k]]
+    if changed:
+        return _mismatch(len(a), reference["result"], other["result"], changed)
+    return None
+
+
+def _origins(ir, sites):
+    return {(i, j): [sites.get((i, j), dict(block=i, instruction=j))]
+            for i, block in enumerate(ir["blocks"]) for j in range(len(block["ops"])+1)}
+
+
+def _locations_after(origins):
+    return {key: points[0] for key, points in origins.items()
+            if len(points) == 1 and "line" in points[0]}
+
+
+def _explain(previous, current, stage, origins):
+    """Track exact source indices across nested cancellations and adjacent Rz runs."""
+    rules = [stage] if isinstance(stage, str) else stage
+    result, changes = {}, []
+    for i, (before, after) in enumerate(zip(previous["blocks"], current["blocks"], strict=True)):
+        stack = []
+        for j, op in enumerate(before["ops"]):
+            points = origins[i, j]
+            if stack and op["name"] in rules and stack[-1][0] == op:
+                _, removed, _ = stack.pop()
+                changes.append(dict(rule=op["name"], block=i, originals=removed+points,
+                                    reason="Adjacent identical self-inverse gates cancel."))
+            elif (stack and rules == ["merge-rz"] and op["name"] == "rz"
+                  and stack[-1][0]["name"] == "rz" and stack[-1][0]["wires"] == op["wires"]):
+                stack[-1][1].extend(points)
+            else:
+                stack.append((op, list(points), j))
+        for j, ((op, points, start), target) in enumerate(zip(stack, after["ops"], strict=True)):
+            if op["name"] != target["name"] or op["wires"] != target["wires"]:
+                raise Error("rewrite location does not match the reconstructed instruction")
+            if rules == ["merge-rz"] and op["name"] == "rz" and len(points) > len(origins[i, start]):
+                changes.append(dict(rule="merge-rz", block=i, instruction=j, originals=points,
+                                    reason="Adjacent Z rotations on one wire add their exact angles."))
+            result[i, j] = points
+        result[i, len(after["ops"])] = origins[i, len(before["ops"])]
+    return result, changes
+
+
+def _edits(before, after, origins):
+    """Explain user-supplied stages conservatively. No equivalence is implied."""
+    from itertools import zip_longest
+    changes = []
+    for i, (left, right) in enumerate(zip_longest(before["blocks"], after["blocks"])):
+        if left is None or right is None:
+            changes.append(dict(rule="external", block=i, originals=[],
+                                reason="The supplied stage changes the block count."))
+            continue
+        a, b = left["ops"], right["ops"]
+        if a != b:
+            start = 0
+            while start < min(len(a), len(b)) and a[start] == b[start]:
+                start += 1
+            stop = 0
+            while stop < min(len(a), len(b))-start and a[-stop-1] == b[-stop-1]:
+                stop += 1
+            points = [p for j in range(start, len(a)-stop) for p in origins[i, j]]
+            changes.append(dict(rule="external", block=i, instruction=start, originals=points,
+                                original=a[start:len(a)-stop], replacement=b[start:len(b)-stop],
+                                reason="The supplied stage changes this instruction range."))
+        fields = ["test", "one", "zero", "output"]
+        if any(left[k] != right[k] for k in fields):
+            changes.append(dict(rule="external", block=i, instruction=len(a),
+                                originals=origins[i, len(a)],
+                                original={k: left[k] for k in fields},
+                                replacement={k: right[k] for k in fields},
+                                reason="The supplied stage changes the terminator."))
+    return changes
+
+
+def _findings(row, expected, actual, comparison):
+    mismatch = difference(expected, actual)
+    if mismatch is None:
+        return None
+    # Restrict suspects to visited blocks up to the first divergence.
+    visited = set()
+    for run in (expected, actual):
+        for event in _observable(run["events"])[:mismatch["observation"]+1]:
+            visited.add(event["block"])
+    candidates = [change for change in row["changes"] if change["block"] in visited]
+    if comparison == "Lean vs JIT":
+        candidates = []
+    if mismatch["possibleRounding"]:
+        summary = "A draw lies near both probability thresholds. Floating-point rounding may contribute."
+    elif comparison == "Lean vs JIT":
+        summary = "The two local executors disagree for this stage."
+    elif len(candidates) == 1:
+        summary = "One changed region lies on the observed path. Causation is unconfirmed."
+    elif candidates:
+        summary = "Several changes occurred on this path. The replay isolates the stage only."
+    else:
+        summary = "The replay isolates the observation but no individual rewrite."
+    return dict(stage=row["name"], stageIndex=row["index"], comparison=comparison,
+                candidates=candidates, explanation=summary, **mismatch)
+
+
+def _compare(session, passes, stages, jit):
+    from .core import trace_steps
+    from .qir import observe as observe_jit
+
+    records = []
+    first = None
+    previous = None
+    ir = session._input["ir"]
+    sources = _origins(ir, session._sites)
+
+    def inspect(name, graph, origins, changes, trace=None):
+        nonlocal first, previous
+        sites = _locations_after(origins)
+        if previous is None:
+            lean = dict(result=session.result, events=_observable(session.events))
+        else:
+            lean = _observe(graph, session._samples, session._bindings, session._max_qubits)
+            lean = dict(result=lean["result"], events=_annotate(_observable(lean["events"]), sites))
+        row = dict(index=len(records), name=name, hash=digest(graph), lean=lean,
+                   trace=trace, changes=changes, mismatches=[])
+        if previous is not None:
+            issue = _findings(row, previous, lean, "previous vs current")
+            if issue:
+                row["mismatches"].append(issue)
+        if jit:
+            numeric = kernel(graph, "lower", bindings=session._bindings)
+            row["jit"] = observe_jit(numeric, session._samples, session._max_qubits)
+            _annotate(row["jit"]["events"], sites)
+            issue = _findings(row, lean, row["jit"], "Lean vs JIT")
+            if issue:
+                row["mismatches"].append(issue)
+        if first is None and row["mismatches"]:
+            first = row["mismatches"][0]
+        previous = lean
+        records.append(row)
+
+    inspect("input", ir, sources, [])
+    for after, trace in trace_steps(ir, passes):
+        stage = trace["pass"]
+        sources, changes = _explain(ir, after, stage, sources)
+        inspect(stage if isinstance(stage, str) else " + ".join(stage), after, sources, changes, trace)
+        ir = after
+    for label, source in stages:
+        src = _input(source, None, None, ())
+        after = src["ir"]
+        changes = _edits(ir, after, sources)
+        sites = _locations(src)
+        future = _origins(after, sites)
+        if not sites:
+            # Preserve corresponding measurements from a supplied IR by their unique slots.
+            points = {op["slot"]: sources[i, j] for i, b in enumerate(ir["blocks"])
+                      for j, op in enumerate(b["ops"]) if op["name"] == "measure"}
+            for i, block in enumerate(after["blocks"]):
+                if i < len(ir["blocks"]) and block == ir["blocks"][i]:
+                    for j in range(len(block["ops"])+1):
+                        future[i, j] = sources[i, j]
+                    continue
+                for j, op in enumerate(block["ops"]):
+                    if op["name"] == "measure" and op["slot"] in points:
+                        future[i, j] = points[op["slot"]]
+        inspect(label, after, future, changes)
+        ir, sources = after, future
+    return dict(schema="llvqm.comparison/1", matches=first is None, first=first,
+                stages=records, scope="one sampled path", probabilityTolerance=1e-12)
+
+
+def describe_comparison(report):
+    heading = f'{len(report["stages"])} stages on one sampled path'
+    issue = report["first"]
+    if not issue:
+        return heading + ". All observed results match."
+    rows = [heading, f'First mismatch at stage {issue["stageIndex"]} ({issue["stage"]}), '
+            f'observation {issue["observation"]}  {issue["comparison"]}']
+    for label, key in (("Expected", "expected"), ("Observed", "actual")):
+        event = issue[key]
+        if not event:
+            rows.append(f"{label}  missing event")
+            continue
+        point = event.get("source")
+        where = (f'{point["file"]}:{point["line"]}' if point else
+                 f'block {event.get("block", "?")}, instruction {event.get("instruction", "?")}')
+        detail = ", ".join(f'{k}={event.get(k)}' for k in issue["fields"])
+        rows.append(f'{label}  {where}  {event.get("kind", "result")}  {detail}')
+    rows.append(issue["explanation"])
+    for change in issue["candidates"]:
+        positions = [str(p["line"]) for p in change["originals"] if "line" in p]
+        site = f'lines {", ".join(positions)}' if positions else f'block {change["block"]}'
+        rows.append(f'  {site}  {change["reason"]}')
     return "\n".join(rows)
