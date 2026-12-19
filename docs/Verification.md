@@ -110,6 +110,15 @@ The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends 
 
 Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`. A [clean auxiliary wire](Phase.md) requires a necessity witness and returns to zero.
 
+The explicitly selected [standalone pipeline](../proofs/LLVQMProofs/Standalone.lean)
+binds the residual to the emitted program. `Projective.rebuild_segments`
+keeps the exact optimizer statement. `Projective.rebuild_sound` then
+composes the checked boundary reduction, exact expansion, placement,
+native pulses and device view. Its operator equation uses both the entry
+and exit embeddings. Its path relation includes every event on the public
+bits. The audit records this theorem as `projectivePipeline` alongside
+the default `pipeline`. See the [comparison](Phase.md#four-wire-comparison).
+
 The final path relation in `rebuild_sound` uses `executeProgram` on the
 actual emitted blocks. [Emission](../proofs/LLVQMProofs/Emission.lean)
 proves agreement with the internal execution on the data after verified
@@ -144,11 +153,11 @@ From the source checkout, first install the [toolchain](../README.md#compile-for
 
 ```sh
 python3.12 ci/package.py
-archive="$PWD/dist/llvqm-0.1.0.tar.gz"
+archive="$PWD/dist/llvqm-0.1.1.tar.gz"
 python3.12 ci/package.py --check "$archive"
 dest="$(mktemp -d)"
 tar -xzf "$archive" -C "$dest"
-cd "$dest/llvqm-0.1.0"
+cd "$dest/llvqm-0.1.1"
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt \
   -r python/requirements-h2.txt -r python/requirements-metrics.txt
@@ -167,11 +176,11 @@ On x86_64 Ubuntu 24.04 install the [build dependencies](../README.md#compile-for
 and GNU binutils. From a clean checkout with a matching source archive, run
 
 ```sh
-archive="$PWD/dist/llvqm-0.1.0.tar.gz"
+archive="$PWD/dist/llvqm-0.1.1.tar.gz"
 commit="$(git rev-parse HEAD)"
 out="$(mktemp -d)"
 .venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --output "$out" --adapters
-.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.0-linux-x86_64.tar.gz"
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.1-linux-x86_64.tar.gz"
 ```
 
 The [recipe](../ci/linux_bundle.py) compares the source with the checkout,

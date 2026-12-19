@@ -1,0 +1,12 @@
+llq 1
+
+def phaseCost : Circuit Bool := do
+  let control ← qubit
+  let first ← qubit
+  let second ← qubit
+  let _ ← qubit
+  gate .h control
+  applyGate .cswap [control, first, second]
+  measure control
+
+#run phaseCost

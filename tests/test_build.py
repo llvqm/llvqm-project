@@ -161,6 +161,100 @@ class Batch(unittest.TestCase):
             self.assertIsNone(failure["directory"])
             self.assertEqual(len(list(Path(tmp).glob("run-*"))), 1)
 
+    def test_projective_scope(self):
+        from llvqm.native import lower
+        measured = op("measure", 0)
+        frozen = flow(1, [block([measured, op("x", 0), op("x", 0)], [0])], 1)
+        self.assertEqual(llvqm.optimize(frozen)["blocks"][0]["ops"], [measured])
+        with tempfile.TemporaryDirectory() as tmp:
+            for ir in (frozen, flow(1, [block([op("h", 0)])], 0),
+                       flow(1, [block([op("reset", 0), measured], [0])], 1), EX/"adaptive.llq"):
+                result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp, global_phase="projective")
+                self.assertEqual((result["status"], result["files"], result["directory"]), (1, [], None))
+                self.assertEqual(result["diagnostics"][0]["code"], "projective-scope")
+            with self.assertRaisesRegex(llvqm.Error, "global phase"):
+                llvqm.build(frozen, targets="forte", global_phase="auto", output_dir=tmp)
+            self.assertFalse(list(Path(tmp).iterdir()))
+        # The whole original request is checked even if an exact pass can remove the offending gates.
+        invalid = llvqm.load(EX/"phase-family.llq")
+        invalid["params"] = ["a"]
+        invalid["blocks"][0]["ops"][:2] = [op("rz", 0, angles=[a]) for a in ("a", "-a")]
+        with self.assertRaisesRegex(llvqm.Error, "unsupported angle in dyadic stage 3"):
+            lower(invalid, "forte", bindings=[["a", "pi/4"]], passes=["merge-rz"], global_phase="projective")
+
+    def test_projective_witness(self):
+        from llvqm.native import PROJECTIVE, THEOREM
+        from llvqm.core import digest
+        case = flow(1, [block([op("u3", 0, angles=["a", "0", "0"]), op("measure", 0)], [0])],
+                    1, params=["a"])
+        with tempfile.TemporaryDirectory() as tmp:
+            def attempt(**options):
+                return llvqm.build(case, targets="forte", budget=1, bindings={"a": "pi/2"},
+                                   output_dir=tmp, **options)
+
+            strict = attempt()
+            self.assertEqual(strict["globalPhase"], "exact")
+            old = strict["devices"]["forte"]["transformation"]
+            self.assertEqual((old["theorem"], old["phase"]["gates"], old["allocation"]["wire"]),
+                             (THEOREM, 2, 1))
+            self.assertEqual(stable(strict), stable(attempt(global_phase="exact")))
+            saved = attempt(global_phase="projective")
+            item = saved["devices"]["forte"]
+            candidate = item["transformation"]
+            row = item["search"]["candidates"][0]
+            eq = candidate["equivalence"]
+            self.assertEqual(eq["residual"], dict(zeta8Exponent=0, nativeAngle="-pi/4"))
+            self.assertEqual((eq["theorem"], eq["requested"], eq["effective"], eq["scope"]),
+                             (PROJECTIVE, "projective", "projective", "standalone-terminal-readout"))
+            self.assertEqual(row["equivalence"], eq)
+            self.assertEqual(row["evidence"]["fields"]["equivalence"], digest(eq))
+            self.assertEqual((row["ancillas"], eq["correction"]["gates"]), (0, 0))
+            self.assertEqual(llvqm.recheck_build(saved)["rechecked"], 1)
+            for field in ("request", "mode", "scope", "angle", "exponent", "proof", "cost",
+                          "result", "readout", "source", "bindings", "missing", "forged"):
+                doc = json.loads(json.dumps(saved))
+                target = doc["devices"]["forte"]
+                trial = target["search"]["candidates"][0]
+                proof = trial["equivalence"]
+                with self.subTest(field=field), self.assertRaises(llvqm.Error):
+                    if field == "request":
+                        doc["globalPhase"] = "exact"
+                    elif field == "mode":
+                        proof["effective"] = "exact"
+                    elif field == "scope":
+                        proof["scope"] = "exact-segments"
+                    elif field == "angle":
+                        proof["residual"]["nativeAngle"] = "0"
+                    elif field == "exponent":
+                        proof["residual"]["zeta8Exponent"] = 4
+                    elif field == "proof":
+                        trial["theorem"] = THEOREM
+                    elif field == "cost":
+                        proof["correction"]["gates"] = 1
+                    elif field == "result":
+                        target["transformation"]["equivalence"]["requested"] = "exact"
+                    elif field == "readout":
+                        target["transformation"]["program"]["flow"]["blocks"][0]["output"] = [-1]
+                    elif field == "source":
+                        doc["input"]["ir"]["blocks"][0]["ops"][0]["angles"][0] = "0"
+                    elif field == "bindings":
+                        doc["bindings"][0][1] = "pi/3"
+                    elif field == "missing":
+                        del proof["residual"]
+                    else:
+                        # Recompute every affected digest after forging a plausible residual.
+                        proof["residual"]["nativeAngle"] = "pi/4"
+                        target["transformation"]["equivalence"] = proof
+                        fields = trial["evidence"]["fields"]
+                        fields.update(equivalence=digest(proof), transformation=digest(target["transformation"]))
+                        trial["evidence"]["sha256"] = digest(fields)
+                    llvqm.recheck_build(doc)
+            file = Path(saved["directory"])/saved["files"][0]
+            self.assertEqual(file.name, "forte.projective.json")
+            file.write_bytes(file.read_bytes() + b" ")
+            with self.assertRaisesRegex(llvqm.Error, "stale artifact"):
+                llvqm.recheck_build(saved)
+
     def test_phase_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)

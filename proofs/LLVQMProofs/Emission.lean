@@ -34,7 +34,7 @@ private theorem evolve_mul (U V : Reg n) (p : Path n) :
     evolve U (evolve V p) = evolve (U * V) p := by
   simp [evolve, Matrix.mul_assoc]
 
-private theorem evolve_cis (a : ℝ) (U : Reg n) (p : Path n) :
+theorem evolve_cis (a : ℝ) (U : Reg n) (p : Path n) :
     evolve (Phase.cis a • U) p = evolve U p := by
   have norm : star (Phase.cis a) * Phase.cis a = 1 := by
     have conj : star (Phase.cis a) = Phase.cis (-a) := by
@@ -129,7 +129,7 @@ private theorem pulse_step {family : Phase.Family} {u : Op}
   subst bits M
   simpa [Dynamic.code,evolve,eq] using out
 
-private theorem pulse_code {family : Phase.Family} (ops : List Op)
+theorem pulse_code {family : Phase.Family} (ops : List Op)
     (ok : ∀ u ∈ ops, Phase.fence u = false ∧ (family = .forte ∨ standardPulse u = true))
     (ps : List (Path n)) :
     readCode family ops ps = ps.map (evolve (Exact.matrix n ops)) := by

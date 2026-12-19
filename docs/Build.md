@@ -27,6 +27,35 @@ for name, device in result["devices"].items():
 print(llvqm.recheck_build(result))
 ```
 
+## Choose the operator contract
+
+`--global-phase exact` is the default. It keeps the scalar, including the
+existing `u3` convention. Use this for reusable or controlled circuits.
+`--global-phase projective` is an explicit choice for a standalone artifact
+with terminal measurements. A single static block, no reset and at least
+one public measurement result are required. A failed request produces a
+diagnostic. Search and correction limits never change the chosen mode.
+
+```sh
+bin/llvqm build examples/phase-family.llq --target all --global-phase projective \
+  --report measured.html --json > measured.json
+bin/llvqm verify-build measured.json
+```
+
+In Python pass `global_phase="projective"` to `llvqm.build`. Projective names
+contain `.projective` before the device suffix. The manifest records
+`globalPhase` and each checked candidate's `equivalence` object, including
+the requested and effective modes, theorem, proof scope, correction counts
+and residual. Its factor is ζ₈ raised to `zeta8Exponent` times exp(i a),
+where `nativeAngle` encodes a in exact radians. The evidence binds these
+fields to the selected file and its readback. Verification reconstructs
+the witness from the original input and refuses changes to the contract,
+measurement mapping, bound values or file. Keep the original input for
+coherent reuse and rebuild it in exact mode. See the
+[proof and cost comparison](Phase.md#standalone-measured-output).
+
+## Search and verification
+
 A build validates the source, optimizes it, replays the rewrite record,
 then runs [verified search](Metrics.md) for every requested device.
 Choose `--objective two-qubit`, `depth` or `total`, set `--budget` (1–64)

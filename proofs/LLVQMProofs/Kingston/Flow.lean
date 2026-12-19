@@ -55,7 +55,7 @@ private theorem chunks_preserve (env : Env) (ps : List String) (ops : List Op)
     rw [List.flatten_cons, code_append, chunk_preserves _ _ _ _ hu, ih rest hs]
     rw [← code_append, List.singleton_append]
 
-private theorem blocks_at (env : Env) (ps : List String) (before after : List Block)
+theorem blocks_at (env : Env) (ps : List String) (before after : List Block)
     (h : before.mapM (lowerBlock (barriers := barriers) n env ps) = .ok after) :
     after.length = before.length ∧ ∀ i : ℕ,
       lowerBlock n env ps (before[i]?.getD {}) barriers = .ok (after[i]?.getD {}) := by
@@ -92,7 +92,7 @@ private theorem walk_eq (c : Flow) (bs : Array Block) (env : Env)
       rw [← hi]
       simp only [chunks_preserve _ _ _ _ hm, ih]
 
-private theorem array_map_ok {α β : Type} (f : α → Result β) (xs : Array α) (ys : Array β)
+theorem array_map_ok {α β : Type} (f : α → Result β) (xs : Array α) (ys : Array β)
     (h : xs.mapM f = .ok ys) : xs.toList.mapM f = .ok ys.toList := by
   rw [← Array.toList_mapM, h]
   rfl

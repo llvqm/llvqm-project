@@ -88,6 +88,8 @@ def build_command(argv):
                    help="replay additional paths for --report (repeatable)")
     p.add_argument("--target", action="append", help="repeat or comma-separate kingston, forte, h2 or use all")
     _bindings(p)
+    p.add_argument("--global-phase", choices=("exact", "projective"), default="exact",
+                   help="preserve the scalar (default) or certify a standalone terminal readout")
     p.add_argument("--objective", choices=list(OBJECTIVES), default="two-qubit")
     p.add_argument("--budget", type=int, default=DEFAULT_BUDGET, help=f"1 through {MAX_BUDGET}")
     p.add_argument("--seed", type=_natural, default=0)
@@ -109,6 +111,7 @@ def build_command(argv):
         p.error(f"--budget must be between 1 and {MAX_BUDGET}")
     result = build(a.input, targets=names, output_dir=a.output, entry=a.entry, fmt=a.fmt,
                    paths=a.include, bindings=a.bind, objective=a.objective, budget=a.budget,
+                   global_phase=a.global_phase,
                    seed=a.seed, simulate=a.simulate, samples=a.samples, jit=a.jit, max_qubits=a.max_qubits,
                    report=a.report, report_paths=a.path_samples)
     print(json.dumps(result, allow_nan=False) if a.json else describe(result))

@@ -203,7 +203,7 @@ theorem block_sound {src : Block} {t : Trace} (ok : lowerBlock c src = .ok t) :
 def stream (c : Context) (ss : List Segment) (paths : List (Path c.n)) :=
   ss.foldl (fun ps s => ps.flatMap (advance c s)) paths
 
-private theorem distribute (ops : List Op) (ps : List (Path n)) :
+theorem distribute (ops : List Op) (ps : List (Path n)) :
     ps.flatMap (fun p => code Exact.θ [] ops [p]) = code Exact.θ [] ops ps := by
   induction ops generalizing ps with
   | nil => simp [Dynamic.code]

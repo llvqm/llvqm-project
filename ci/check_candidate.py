@@ -57,6 +57,8 @@ def assess(archive, out):
     (evidence/"audit.json").write_bytes(audit_bytes)
     audit = json.loads(audit_bytes)
     require(audit["pipeline"] in audit["results"], "missing pipeline proof")
+    require(audit["projectivePipeline"] in audit["results"]
+            and audit["projectivePipeline"] != audit["pipeline"], "missing distinct projective proof")
     pins = json.loads((BASE/"proofs"/"statements.json").read_text())
     require(audit["results"] == [name for name, _ in pins]
             and audit["statementHashes"] == dict(pins)

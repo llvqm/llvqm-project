@@ -15,6 +15,7 @@ from llvqm import h2, ionq, kingston, qir, search
 from llvqm.artifacts import verify
 from llvqm.core import PASSES, ROOT, block, digest, flow, instruction as op
 from llvqm.profiles import DEVICES, PINS
+from llvqm.native import PROJECTIVE
 from test_build import EX, launch
 from test_report import check_artifact, model
 
@@ -82,9 +83,61 @@ class Integration(unittest.TestCase):
         self.assertEqual(json.loads(proc.stdout)["files"], files)
         return saved, folder
 
+    def test_projective_files(self):
+        page = self.root/"projective.html"
+        manifest = self.root/"projective.json"
+        for n in (1, 4, 8):
+            payload = ",".join(["false"] * n)
+            command = launch("build", EX/"phase-family.llq", "--target", "all", "--budget", "1",
+                             "--entry", f"measured {n} #v[{payload}] with stage 3 {n}",
+                             "--global-phase", "projective", "--json", "--report", page, "-o", self.root)
+            self.assertEqual(command.returncode, 0, command.stderr+command.stdout[:240])
+            manifest.write_text(command.stdout)
+            saved = json.loads(command.stdout)
+            self.assertEqual(saved["files"], ["kingston.projective.qasm", "forte.projective.json",
+                                              "h2.projective.bc"])
+            view = model(page.read_text())
+            self.assertEqual(view["globalPhase"], "projective")
+            for key in DEVICES:
+                item = saved["devices"][key]
+                trial = item["search"]["candidates"][0]
+                self.assertEqual(trial["equivalence"]["residual"], dict(zeta8Exponent=n, nativeAngle="0"))
+                self.assertEqual(trial["theorem"], self.audit["projectivePipeline"])
+                self.assertEqual(trial["metrics"]["gates"], 0)
+                self.assertEqual(trial["metrics"]["measurements"], n)
+                self.assertEqual(view["devices"][key]["search"], item["search"])
+                self.assertEqual(trial["evidence"]["fields"]["artifact"], item["artifact"]["sha256"])
+            proc = launch("verify-build", manifest, "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["rechecked"], 3)
+        changed = deepcopy(saved)
+        changed["devices"]["kingston"]["transformation"]["program"]["flow"]["blocks"][0]["output"].reverse()
+        with self.assertRaises(llvqm.Error):
+            llvqm.recheck_build(changed)
+        saved["globalPhase"] = "exact"
+        manifest.write_text(json.dumps(saved))
+        self.assertNotEqual(launch("verify-build", manifest).returncode, 0)
+
+    def test_phase_comparison(self):
+        circuit = llvqm.load(EX/"phase-cost.llq")
+        self.assertEqual(circuit["qubits"], 4)
+        for mode in ("exact", "projective"):
+            saved = llvqm.build(circuit, budget=1, output_dir=self.root, global_phase=mode)
+            self.assertEqual(llvqm.recheck_build(saved)["rechecked"], 3)
+            costs = {}
+            for key in DEVICES:
+                trial = saved["devices"][key]["search"]["candidates"][0]
+                costs[key] = (trial["phase"]["gates"], trial["metrics"]["two_qubit"])
+                self.assertEqual(trial["equivalence"]["effective"], mode)
+            self.assertEqual(costs, dict(kingston=(505, 90), forte=(231, 30), h2=(0, 8))
+                             if mode == "exact" else dict(kingston=(0, 20), forte=(0, 8), h2=(0, 8)))
+
     def test_audit_registry(self):
         self.assertEqual(self.audit["schema"], "llvqm.audit/1")
         self.assertEqual(self.audit["pipeline"], search.THEOREM)
+        self.assertEqual(self.audit["projectivePipeline"], PROJECTIVE)
+        self.assertNotEqual(search.THEOREM, PROJECTIVE)
+        self.assertIn(PROJECTIVE, self.audit["results"])
         self.assertEqual(self.audit["passes"], list(PASSES))
         self.assertEqual(set(self.audit["allowedAxioms"]), {"propext", "Classical.choice", "Quot.sound"})
         self.assertEqual(self.audit["kernelReplay"], "Lean.Kernel.Environment.replay")

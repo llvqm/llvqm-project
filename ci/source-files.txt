@@ -31,6 +31,7 @@ LLVQM/Target/Native.lean
 LLVQM/Target/Parity.lean
 LLVQM/Target/Phase.lean
 LLVQM/Target/Projective.lean
+LLVQM/Target/Standalone.lean
 LLVQM/Target/Transport.lean
 LLVQM/Target/Verify.lean
 Main.lean
@@ -69,6 +70,7 @@ examples/dependent.llq
 examples/family.llq
 examples/feedback.llq
 examples/order.llq
+examples/phase-cost.llq
 examples/phase-family.llq
 examples/physical.qasm
 examples/rotations.llq
@@ -123,6 +125,9 @@ proofs/LLVQMProofs/PiSign.lean
 proofs/LLVQMProofs/Pipeline.lean
 proofs/LLVQMProofs/Placement.lean
 proofs/LLVQMProofs/Projective.lean
+proofs/LLVQMProofs/ProjectiveExpand.lean
+proofs/LLVQMProofs/ProjectiveNative.lean
+proofs/LLVQMProofs/ProjectiveRoute.lean
 proofs/LLVQMProofs/Quantum.lean
 proofs/LLVQMProofs/Quantum/Basic.lean
 proofs/LLVQMProofs/Quantum/Bell.lean
@@ -132,6 +137,7 @@ proofs/LLVQMProofs/Routing.lean
 proofs/LLVQMProofs/Rules.lean
 proofs/LLVQMProofs/Semantics.lean
 proofs/LLVQMProofs/StageOperators.lean
+proofs/LLVQMProofs/Standalone.lean
 proofs/LLVQMProofs/Symbolic.lean
 proofs/LLVQMProofs/Toffoli.lean
 proofs/LLVQMProofs/Transport.lean
