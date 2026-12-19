@@ -57,7 +57,13 @@ the row out and hold the decision pending a replacement paired session.
    The final grade `python3 ci/check_ux.py reduce PATH` also requires fewer
    quantum instructions. A parser error, a different mismatch or no change fails.
 
-A reproducible LLVM reduction for the moderator is:
+For LLVQM the moderator can run
+`bin/llvqm reduce .lake/ux/reduce.ll --mode ux -o .lake/ux`. Each investigation
+uses a fresh `trials.counter` and invokes the same `interesting` grader once per
+trial. Grade the resulting `reduced.ll` separately with
+`python3 ci/check_ux.py reduce PATH`.
+
+A reproducible LLVM reduction for the moderator follows.
 
 ```sh
 llvm-reduce -j 1 --delta-passes=instructions --max-pass-iterations=1 \

@@ -142,7 +142,66 @@ def _sample_rows(path, ir):
             raise ValueError("extra sample rows")
 
 
+def reduce_command(argv):
+    import shlex
+    from llvqm.core import ROOT
+    from llvqm.reduce import MODES, MAX_TRIALS, reduce_circuit
+    p = argparse.ArgumentParser(prog="llvqm reduce", description="Shrink a local diagnostic example.")
+    p.add_argument("input")
+    p.add_argument("--from", dest="fmt")
+    p.add_argument("--entry")
+    p.add_argument("-I", "--include", action="append", default=[])
+    p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
+    p.add_argument("--mode", choices=MODES, default="jit",
+                   help="compare local executors, passes, a gate omission or the shared UX predicate")
+    p.add_argument("--gate", help="gate name for omit mode")
+    p.add_argument("--wire", type=int, help="wire for omit mode")
+    p.add_argument("--passes", default=",".join(PASSES))
+    p.add_argument("--samples")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--max-trials", type=int, default=MAX_TRIALS)
+    p.add_argument("-o", "--output", default="llvqm-investigations")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    if not 1 <= a.max_trials <= MAX_TRIALS:
+        p.error(f"--max-trials must be between 1 and {MAX_TRIALS}")
+    if a.mode == "omit" and (not a.gate or a.wire is None or a.wire < 0):
+        p.error("omit requires --gate and --wire")
+    samples = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
+    data = reduce_circuit(a.input, mode=a.mode, entry=a.entry, fmt=a.fmt, paths=a.include,
+                          bindings=[v.split("=", 1) for v in a.bind], samples=samples, seed=a.seed,
+                          passes=a.passes.split(",") if a.passes else (), gate=a.gate, wire=a.wire,
+                          max_qubits=a.max_qubits, max_trials=a.max_trials, output_dir=a.output)
+    if a.json:
+        print(json.dumps(data, allow_nan=False))
+    else:
+        change = "Reduced" if data["reduced"] else "No smaller reproducer found"
+        stop = "trial limit reached" if data["stop"] == "budget" else "deletion search finished"
+        print(f'{change}  {data["original"][0]} → {data["final"][0]} instructions  '
+              f'{data["trials"]}/{data["limit"]} trials  {stop}')
+        print("Diagnostic QIR only  " + str(Path(data["directory"])/data["file"]))
+        print("Replay  " + shlex.join([str(ROOT/"bin/llvqm"), *data["replay"][1:]]))
+    return 0
+
+
+def reproduce_command(argv):
+    from llvqm.reduce import reproduce
+    p = argparse.ArgumentParser(prog="llvqm reproduce", description="Recheck a reduced QIR investigation.")
+    p.add_argument("manifest", type=Path)
+    p.add_argument("--max-qubits", type=int, default=20)
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    result = reproduce(a.manifest, max_qubits=a.max_qubits)
+    print(json.dumps(result) if a.json else "Reproduced the recorded difference")
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["reduce"]:
+        return reduce_command(sys.argv[2:])
+    if sys.argv[1:2] == ["reproduce"]:
+        return reproduce_command(sys.argv[2:])
     if sys.argv[1:2] == ["debug"]:
         return debug_command(sys.argv[2:])
     if sys.argv[1:2] == ["build"]:
@@ -151,7 +210,7 @@ def main():
         return recheck_command(sys.argv[2:])
     p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm 1.0.0")
-    p.add_argument("command", choices="build verify-build debug compile verify inspect opt run export replay check-isa".split())
+    p.add_argument("command", choices="build verify-build debug reduce reproduce compile verify inspect opt run export replay check-isa".split())
     p.add_argument("input", type=str)
     p.add_argument("--from", dest="src")
     p.add_argument("--to", dest="dst")

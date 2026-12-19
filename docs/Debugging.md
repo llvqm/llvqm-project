@@ -104,3 +104,39 @@ line gives the qubit count, result slot count and shot count. Each subsequent
 line gives a draw count and the draws for one shot, separated by spaces.
 Python callers can use `run_samples(ir, rows, jit=True)` with an iterable of
 draw lists.
+
+## Reduce a reproducer
+
+```sh
+bin/llvqm reduce examples/bell.llq --mode omit --gate cx --wire 1 --samples .25,.75
+```
+
+Here `omit` models a fault by dropping each matching CX that touches wire 1.
+This example deliberately changes the circuit for investigation. The default
+`jit` mode looks for a disagreement between Lean and the local ORC runtime.
+`--mode passes` compares optimization stages with the given `--passes`.
+The optional `ux` mode uses the common fixed [comparison predicate](UX.md).
+A matching baseline is required. A missing draw, a different first discrepancy
+or a parse error cannot establish the original condition.
+
+Provide all bindings at the start. The search uses the concrete numeric QIR
+after binding, with a fixed list of draws and a fixed qubit allocation. It tries
+removing an arm, dropping blocks that become unreachable, and deleting groups
+of instructions followed by individual deletions. After each improvement it
+restarts with the smaller program. It validates references, regenerates QIR,
+checks it with LLVM and replays the parsed candidate. The first different
+observation, changed fields, affected wires and results, and public output
+must reproduce. This greedy search makes no global minimality claim.
+
+`--max-trials` limits the total number of trials including the baseline and
+invalid attempts, up to 128. `--json` reports `stop` as `budget` or `exhausted`
+and reports separately whether the search reduced the example. Size is
+ordered by instruction count, then conditionals, then blocks. Each run saves
+`reduced.ll` and `investigation.json` in a fresh directory under
+`llvqm-investigations/`. Check the saved file with
+`bin/llvqm reproduce PATH/TO/investigation.json`. Reproduction checks the
+sibling file's hash and reevaluates the predicate. It never runs the command
+recorded in the manifest. Python provides `reduce_circuit` and `reproduce`.
+
+These files are for diagnosis only. The search leaves the input, build receipts
+and device files alone. Its deletions have no equivalence guarantee.

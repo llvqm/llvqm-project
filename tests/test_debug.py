@@ -244,3 +244,105 @@ class NativeComparison(unittest.TestCase):
         self.assertTrue(report["matches"])
         self.assertTrue(all("jit" in row for row in report["stages"]))
         self.assertEqual([p["line"] for p in report["stages"][-1]["changes"][0]["originals"]], [6, 7])
+
+
+def reduction_flow():
+    return flow(2, [block([op("h", 1), op("x", 0), op("measure", 0, slot=2)], [2]),
+                    block([op("h", 1)], [-1]), block([op("measure", 1)], test=0, one=1, zero=0)], 1)
+
+
+class Reduction(unittest.TestCase):
+    def test_structure(self):
+        from llvqm.reduce import _candidates, _size
+        ir = reduction_flow()
+        original = json.dumps(ir)
+        candidates = list(_candidates(ir))
+        self.assertTrue(any(_size(c)[1] == 0 for c in candidates))
+        for graph in candidates:
+            self.assertEqual(graph, l.kernel(graph))
+            self.assertLess(_size(graph), _size(ir))
+        self.assertEqual(json.dumps(ir), original)
+
+    def test_reject_other_failures(self):
+        from llvqm.reduce import _minimize
+        ir = flow(2, [block([op("x", 0), op("h", 1), op("y", 1),
+                             op("x", 1), op("measure", 0)], [0])], 1)
+        cases = iter([dict(slot=0), Error("invalid draw 1"), Error("uninitialized result"),
+                      dict(slot=1), None, Error("incompatible target"), None, None])
+
+        def test(candidate):
+            v = next(cases, None)
+            if isinstance(v, Error):
+                raise v
+            return "qir", candidate, v
+
+        _, best, _, attempts, stop = _minimize(ir, test, 128)
+        self.assertEqual(best, ir)
+        self.assertEqual(stop, "exhausted")
+        self.assertEqual({row["verdict"] for row in attempts},
+                         {"reproduced", "absent", "invalid", "different"})
+        with self.assertRaisesRegex(Error, "does not reproduce"):
+            _minimize(ir, lambda c: ("", c, None), 4)
+
+    def test_budget(self):
+        for limit in (True, -1, 0, 129):
+            with self.assertRaises(Error):
+                l.reduce_circuit(reduction_flow(), max_trials=limit)
+
+
+class NativeReduction(unittest.TestCase):
+    def test_ux_and_artifacts(self):
+        from test_ux import ux
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = l.export(ux.reduction_case(), "ll")
+            source = root/"reduce.ll"
+            source.write_bytes(original)
+            product = root/"forte.json"
+            product.write_bytes(b"preserve me")
+            result = launch("reduce", source, "--mode", "ux", "-o", root, "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(result.stdout)
+            self.assertTrue(data["diagnosticOnly"])
+            self.assertEqual((data["original"][0], data["final"][0]), (5, 2))
+            self.assertLessEqual(data["trials"], ux.TRIALS)
+            folder = Path(data["directory"])
+            self.assertEqual(data["trials"], (folder/"trials.counter").stat().st_size)
+            self.assertTrue(ux.grade("reduce", folder/"reduced.ll"))
+            self.assertEqual(launch(*data["replay"][1:]).returncode, 0)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(product.read_bytes(), b"preserve me")
+            (folder/"reduced.ll").write_bytes(original)
+            with self.assertRaisesRegex(Error, "changed investigation"):
+                l.reproduce(folder/"investigation.json")
+
+    def test_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = dict(mode="omit", gate="x", wire=0, samples=[.25, .25], output_dir=tmp)
+            data = l.reduce_circuit(reduction_flow(), **opts)
+            self.assertEqual(data["final"], [3, 0, 1])
+            self.assertIn("different", [a["verdict"] for a in data["attempts"]])
+            self.assertEqual(data["signature"]["expected"]["event"]["draws"], 1)
+            self.assertTrue(l.reproduce(data["replay"][2])["reproduced"])
+            manifest = Path(data["replay"][2])
+            data["signature"]["expected"]["event"]["slot"] = 0
+            manifest.write_text(json.dumps(data))
+            with self.assertRaisesRegex(Error, "no longer reproduced"):
+                l.reproduce(manifest)
+            stop = l.reduce_circuit(reduction_flow(), max_trials=1, **opts)
+            self.assertEqual((stop["trials"], stop["stop"], stop["reduced"]), (1, "budget", False))
+            self.assertNotEqual(stop["directory"], data["directory"])
+
+    def test_minimal_and_missing_draw(self):
+        ir = flow(1, [block([op("x", 0), op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = dict(mode="omit", gate="x", wire=0, output_dir=tmp)
+            minimal = l.reduce_circuit(ir, samples=[.25], **opts)
+            self.assertFalse(minimal["reduced"])
+            self.assertEqual(minimal["stop"], "exhausted")
+            with self.assertRaisesRegex(Error, "missing replay sample"):
+                l.reduce_circuit(ir, samples=[], **opts)
+            with self.assertRaisesRegex(Error, "does not reproduce"):
+                l.reduce_circuit(ir, samples=[.25], mode="passes", output_dir=tmp)
+            with self.assertRaisesRegex(Error, "does not reproduce"):
+                l.reduce_circuit(ir, samples=[.25], mode="jit", output_dir=tmp)
