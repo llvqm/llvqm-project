@@ -10,7 +10,7 @@ variable {n : ℕ}
 
 abbrev Reg (n : ℕ) := Matrix (Basis n) (Basis n) ℂ
 
-def rows (t : Fin n) (i : Basis n) (M : Reg n) : Matrix Bool (Basis n) ℂ :=
+def rows {R : Type} (t : Fin n) (i : Basis n) (M : Matrix (Basis n) (Basis n) R) : Matrix Bool (Basis n) R :=
   M.submatrix (update i t) id
 
 theorem rows_ext (t : Fin n) {M N : Reg n}
@@ -25,8 +25,8 @@ private theorem split_update (t : Fin n) (i : Basis n) (b : Bool) :
   · funext j
     exact update_of_ne j.property _ _
 
-private theorem block_rows (t : Fin n) (i : Basis n)
-    (f : ({j : Fin n // j ≠ t} → Bool) → Mat ℂ) (M : Reg n) :
+private theorem block_rows {R : Type} [CommRing R] (t : Fin n) (i : Basis n)
+    (f : ({j : Fin n // j ≠ t} → Bool) → Mat R) (M : Matrix (Basis n) (Basis n) R) :
     let e := Equiv.funSplitAt t Bool
     rows t i ((blockDiagonal f).submatrix e e * M) =
       f (fun j => i j.val) * rows t i M := by
@@ -46,7 +46,8 @@ theorem rows_one (t : Fin n) (i : Basis n) (v : Mat ℂ) (M : Reg n) :
   rw [dite_eq_left t.isLt, block_rows]
   rfl
 
-theorem rows_control {a t : Fin n} (ha : a ≠ t) (i : Basis n) (v : Mat ℂ) (M : Reg n) :
+theorem rows_control {R : Type} [CommRing R] {a t : Fin n} (ha : a ≠ t) (i : Basis n)
+    (v : Mat R) (M : Matrix (Basis n) (Basis n) R) :
     rows t i (wire n [a] t v * M) = (if i a then v else 1) * rows t i M := by
   unfold wire
   rw [dite_eq_left t.isLt, block_rows]
@@ -73,16 +74,64 @@ theorem rows_turn {a t : Fin n} (ha : a ≠ t) (i : Basis n) (d : Scalars ℂ) (
   ext b j
   simp [rows, turn_mul, update_of_ne ha]
 
-private theorem flip_entry (b : Fin n) (M : Reg n) (i j : Basis n) (control : Bool) :
-    ((if control then x else 1 : Mat ℂ) * rows b i M) (i b) j =
+private theorem flip_entry {R : Type} [CommRing R] (b : Fin n) (M : Matrix (Basis n) (Basis n) R)
+    (i j : Basis n) (control : Bool) :
+    ((if control then x else 1 : Mat R) * rows b i M) (i b) j =
       M (update i b (control != i b)) j := by
   cases control <;> cases h : i b <;> simp [x, twoByTwo, Matrix.mul_apply, rows]
 
-theorem cx_mul {a b : Fin n} (hab : a ≠ b) (M : Reg n) (i j : Basis n) :
-    (wire (R := ℂ) n [a] b x * M) i j = M (update i b (i a != i b)) j := by
+theorem cx_mul {R : Type} [CommRing R] {a b : Fin n} (hab : a ≠ b)
+    (M : Matrix (Basis n) (Basis n) R) (i j : Basis n) :
+    (wire (R := R) n [a] b x * M) i j = M (update i b (i a != i b)) j := by
   have h := congrFun (congrFun (rows_control hab i x M) (i b)) j
   rw [flip_entry] at h
   simpa [rows] using h
+
+private theorem triple (i : Basis n) (a b : Fin n) (ne : a ≠ b) :
+    let j := update i b (i a != i b)
+    let k := update j a (j b != j a)
+    update k b (k a != k b) = i ∘ Equiv.swap a b := by
+  dsimp only
+  funext x
+  by_cases ha : x = a
+  · subst x
+    cases h : i a <;> cases k : i b <;> simp [ne, h, k]
+  by_cases hb : x = b
+  · subst x
+    cases h : i a <;> cases k : i b <;> simp [ne, Ne.symm ne, h]
+  simp [ha, hb, Equiv.swap_apply_of_ne_of_ne ha hb]
+
+theorem swap_entry {R : Type} [CommRing R] (a b : Fin n) (ne : a ≠ b) (i j : Basis n) :
+    (Exact.swap (R := R) n [] a b) i j = if i ∘ Equiv.swap a b = j then 1 else 0 := by
+  rw [Exact.swap]
+  simp only [Matrix.mul_assoc]
+  rw [← Matrix.mul_one (wire n [a.val] b.val (x : Mat R))]
+  simp only [Matrix.mul_assoc]
+  rw [cx_mul ne, Matrix.one_mul, cx_mul ne.symm, cx_mul ne, triple _ _ _ ne, Matrix.one_apply]
+
+theorem swap_comm {R : Type} [CommRing R] (width a b : ℕ) :
+    Exact.swap (R := R) width [] a b = Exact.swap width [] b a := by
+  by_cases eq : a = b
+  · rw [eq]
+  by_cases ha : a < width
+  · by_cases hb : b < width
+    · let i : Fin width := ⟨a,ha⟩
+      let j : Fin width := ⟨b,hb⟩
+      have ne : i ≠ j := fun h => eq (congrArg Fin.val h)
+      ext u v
+      rw [swap_entry i j ne, swap_entry j i ne.symm, Equiv.swap_comm]
+    · have zero : wire (R := R) width [b] a x = 1 := by
+        unfold wire
+        simp [ha,hb]
+        exact blockDiagonal_one
+      simp [Exact.swap, zero, show wire (R := R) width [a] b x = 1 by simp [wire,hb]]
+  · have zero : wire (R := R) width [a] b x = 1 := by
+      unfold wire
+      split
+      · simp [ha]
+        exact blockDiagonal_one
+      · rfl
+    simp [Exact.swap, zero, show wire (R := R) width [b] a x = 1 by simp [wire,ha]]
 
 theorem ccx_mul {a b t : Fin n} (ha : a ≠ t) (hb : b ≠ t) (M : Reg n) (i j : Basis n) :
     (wire (R := ℂ) n [a,b] t x * M) i j = M (update i t ((i a && i b) != i t)) j := by

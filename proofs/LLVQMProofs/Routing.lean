@@ -9,27 +9,10 @@ namespace LLVQM.Routing
 open Quantum IR.Exact IR.Exact.Kingston Matrix Function
 variable {n m : ℕ}
 
-private theorem triple (i : Basis m) (a b : Fin m) (ne : a ≠ b) :
-    let j := update i b (i a != i b)
-    let k := update j a (j b != j a)
-    update k b (k a != k b) = i ∘ Equiv.swap a b := by
-  dsimp only
-  funext x
-  by_cases ha : x = a
-  · subst x
-    cases h : i a <;> cases k : i b <;> simp [ne, h, k]
-  by_cases hb : x = b
-  · subst x
-    cases h : i a <;> cases k : i b <;> simp [ne, Ne.symm ne, h]
-  simp [ha, hb, Equiv.swap_apply_of_ne_of_ne ha hb]
-
 theorem swap_entry (a b : Fin m) (ne : a ≠ b) (i j : Basis m) :
     (Gates.swap m [] a b).val i j = if i ∘ Equiv.swap a b = j then 1 else 0 := by
-  rw [← IR.Exact.swap_spec, IR.Exact.swap]
-  simp only [Matrix.mul_assoc]
-  rw [← Matrix.mul_one (wire m [a.val] b.val (x : Mat ℂ))]
-  simp only [Matrix.mul_assoc]
-  rw [cx_mul ne, Matrix.one_mul, cx_mul ne.symm, cx_mul ne, triple _ _ _ ne, Matrix.one_apply]
+  rw [← IR.Exact.swap_spec]
+  exact IR.Exact.Kingston.swap_entry a b ne i j
 
 private theorem swapped (f : Fin n ↪ Fin m) (a b : Fin m) (i : Basis n) :
     Placement.expand (f.trans (Equiv.swap a b).toEmbedding) i =

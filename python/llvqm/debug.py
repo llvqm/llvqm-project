@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from .build import _input
-from .core import PASSES, Error, digest, kernel, samples_for
+from .core import PASSES, Error, digest, inverse_rule, kernel, samples_for
 
 KINDS = ("gate", "barrier", "measure", "reset", "branch", "jump", "return")
 
@@ -240,23 +240,46 @@ def _locations_after(origins):
             if len(points) == 1 and "line" in points[0]}
 
 
+def _rotations(items, rounds, block, changes):
+    # Lean supplies zero positions after each exact fusion round, including
+    # for symbolic angles. Here we only combine their source locations.
+    for positions in [*rounds, []]:
+        stack = []
+        for op, points, start in items:
+            if (stack and op["name"] == "rz" and stack[-1][0]["name"] == "rz"
+                    and stack[-1][0]["wires"] == op["wires"]):
+                stack[-1][1].extend(points)
+            else:
+                stack.append((op, points, start))
+        removed = set(positions)
+        for j in positions:
+            changes.append(dict(rule="merge-rz", block=block, originals=stack[j][1],
+                                reason="An exact zero Z rotation is the identity.", zero=True))
+        items = [item for j, item in enumerate(stack) if j not in removed]
+    return items
+
+
 def _explain(previous, current, stage, origins):
     """Track exact source indices across nested cancellations and adjacent Rz runs."""
     rules = [stage] if isinstance(stage, str) else stage
     result, changes = {}, []
+    rotations = rules == ["merge-rz"]
+    erased = kernel(previous, "erased") if rotations and previous != current else None
     for i, (before, after) in enumerate(zip(previous["blocks"], current["blocks"], strict=True)):
         stack = []
         for j, op in enumerate(before["ops"]):
-            points = origins[i, j]
-            if stack and op["name"] in rules and stack[-1][0] == op:
-                _, removed, _ = stack.pop()
-                changes.append(dict(rule=op["name"], block=i, originals=removed+points,
-                                    reason="Adjacent identical self-inverse gates cancel."))
-            elif (stack and rules == ["merge-rz"] and op["name"] == "rz"
-                  and stack[-1][0]["name"] == "rz" and stack[-1][0]["wires"] == op["wires"]):
-                stack[-1][1].extend(points)
-            else:
-                stack.append((op, list(points), j))
+            points = list(origins[i, j])
+            if stack and not rotations:
+                prev = stack[-1][0]
+                rule = inverse_rule(prev["name"], prev["wires"], op["name"], op["wires"])
+                if rule in rules:
+                    _, removed, _ = stack.pop()
+                    changes.append(dict(rule=rule, block=i, originals=removed+points,
+                                        reason="Adjacent inverse gates cancel."))
+                    continue
+            stack.append((op, points, j))
+        if erased:
+            stack = _rotations(stack, erased[i], i, changes)
         for j, ((op, points, start), target) in enumerate(zip(stack, after["ops"], strict=True)):
             if op["name"] != target["name"] or op["wires"] != target["wires"]:
                 raise Error("rewrite location does not match the reconstructed instruction")

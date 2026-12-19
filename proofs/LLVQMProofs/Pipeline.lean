@@ -77,7 +77,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
       Native.execute r.candidate.native fuel i path =
         walk {r.candidate.routed.program.flow with params := []} Exact.θ fuel i path) ∧
     Routing.recover r.candidate.routed = r.candidate.expanded.flow ∧
-    (∀ (d : IR.Scalars ℂ) (i : ℕ) (state : Segments ℂ p.flow.qubits),
+    (∀ (d : IR.Scalars ℂ) (_ : IR.HadamardLaw d.h) (i : ℕ) (state : Segments ℂ p.flow.qubits),
       (r.optimized.flow.blocks[i]?.getD {}).ops.foldl (segment d r.optimized.flow.params) state =
         (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) state) ∧
     ∃ env, environment {params := p.flow.params} s.bindings = .ok env ∧
@@ -117,7 +117,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
   refine ⟨f,hf,hq,src,pl,covered,project_sound hv,shape.1,shape.2,?_,native,recover,?_,env,henv,same,?_⟩
   · intro wire hwire
     exact aux wire (shape.2.symm.trans hwire)
-  · exact fun d i state => optimize_preserves_segments p q s.passes hq d i state
+  · exact fun d law i state => optimize_preserves_segments p q s.passes hq d law i state
   · have props := transport
     simp only [Routing.Transport.check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at props
     obtain ⟨⟨⟨width,unique,_⟩,bound⟩,_⟩ := props

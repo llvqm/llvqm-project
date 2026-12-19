@@ -437,9 +437,10 @@
       for (const change of opt.rewrites || []) {
         const row = box("line edit", code(change.rule));
         for (const p of change.originals) row.append(link(locate(p.block,p.instruction)));
-        row.append(span(tr(change.reason, change.rule === "merge-rz" ?
+        row.append(span(tr(change.reason, change.zero ?
+          "回転角が厳密にゼロの Z 回転を除去しました。" : change.rule === "merge-rz" ?
           "同じ量子ビットの隣り合う Z 回転の角度を厳密に加算しました。" :
-          "隣り合う同じ自己逆ゲートを相殺しました。")));
+          "隣り合う逆ゲートの対を相殺しました。")));
         body.append(row);
       }
       body.append(details(tr("Pass history", "変換履歴"), el("pre","raw",JSON.stringify(opt.trace, null, 2))));

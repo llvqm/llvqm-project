@@ -183,6 +183,18 @@ class Differential(unittest.TestCase):
         self.assertEqual(report["first"]["fields"], ["wire"])
         self.assertEqual(report["stages"][0]["lean"]["result"], report["stages"][1]["lean"]["result"])
 
+    def test_inverse_and_zero_origins(self):
+        ops = [op("swap", 0, 1), op("tdg", 0), op("t", 0), op("rz", 0, angles=["pi/3"]),
+               op("rz", 1, angles=["0"]), op("rz", 0, angles=["-pi/3"]), op("swap", 1, 0)]
+        ir = flow(2, [block(ops)], 0)
+        report = Debugger(ir, []).compare()
+        self.assertTrue(report["matches"])
+        edits = [e for stage in report["stages"] for e in stage["changes"]]
+        self.assertEqual([(e["rule"], [p["instruction"] for p in e["originals"]])
+                          for e in edits], [("t", [1, 2]), ("merge-rz", [4]),
+                                            ("merge-rz", [3, 5]), ("swap", [0, 6])])
+        self.assertTrue(all(e.get("zero") for e in edits[1:3]))
+
     def test_origins(self):
         x, cx = op("x", 0), op("cx", 0, 1)
         rz = op("rz", 0, angles=["pi/5"])
