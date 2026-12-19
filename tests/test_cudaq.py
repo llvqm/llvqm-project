@@ -1,6 +1,8 @@
 """Check the optional CUDA-Q source contract without installing an SDK."""
+import importlib.util
 import json
 from pathlib import Path
+from unittest.mock import patch
 import subprocess
 import tempfile
 import unittest
@@ -13,16 +15,35 @@ def circuit(*ops, n=2, output=(), params=()):
     return flow(n, [block(ops, output)], len(output), params=params)
 
 
-def vocabulary():
-    ops = [op(g, 0) for g in "id x y z h s sdg t tdg sx".split()]
-    ops += [op(g, 0, angles=["pi/4"]) for g in "rx ry rz p".split()]
-    ops += [op(g, 0, angles=["pi/4", "-pi/2", "pi"]) for g in ("U", "u3")]
-    ops += [op("gphase", angles=["pi/2"])]
-    ops += [op(g, 0, 1) for g in "cx cy cz ch swap".split()]
-    ops += [op(g, 1, 0, angles=["pi/4"]) for g in "crx cry crz cp".split()]
-    ops += [op("cu", 0, 1, angles=["pi/2", "pi/4", "pi/8", "pi/16"]),
-            op("ccx", 0, 1, 2), op("cswap", 1, 2, 0)]
-    return circuit(*ops, n=3)
+spec = importlib.util.spec_from_file_location("cudaq_check", ROOT/"ci/check_cudaq.py")
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+
+class SimulatorCheck(unittest.TestCase):
+    def test_unavailable_is_separate_from_failure(self):
+        with patch.object(check.shutil, "which", return_value=None):
+            self.assertEqual(check.assess("qpp-cpu")["status"], "unavailable")
+        with patch.object(check.shutil, "which", return_value="/sdk/nvq++"):
+            with patch.object(check, "invoke", side_effect=["test compiler", "qpp-cpu"]):
+                self.assertEqual(check.assess("nvidia")["status"], "unavailable")
+            with patch.object(check, "invoke", side_effect=ValueError("broken compiler")):
+                self.assertEqual(check.assess("qpp-cpu")["status"], "failed")
+
+    def test_complex_reference_and_mutations(self):
+        positive = check.QFT
+        for wrong in ([x.conjugate() for x in positive],
+                      [positive[0], positive[2], positive[1], positive[3]]):
+            self.assertEqual(list(map(abs, wrong)), list(map(abs, positive)))
+            with self.assertRaisesRegex(ValueError, "ordered amplitude"):
+                check.compare(wrong, positive)
+        lines = "amplitude 0 0 0\namplitude 1 1 0\namplitude 2 0 0\namplitude 3 0 0\n"
+        args = (check.basis(2, 1), {"10": "01"})
+        self.assertEqual(check.validate("reversed", lines+"sample 10 01 1024", *args)["maximumError"], 0)
+        for bad in ("sample 10 10 1024", "sample 01 01 1024", "sample 10 01 1023",
+                    "amplitude 0 0 0\nsample 10 01 1024", "amplitude 2 nan 0"):
+            with self.assertRaises(ValueError):
+                check.validate("reversed", lines+bad, *args)
 
 
 class Source(unittest.TestCase):
@@ -72,7 +93,7 @@ class Source(unittest.TestCase):
             l.export(ir, "cudaq", [["a", "pi/2"]])
 
     def test_vocabulary_and_scalars(self):
-        text = l.export(vocabulary(), "cudaq").decode()
+        text = l.export(check.vocabulary(), "cudaq").decode()
         self.assertIn("x<cudaq::ctrl>(q[0], q[1], q[2])", text)
         self.assertIn("ry<cudaq::ctrl>", text)
         self.assertIn("r1(((1.0 / 16.0) * M_PI), q[0]);", text)
