@@ -52,11 +52,55 @@ def rank(rows, objective="two-qubit"):
     return sorted((r for r in rows if eligible(r)), key=score)
 
 
-def _layout(ir, data):
-    """Grow a connected layout around the heaviest logical interactions."""
-    n = ir["qubits"]
+def _embedding(neighbors, links, tie):
+    """Try to realize every interaction on an edge, with a bounded backtrack."""
+    n = len(neighbors)
+    if not any(neighbors) or max(map(len, neighbors)) > max(map(len, links)):
+        return None
+    # Place a chain from a tip. For a branching graph start at a high-degree
+    # vertex, then choose the most constrained unassigned neighbor.
+    todo = set(range(n))
+    order = []
+    while todo:
+        if not order and max(map(len, neighbors)) <= 2:
+            q = min(todo, key=lambda i: (len(neighbors[i]) != 1, i))
+        else:
+            q = max(todo, key=lambda i: (len(neighbors[i].keys() - todo), len(neighbors[i]), -i))
+        order.append((q, neighbors[q].keys() - todo))
+        todo.remove(q)
+    labels = [None] * n
+    taken = set()
+    remaining = max(2048, 32*n)
+
+    def place(depth, frontier):
+        nonlocal remaining
+        if depth == n:
+            return True
+        q, placed = order[depth]
+        choices = frontier if taken else set(range(len(links)))
+        for i in placed:
+            choices = choices & links[labels[i]]
+        need = len(neighbors[q]) - len(placed)
+        for addr in sorted(choices, key=lambda x: tie[x]):
+            if remaining == 0:
+                return False
+            remaining -= 1
+            if len(links[addr] - taken) < need:
+                continue
+            labels[q] = addr
+            taken.add(addr)
+            if place(depth + 1, (frontier | links[addr]) - taken):
+                return True
+            taken.remove(addr)
+        return False
+
+    return labels if place(0, set()) else None
+
+
+def _interaction_graph(ir, data):
     if data["coupling"] == "all-to-all":
-        return list(reversed(range(n)))
+        return None
+    n = ir["qubits"]
     weights = Counter()
     for b in ir["blocks"]:
         for op in b["ops"]:
@@ -68,6 +112,21 @@ def _layout(ir, data):
     neighbors = [Counter() for _ in range(n)]
     for (a, b), w in weights.items():
         neighbors[a][b] = neighbors[b][a] = w
+    return neighbors, links
+
+
+def _layout(ir, data, rng=None, *, graph=None):
+    """Try a direct embedding, then favor the heaviest logical interactions."""
+    n = ir["qubits"]
+    if data["coupling"] == "all-to-all":
+        return list(reversed(range(n))) if rng is None else rng.sample(range(n), n)
+    neighbors, links = graph or _interaction_graph(ir, data)
+    tie = list(range(data["qubits"]))
+    if rng is not None:
+        rng.shuffle(tie)
+    embedded = _embedding(neighbors, links, tie)
+    if embedded is not None:
+        return embedded
     priority = [sum(row.values()) for row in neighbors]
     remaining = set(range(n))
     assigned, taken = {}, set()
@@ -77,7 +136,7 @@ def _layout(ir, data):
 
         def affinity(x):
             weight = sum(w for other, w in neighbors[q].items() if assigned.get(other) in links[x])
-            return weight, len(links[x]-taken), -x
+            return weight, len(links[x]-taken), -tie[x]
 
         addr = max(frontier or set(range(data["qubits"]))-taken, key=affinity)
         assigned[q] = addr
@@ -99,18 +158,19 @@ def proposals(ir, data, budget, seed):
     check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
-    layout = _layout(ir, data)
+    graph = _interaction_graph(ir, data)
+    layout = _layout(ir, data, graph=graph)
     orders = [list(PASSES), ["merge-rz", *PASSES], [*PASSES, *PASSES[:-1]], []]
     seen = set()
 
     def attempts():
         yield first, 0, False, False, False
         yield layout, 0, True, False, False
-        yield first, 1, False, True, False
-        yield first, 0, True, True, True
+        yield layout, 1, False, True, False
+        yield _layout(ir, data, rng, graph=graph), 0, True, True, True
         yield layout, 2, False, True, True
         for _ in range(budget*8):
-            labels = rng.sample(layout, len(layout))
+            labels = _layout(ir, data, rng, graph=graph)
             yield (labels, rng.randrange(len(orders)), bool(rng.getrandbits(1)),
                    bool(rng.getrandbits(1)), bool(rng.getrandbits(1)))
 

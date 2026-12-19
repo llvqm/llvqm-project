@@ -49,9 +49,13 @@ The default budget is six proposals per device, with seed zero. The
 upper bound is 64. The first proposal always uses the default pass
 pipeline, source wire order and primary decomposition. Later proposals
 vary the order of cancellation and rotation passes, native decompositions,
-connected layouts and whether to retain terminal SWAPs. The placement
-heuristic gives frequently interacting logical wires priority. The
-remaining proposals use a seeded order and the report includes every
+connected layouts and whether to retain terminal SWAPs. For sparse coupling graphs the placer
+attempts a connected embedding of the interactions. It follows chains
+from an endpoint and backtracks at dead ends, trying at most
+`max(2048, 32 × logical qubits)` addresses per layout. If the search
+fails, the greedy fallback prioritizes frequently interacting wires.
+Seeded layouts vary the starting address and tie breaks while preserving
+the interaction graph as far as possible. The report records every
 plan that was tried. This is a bounded comparison, with no claim of
 global optimality.
 
