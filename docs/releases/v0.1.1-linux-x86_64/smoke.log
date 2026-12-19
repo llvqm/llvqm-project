@@ -1,0 +1,5 @@
+ce6aa273bd7fe79e37e124d82c0cf181ac0704972c46e9f16f361e6e9ec7a5d3  llvqm-0.1.1-linux-x86_64.tar.gz
+a975829d09e8c4e8d768dbee5ba230c51b1d45dbc177b8bcb89d92947761b429  .lake/build/bin/llvqm
+Relocated CLI, portable examples and Python API passed without Lean or Lake on PATH
+Four examples reproduced using the relocated compiled modules
+Bell JIT, report and three device readbacks passed
