@@ -31,6 +31,12 @@ class Phase(unittest.TestCase):
         self.assertIsNone(wide["allocation"]["wire"])
         self.assertEqual(wide["requiresAuxiliary"], [False])
 
+    def test_sparse_capacity(self):
+        # Only occupied labels should affect the amount of work.
+        for labels, expected in [([0], 1), ([37], 0), ([1, 0, 37, 2], 3)]:
+            result = plan(u3("1/7"), n=len(labels), capacity=10**12, labels=labels)
+            self.assertEqual(result["allocation"]["wire"], expected)
+
     def test_reuse(self):
         case = plan(u3("pi/2"), op("barrier", 0), u3("1/7"), labels=[1])
         self.assertEqual(case["allocation"]["wire"], 0)

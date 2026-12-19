@@ -149,6 +149,19 @@ private theorem need_source {device : Family} {n : ℕ} {xs : List Angle} {ys : 
         · obtain ⟨a,ha,ea⟩ := ih hs rest
           exact ⟨a,List.mem_cons_of_mem _ ha,ea⟩
 
+private theorem firstFree_sound {labels : List ℕ} {start size q : ℕ}
+    (h : firstFree labels start size = some q) : q < start + size ∧ q ∉ labels := by
+  induction size generalizing start with
+  | zero => contradiction
+  | succ size ih =>
+    rw [firstFree] at h
+    split at h
+    · obtain ⟨lt,free⟩ := ih h
+      exact ⟨by omega, free⟩
+    · rename_i unused
+      cases h
+      exact ⟨by omega, by simpa using unused⟩
+
 /-- Selection of an extra wire has a witness in the actual list, never in
 a search bound. The same address is used for every segment. -/
 theorem allocation_sound {device : Family} {labels : List ℕ} {cap q : ℕ}
@@ -170,9 +183,9 @@ theorem allocation_sound {device : Family} {labels : List ℕ} {cap q : ℕ}
         rw [hw] at ok
         cases ok
         cases chosen
-        have notmem := List.find?_some hw
-        simp at notmem
-        exact ⟨List.mem_range.mp (List.mem_of_find?_eq_some hw), notmem, rfl, rfl, need_source hn h⟩
+        have found : q < cap ∧ q ∉ labels := by
+          simpa using firstFree_sound (start := 0) (size := cap) (labels := labels) hw
+        exact ⟨found.1, found.2, rfl, rfl, need_source hn h⟩
     · simp [h] at ok
       cases ok
       contradiction

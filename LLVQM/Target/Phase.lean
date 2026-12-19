@@ -65,8 +65,14 @@ structure Allocation where
   reason : String
   deriving Repr, Lean.ToJson
 
-def free (labels : List Nat) (capacity : Nat) :=
-  (List.range capacity).find? fun i => !labels.contains i
+/-- Stop at the first unoccupied address. The remaining capacity is a
+counter, so even a sparse, very large address space needs no range list. -/
+def firstFree (labels : List Nat) (start : Nat) : Nat → Option Nat
+  | 0 => none
+  | remaining + 1 =>
+    if labels.contains start then firstFree labels (start + 1) remaining else some start
+
+def free (labels : List Nat) (capacity : Nat) := firstFree labels 0 capacity
 
 def allocate (device : Family) (labels : List Nat) (capacity : Nat) (initialZero restored : Bool)
     (amounts : List Angle) : Result Allocation := do

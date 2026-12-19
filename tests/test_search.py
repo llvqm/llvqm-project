@@ -70,6 +70,35 @@ class Ranking(unittest.TestCase):
             with self.assertRaises(Error):
                 search.options(*invalid)
 
+    def test_long_chain_layouts(self):
+        data = profile("kingston")
+        edges = set(map(tuple, data["coupling"]))
+        for n in (30, 60):
+            # The interaction order need not coincide with the labels.
+            chain = list(range(0, n, 2)) + list(range(1, n, 2))
+            pairs = list(zip(chain, chain[1:]))
+            ir = flow(n, [block([op("h", 0)] + [op("cx", a, b) for a, b in pairs])], 0)
+            plans = list(search.proposals(ir, data, 24, 0))
+            self.assertEqual(plans[0]["placement"], list(range(n)))
+            self.assertGreater(len({plan["placement"][0] for plan in plans[1:]}), 1)
+            for plan in plans[1:]:
+                labels = plan["placement"]
+                self.assertEqual(len(set(labels)), n)
+                self.assertTrue(all((labels[a], labels[b]) in edges for a, b in pairs))
+            result = lower(ir, data, labels=plans[1]["placement"], alternate=True)
+            self.assertEqual(metrics(result["program"]["flow"])["two_qubit"], n - 1)
+
+    def test_embedding_backtracks(self):
+        # Following the lowest-valued edge from 0 reaches the dead end 1.
+        edges = [[0, 1], [0, 2], [2, 3], [3, 4]]
+        data = dict(qubits=5, coupling=edges + [pair[::-1] for pair in edges])
+        chain = flow(4, [block([op("cx", i, i+1) for i in range(3)])], 0)
+        self.assertEqual(search._layout(chain, data), [0, 2, 3, 4])
+        triangle = flow(3, [block([op("cz", 0, 1), op("cz", 1, 2), op("cz", 2, 0)])], 0)
+        labels = search._layout(triangle, data)
+        self.assertEqual(len(set(labels)), 3)
+        self.assertGreaterEqual(sum(a in labels and b in labels for a, b in data["coupling"]), 4)
+
     def test_reconstruct_from_original(self):
         ir = flow(2, [block([op("x", 0), op("x", 0), op("cx", 0, 1)])], 0)
         result = lower(ir, "h2", passes=["x"])
