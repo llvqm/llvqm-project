@@ -37,6 +37,38 @@ class Core(unittest.TestCase):
         cls.rot = l.load(EX / "rotations.llq")
         cls.bell = l.load(EX / "bell.llq")
 
+    def test_pass_requirements(self):
+        measure = op("measure", 0)
+        ir = flow(1, [block([op("x", 0), op("x", 0), measure], [0])], 1)
+        ir["coefficients"]["name"] = "bare"
+        self.assertEqual(l.kernel(ir, "passes"), ["x", "cx", "ccx", "z", "cz", "swap", "cswap"])
+        direct = l.optimize(ir)
+        self.assertEqual(direct["blocks"], [block([measure], [0])])
+        self.assertEqual(direct, l.optimize(ir, ["x"]))
+        result, history = l.trace(ir)
+        self.assertEqual(result, direct)
+        self.assertEqual(l.replay(ir, history), direct)
+        self.assertNotIn("h", history[0]["pass"])
+        for name, feature in (("h", "hadamard"), ("ch", "hadamard"), ("merge-rz", "phase"),
+                              ("cy", "phase"), ("t", "phase")):
+            with self.assertRaisesRegex(l.Error, f"pass {name}.*{feature}"):
+                l.optimize(ir, ["x", name])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"c.llqir"
+            src.write_text(json.dumps(ir))
+            cmd = [ROOT/"bin/llvqm", "opt", src]
+            self.assertEqual(json.loads(subprocess.check_output(cmd)), direct)
+            failed = subprocess.run([*cmd, "--passes", "x,h"], capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("hadamard", failed.stderr)
+            self.assertFalse(failed.stdout)
+        ir["blocks"][0]["ops"] = [op("h", 0), op("h", 0), measure]
+        with self.assertRaisesRegex(l.Error, "missing .*hadamard"):
+            l.optimize(ir)
+        ir["coefficients"]["features"] = ["hadamard"]
+        self.assertEqual(l.optimize(ir, ["h"])["blocks"], direct["blocks"])
+        self.assertEqual(l.optimize(ir, ["x"]), ir)
+
     def test_finite_stages(self):
         def source(k, gate, angle):
             return f"""llq 1

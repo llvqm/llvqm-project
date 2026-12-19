@@ -156,13 +156,36 @@ def block (ps passes : List String) (b : Block) : Result Block := do
 
 def registered := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t", "merge-rz"]
 
+/-- Rules for diagonal inverses and Rz fusion use the phase character.
+    The normalized H witness is local to the H and CH rules. -/
+def requirement (name : String) : Option IR.Feature :=
+  if name = "h" ∨ name = "ch" then some .hadamard
+  else if ["y","cy","s","t","merge-rz"].contains name then some .phase
+  else none
+
+def available (m : IR.Program) (name : String) : Bool :=
+  match requirement name with
+  | none => true
+  | some f => m.theory.isNone || decide (m.provides f) ||
+      (f == .phase && decide (m.provides .cyclotomic))
+
 end Optimize
 
-def Checked.optimize (p : Checked) (passes := Optimize.registered) : Result Checked := do
-  if let some x := passes.find? (!Optimize.registered.contains ·) then
-    throw s!"unknown pass {x}"
-  let blocks ← p.flow.blocks.mapM (Optimize.block p.flow.params passes)
-  Flow.validate {p.flow with blocks}
+/-- Explicit requests are checked, including passes with no matching site.
+    An omitted pipeline selects only the rules available in this model. -/
+def Checked.defaultPasses (p : Checked) : List String :=
+  match p.flow.coefficients.model with
+  | .ok m => Optimize.registered.filter (Optimize.available m)
+  | .error _ => []
+
+def Checked.optimize (p : Checked) (passes := p.defaultPasses) : Result Checked :=
+  match passes.find? (!p.defaultPasses.contains ·) with
+  | some x => .error (if Optimize.registered.contains x then
+      s!"pass {x}: missing coefficient law {((Optimize.requirement x).map IR.Feature.name).getD x}"
+    else s!"unknown pass {x}")
+  | none => do
+    let blocks ← p.flow.blocks.mapM (Optimize.block p.flow.params passes)
+    Flow.validate {p.flow with blocks}
 
 section
 variable {σ : Type} (step : σ → Op → σ) (passes : List String)
@@ -190,8 +213,8 @@ end
 
 namespace Optimize
 variable {σ : Type} (eval : σ → Op → σ) (ps : List String)
-variable (undo : ∀ (passes : List String) (x y : Op), cancellable passes x y = true →
-  ∀ s, eval (eval s x) y = s)
+def Cancels (names : List String) : Prop :=
+  ∀ x y, cancellable names x y = true → ∀ s, eval (eval s x) y = s
 variable (join : ∀ (x y z : Op), Joined ps x y z → ∀ s, eval (eval s x) y = eval s z)
 
 include join in
@@ -222,13 +245,13 @@ theorem merge_preserves (ops stack result : List Op)
         · cases h
           simp only [List.reverse_cons, List.foldl_append, List.foldl_cons, List.foldl_nil]
 
-include undo in
-theorem flush_preserves (pending : List String) (ops : List Op) (s : σ) :
+theorem flush_preserves (pending : List String) (undo : Cancels eval pending)
+    (ops : List Op) (s : σ) :
     (flush pending ops).foldl eval s = ops.foldl eval s := by
   unfold flush
   split
   · rfl
-  · exact simplify_preserves eval pending (undo pending) ops s
+  · exact simplify_preserves eval pending undo ops s
 
 variable (identity : ∀ (x : Op), zeroRz ps x = true → ∀ s, eval s x = s)
 
@@ -242,8 +265,9 @@ theorem drop_preserves (ops : List Op) (s : σ) :
     · simp [h, identity op h, ih]
     · simp [h, ih]
 
-include undo join identity in
-theorem settle_preserves (pending : List String) (fuel : Nat) (ops result : List Op)
+include join identity in
+theorem settle_preserves (pending : List String) (undo : Cancels eval pending)
+    (fuel : Nat) (ops result : List Op)
     (ok : settle ps pending fuel ops = .ok result) (s : σ) :
     result.foldl eval s = ops.foldl eval s := by
   induction fuel generalizing ops with
@@ -257,31 +281,41 @@ theorem settle_preserves (pending : List String) (fuel : Nat) (ops result : List
       simp only [bind, Except.bind, pure, Except.pure] at ok
       have eq : (st.reverse.filter (!zeroRz ps ·)).foldl eval s = ops.foldl eval s := by
         rw [drop_preserves eval ps identity, merge_preserves eval ps join _ _ _ h,
-            flush_preserves eval undo]
+            flush_preserves eval pending undo]
         rfl
       split at ok
       · exact (ih _ ok).trans eq
       · cases ok; exact eq
 
-include undo join identity in
+include join identity in
 theorem pipeline_preserves (passes pending : List String) (ops result : List Op)
+    (undo : ∀ names, names ⊆ passes ++ pending → Cancels eval names)
     (ok : pipeline ps passes pending ops = .ok result) (s : σ) :
-    result.foldl eval s = (flush pending ops).foldl eval s := by
-  have same (a b : List String) (xs : List Op) :
-      (flush a xs).foldl eval s = (flush b xs).foldl eval s := by
-    rw [flush_preserves eval undo, flush_preserves eval undo]
+    result.foldl eval s = ops.foldl eval s := by
   induction passes generalizing pending ops with
-  | nil => cases ok; rfl
+  | nil =>
+    cases ok
+    exact flush_preserves eval pending (undo pending (by simp)) ops s
   | cons pass rest ih =>
+    have sub : pending ⊆ (pass :: rest) ++ pending :=
+      fun _ hx => List.mem_append.mpr (.inr hx)
     rw [pipeline] at ok
     split at ok
     · cases h : settle ps pending (ops.length+1) ops with
       | error e => rw [h] at ok; contradiction
       | ok st =>
         rw [h] at ok
-        rw [ih [] st ok, flush_preserves eval undo, flush_preserves eval undo]
-        exact settle_preserves eval ps undo join identity _ _ _ _ h s
-    · exact (ih _ _ ok).trans (same _ _ _)
+        have smaller : rest ++ [] ⊆ (pass :: rest) ++ pending := by
+          simp only [List.append_nil]
+          exact fun _ hx => List.mem_append.mpr (.inl (List.mem_cons_of_mem _ hx))
+        rw [ih [] st (fun names hn => undo names (List.Subset.trans hn smaller)) ok]
+        exact settle_preserves eval ps join identity pending (undo pending sub) _ _ _ h s
+    · have same : rest ++ (pass :: pending) ⊆ (pass :: rest) ++ pending := by
+        intro x hx
+        simp only [List.mem_append, List.mem_cons] at hx ⊢
+        exact hx.elim (fun h => .inl (.inr h)) (fun h => h.elim
+          (fun e => .inl (.inl e)) (fun e => .inr e))
+      exact ih _ _ (fun names hn => undo names (List.Subset.trans hn same)) ok
 
 /-- Reusable correspondence for computations over blocks, including empty flows. -/
 theorem array_mapM_spec {α β : Type} (f : α → Result β) (xs : Array α) (ys : Array β)
@@ -314,6 +348,15 @@ theorem array_mapM_spec {α β : Type} (f : α → Result β) (xs : Array α) (y
         cases i with
         | zero => simp only [List.getElem?_cons_zero, Option.mapM, hx]; rfl
         | succ i => exact pointwise i
+
+theorem selected (p q : Checked) (passes : List String)
+    (ok : p.optimize passes = .ok q) : passes ⊆ p.defaultPasses := by
+  unfold Checked.optimize at ok
+  split at ok
+  · contradiction
+  rename_i h
+  intro x hx
+  simpa using List.find?_eq_none.mp h x hx
 
 theorem successful (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) :

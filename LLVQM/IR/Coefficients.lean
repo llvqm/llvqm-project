@@ -13,6 +13,12 @@ inductive Feature where
   | hadamard | phase | cyclotomic | half
   deriving Repr, DecidableEq, Inhabited
 
+def Feature.name : Feature → String
+  | .hadamard => "hadamard"
+  | .phase => "phase"
+  | .cyclotomic => "cyclotomic"
+  | .half => "half"
+
 structure Call where
   gate : Gate
   args : List Angle

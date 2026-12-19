@@ -140,6 +140,13 @@
   ["LLVQM.IR.FiniteStage.map_weight", "b3deef2436586e1da3278bdd9a1e66a04aac300909c69061d7585b28d4872507"],
   ["LLVQM.IR.FiniteStage.family", "1bc50e6a932fee1b5d6c46bc2e6f2f85c3584120ba277c009b4fad86ce7c0d4b"],
   ["LLVQM.IR.FiniteStage.realizations", "e21e94a858b89e9362411b153d1dbd699e9dfc6adcdbf9908b7bbbf22559e5f5"],
+  ["LLVQM.Optimize.selected", "7d48b325d45f3ecf2eec2080a36581a4f5138e684db4e925a912c833605d7966"],
+  ["LLVQM.Dynamic.inverse_using", "cde140eec9bddb07d91e774e03108f7cf2154ae0bf1a9eedbacddfc2190e1458"],
+  ["LLVQM.Dynamic.selected_laws", "14eddaa9d049b30ffe3f995c73d04f8fb7f2c769022ace6faf07b3d0242871e4"],
+  ["LLVQM.Dynamic.optimize_using", "7fc775af3e7d3ef8602ed7727881b1dc8907a06db6e8709166c11d8371da3d78"],
+  ["LLVQM.Dynamic.optimize_declared", "1566f6467e6e950a4a1417cb6adee0f5cbfb10e4a71ff699403beaea24e4deb6"],
+  ["LLVQM.IR.Rule.cancelH_sound", "98efee4663aea6826ff68b1fc39f06ec6d8114014cdbd1b1320ddf2905a331c1"],
+  ["LLVQM.IR.Rule.without_normalization", "0513e595d2def2fc2fa403bcb859cb031166adb674d04a1002f7ec4ec10cd7b6"],
   ["LLVQM.Dynamic.inverse_product", "5ac8f8f0e58f46575dccef6858f29e5d812ee2c18bd69e90b69137a53767ed7e"],
   ["LLVQM.IR.Rule.collectedRz", "6c8c73e5ea48e0bebfe4fa38f9e8cebd916e519a63ba5d43e0b29d2c453578a1"]
 ]

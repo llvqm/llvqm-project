@@ -39,7 +39,7 @@ private def preflight (source file : String) : IO Unit := do
 private structure Request where
   action : String
   flow : Flow
-  passes : List String := Optimize.registered
+  passes : Option (List String) := none
   samples : List Float := []
   shots : Option (Array (Array Float)) := none
   bindings : IR.Bindings := []
@@ -95,7 +95,7 @@ private def kernel (input : String) : LLVQM.Result String := do
     let s : Target.Check.Proposal := {
       placement, graph, hints, device, revision
       bindings := r.bindings
-      passes := if r.action == "native" then [] else r.passes
+      passes := if r.action == "native" then [] else r.passes.getD p.defaultPasses
       alternate := r.alternate.getD false
       initialZero := r.initialZero.getD false }
     return (← Target.Check.rebuild p s).json.compress
@@ -127,7 +127,8 @@ private def kernel (input : String) : LLVQM.Result String := do
     let positions ← p.flow.blocks.mapM fun b =>
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
     return (toJson positions).compress
-  | "opt" => return (← p.optimize r.passes).render
+  | "passes" => return (toJson p.defaultPasses).compress
+  | "opt" => return (← p.optimize (r.passes.getD p.defaultPasses)).render
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render
