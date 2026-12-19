@@ -44,8 +44,15 @@ def Output.program (r : Output) : Program :=
   | .h2 image => image.program
   | _ => r.candidate.native.program
 
+/-- Validate the original angle obligations even when optimization can
+    eliminate the only occurrence of a bound parameter. -/
+def checkSource (p : Checked) (bindings : Bindings) : Result Unit := do
+  let env ← environment {params := p.flow.params} bindings
+  p.flow.checkStage (some env)
+
 def rebuild (p : Checked) (s : Proposal) : Result Output := do
   let f ← Phase.family s.device
+  checkSource p s.bindings
   let q ← p.optimize s.passes
   let r ← Native.compile q s.bindings (backend s.alternate f) s.device s.revision
     s.placement s.graph s.initialZero s.hints
@@ -62,6 +69,11 @@ def Output.json (r : Output) : Lean.Json :=
   let base := (r.candidate.json.setObjVal! "program" (Lean.toJson r.program)).setObjVal!
     "optimized" (Lean.toJson r.optimized.flow)
   let base := base.setObjVal! "theorem" (Lean.toJson theoremName)
+  let base := base.setObjVal! "realization" (Lean.Json.mkObj [
+    ("coefficients",Lean.toJson r.optimized.flow.coefficients),
+    ("target",.str "complex"),
+    ("stage",Lean.toJson (r.optimized.flow.coefficients.stage?.toOption.join)),
+    ("term",.str "LLVQM.Target.Check.rebuild_segments")])
   match r.view with
   | .kingston => base
   | .forte t => base.setObjVal! "terminal" (Lean.toJson t)

@@ -139,7 +139,13 @@ run_cmd do
     ``IR.FiniteStage.family, ``IR.FiniteStage.realizations,
     ``Optimize.selected, ``Dynamic.inverse_using, ``Dynamic.selected_laws,
     ``Dynamic.optimize_using, ``Dynamic.optimize_declared,
-    ``IR.Rule.cancelH_sound, ``IR.Rule.without_normalization]
+    ``IR.Rule.cancelH_sound, ``IR.Rule.without_normalization,
+    ``Dynamic.push_exact, ``Dynamic.mapSegments_fold, ``Dynamic.map_D, ``Dynamic.optimize_D,
+    ``Dynamic.natural, ``Dynamic.scalar_match, ``Dynamic.mapSegments_injective, ``Dynamic.map_injective,
+    ``Dynamic.finite_optimize, ``Dynamic.realize_D, ``Dynamic.finite_natural,
+    ``PhaseFamily.rewrites, ``PhaseFamily.rewrites₂, ``PhaseFamily.stage_gates,
+    ``PhaseFamily.all_routes, ``PhaseFamily.checked_routes, ``PhaseFamily.both_signs,
+    ``Target.Check.rebuilt, ``Target.Check.rebuild_segments, ``Target.Check.rebuild_finite]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let pipeline := ``Target.Check.rebuild_sound
   unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do

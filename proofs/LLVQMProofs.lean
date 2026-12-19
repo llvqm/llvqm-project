@@ -12,6 +12,8 @@ import LLVQMProofs.FiniteStage
 import LLVQMProofs.PhaseFamily
 import LLVQMProofs.FiniteField
 import LLVQMProofs.StageOperators
+import LLVQMProofs.Naturality
+import LLVQMProofs.PhaseRoutes
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization
 import LLVQMProofs.FlowSemantics

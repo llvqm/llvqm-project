@@ -3,6 +3,7 @@ import LLVQMProofs.H2
 import LLVQMProofs.Emission
 import LLVQMProofs.Forte
 import LLVQMProofs.Optimization
+import LLVQMProofs.Naturality
 import LLVQMProofs.Transport
 
 /-! Compose optimization, binding, lowering and device projection for
@@ -148,6 +149,37 @@ theorem program_sound {c : Native.Candidate} {v : View} {f : Phase.Family} (q : 
         ((Native.readWalk_standard (family := .h2) (by decide)
           (Native.dataFlow c.native.program) rfl fuel i path).symm.trans (emitted _ _ _))
 
+theorem rebuilt {p : Checked} {s : Proposal} {r : Output} (ok : rebuild p s = .ok r) :
+    checkSource p s.bindings = .ok () ∧ p.optimize s.passes = .ok r.optimized := by
+  unfold rebuild at ok
+  obtain ⟨_,_,h⟩ := Exact.bind_ok ok
+  obtain ⟨⟨⟩,checked,h⟩ := Exact.bind_ok h
+  obtain ⟨_,pass,h⟩ := Exact.bind_ok h
+  obtain ⟨_,_,h⟩ := Exact.bind_ok h
+  split at h
+  case isFalse => contradiction
+  obtain ⟨_,_,rfl'⟩ := Exact.bind_ok h
+  cases rfl'
+  exact ⟨checked,pass⟩
+
+/-- The algebraic clause refers to the actual result and requires no
+    physical interpretation of the coefficient ring. -/
+theorem rebuild_segments {R : Type} [CommRing R] [StarRing R]
+    {p : Checked} {s : Proposal} {r : Output} (ok : rebuild p s = .ok r)
+    (d : IR.Scalars R) (law : PassLaws d s.passes) (i : ℕ) (state : Segments R p.flow.qubits) :
+    (r.optimized.flow.blocks[i]?.getD {}).ops.foldl (segment d r.optimized.flow.params) state =
+      (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) state :=
+  optimize_using p r.optimized s.passes (rebuilt ok).2 d law i state
+
+theorem rebuild_finite {R S : Type} [CommRing R] [StarRing R] [CommRing S] [StarRing S]
+    {k : ℕ} {p : Checked} {s t : Proposal} {r u : Output} (ok : rebuild p s = .ok r)
+    (other : rebuild p t = .ok u) (θ : String → ℝ) (g : Gates (FiniteStage.A k) p.flow.qubits)
+    (src : Covered θ g p) (left : Covered θ g r.optimized) (right : Covered θ g u.optimized)
+    (m : FiniteStage.Model k R) (f : FiniteStage.Morphism R S) :
+    (D (realize m g) r.optimized).map f.map = D (realize (f.comp m) g) p ∧
+    D (realize (f.comp m) g) p = D (realize (f.comp m) g) u.optimized :=
+  finite_natural p _ _ _ _ (rebuilt ok).2 (rebuilt other).2 θ g src left right m f
+
 /-- The certificate ties the published view, phase condition, emitted
 operator products and decoded execution to one concrete reconstruction. -/
 theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
@@ -184,8 +216,10 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
           List.Forall₂ Routing.Transport.Matches
             (walk p.flow (OpenQASM.Kingston.assignment env) fuel i path)
             (executeProgram r fuel i (Routing.Transport.embed entry path)) := by
+  have alg := rebuild_segments (R:=ℂ) ok
   unfold rebuild at ok
   obtain ⟨f,hf,h⟩ := Exact.bind_ok ok
+  obtain ⟨⟨⟩,_,h⟩ := Exact.bind_ok h
   obtain ⟨q,hq,h⟩ := Exact.bind_ok h
   obtain ⟨c,hc,h⟩ := Exact.bind_ok h
   split at h
@@ -214,7 +248,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
     ?_,native,recover,?_,env,henv,same,?_⟩
   · intro wire hwire
     exact aux wire (shape.2.symm.trans hwire)
-  · exact fun d law i state => optimize_preserves_segments p q s.passes hq d law i state
+  · exact fun d law i state => alg d (fun _ _ _ => law.norm) i state
   · have props := transport
     simp only [Routing.Transport.check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at props
     obtain ⟨⟨⟨width,unique,_⟩,bound⟩,_⟩ := props

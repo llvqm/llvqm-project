@@ -43,6 +43,41 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | LLVM | LLVQM imports a subset of QIR with constant resource handles and runs regenerated code through ORC. Tests check that branches and recorded outputs retain the value read before a result address is overwritten. They also check that the importer rejects reads before the first measurement. `test_qir_shared_successors` counts comparisons at a shared return block. `test_qir_reject_changed_successors` checks that verification catches swapped branches and changed gates. The legacy `bell.ll` and `feedback.ll` examples ran successfully. |
 | Pass ordering and rule discovery | The Gymnasium environment supports seeded runs. The corpus tools count adjacent instruction pairs and record input hashes and instruction changes for replay. Small seeded runs were tested. A user-supplied rule still needs an operator proof after structural validation. |
 
+## Exact optimization under change of coefficients
+
+[`Dynamic.D`](../proofs/LLVQMProofs/Naturality.lean) reads each block of
+`Checked.flow` at its actual index. It stores the logical width, public
+registers, parameters and block count. Each row carries the predicate,
+successors, output slots, the product since the last fence and the
+earlier products paired with their measurement, reset or barrier in
+reverse traversal order. Transport changes only matrix entries.
+
+`Dynamic.optimize_using` asks for the selected rules' hypotheses.
+`Dynamic.optimize_declared` obtains those hypotheses from a satisfying
+assignment of a named theory. `Dynamic.natural` relates two successful
+pipelines, possibly with different pass lists, to the original operators.
+`Dynamic.finite_natural` treats finite stages separately. It requires
+the actual calls in the input and both outputs to lift to the stage.
+Faithfulness of the complex embedding reflects equality back to the
+stage, then a star-preserving ring homomorphism transports it. This
+requires no character on all rational angles in the finite field.
+
+[`PhaseRoutes`](../proofs/LLVQMProofs/PhaseRoutes.lean) evaluates two
+optimizer invocations on a checked 4-wire flow in the Lean kernel. Both
+remove an X pair from 38 gates, retaining 36 gates, four measurements
+and their public order. The first observed operator is −I in ℂ and
+F₄₉. The corresponding operator on N wires is ζ₈ᴺ I, including N = 0.
+
+[`Target.Check.rebuild_segments`](../proofs/LLVQMProofs/Pipeline.lean)
+factors the algebraic clause of `rebuild_sound` over an arbitrary
+commutative ring with involution. `rebuild_finite` uses the actual
+`optimized` results of two successful reconstructions. Each checks
+the bound source angles before eliminating operations. The device
+record retains the original coefficient declaration, optional stage,
+complex realization and theorem name. Native gate decomposition uses
+the complex model. The file readback checks, typed statement audit
+and probability claims below have their own assumptions.
+
 ## Kingston proof scope
 
 The [Kingston pass](../LLVQM/Target.lean) binds symbolic angles and decomposes gates into typed instructions before rendering them as IR. On success, the following results hold in Lean's standard complex model.
