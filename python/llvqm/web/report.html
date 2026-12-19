@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{SCRIPT_HASH}}'; style-src 'sha256-{{STYLE_HASH}}'; base-uri 'none'; form-action 'none'">
+<title>LLVQM · Circuit report</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<a href="#devices" class="skip" data-ja="機種の判定へ">Skip to devices</a>
+<header>
+  <div class="frame bar">
+    <div class="brand">
+      <svg width="34" height="30" viewBox="0 0 34 30" aria-hidden="true">
+        <path d="M0 6H17V24H34M0 24H8M26 6H34" fill="none" stroke="#91f5e0" stroke-width="2"/>
+        <circle cx="17" cy="6" r="4" fill="#91f5e0"/>
+        <circle cx="17" cy="24" r="5" fill="#112a3b" stroke="#91f5e0" stroke-width="2"/>
+        <path d="M14 24H20M17 21V27" stroke="#91f5e0" stroke-width="1.5"/>
+      </svg>LLVQM
+    </div>
+    <nav>
+      <a href="#devices" data-ja="機種">Devices</a>
+      <a href="#circuit" data-ja="測定経路">Circuit</a>
+      <a href="#analysis" data-ja="性能分析">Analysis</a>
+    </nav>
+    <button id="language" lang="ja" type="button">日本語</button>
+  </div>
+</header>
+<main class="frame">
+  <noscript>This self-contained circuit report requires JavaScript. No network access is needed.</noscript>
+  <div id="summary"></div>
+  <section id="devices" aria-labelledby="devicesTitle">
+    <h2 id="devicesTitle" data-ja="機種ごとの判定">Device checks</h2>
+    <div class="panel">
+      <div id="targets" class="targets"></div>
+      <div id="device"></div>
+      <div class="scope" data-ja="全分岐を対象に、固定した機種情報で検査しています。実機への送信は行いません。">Device decisions use the full circuit and pinned profiles. No hardware submission.</div>
+    </div>
+  </section>
+  <section id="circuit" aria-labelledby="circuitTitle">
+    <div class="row section-top">
+      <h2 id="circuitTitle" data-ja="回路と測定経路">Circuit &amp; measurements</h2>
+      <div id="paths" class="choices"></div>
+    </div>
+    <div class="panel circuit">
+      <div id="trajectory"></div>
+      <aside id="source" tabindex="-1" aria-live="polite"></aside>
+    </div>
+    <div id="execution"></div>
+  </section>
+  <section id="analysis" aria-labelledby="analysisTitle">
+    <h2 id="analysisTitle" data-ja="最適化と処理負荷">Optimization &amp; performance</h2>
+    <div id="performance" class="panel"></div>
+  </section>
+  <footer>LLVQM <span>·</span> <span data-ja="オフライン回路レポート">Offline circuit report</span></footer>
+  <div id="announce" class="sr" role="status"></div>
+</main>
+<script type="application/json" id="build-data">{{DATA}}</script>
+<script>{{JS}}</script>
+</body>
+</html>

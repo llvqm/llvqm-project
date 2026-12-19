@@ -7,6 +7,34 @@ from llvqm import load, run, export, trace, replay
 from llvqm.core import PASSES, run_samples, run_shots
 
 
+def _path_samples(text):
+    values = [] if not text else list(map(float, text.split(",")))
+    if any(not 0 <= v < 1 for v in values):
+        raise argparse.ArgumentTypeError("samples must be in [0,1)")
+    return values
+
+
+def report_command(argv):
+    from llvqm.artifacts import strict_json
+    from llvqm.report import write_report
+    p = argparse.ArgumentParser(prog="llvqm report",
+                                description="Explore saved verdicts and replay paths in offline HTML.")
+    p.add_argument("manifest", type=Path, help="JSON from llvqm build --json")
+    p.add_argument("-o", "--output", type=Path, required=True)
+    p.add_argument("--debug", dest="records", action="append", type=Path, default=[],
+                   help="JSON from llvqm debug --json (repeatable)")
+    p.add_argument("--path-samples", action="append", type=_path_samples, default=[],
+                   help="replay extra draws for this report (repeatable)")
+    p.add_argument("--max-qubits", type=int, default=20)
+    a = p.parse_args(argv)
+    if a.output.resolve() in {x.resolve() for x in [a.manifest, *a.records]}:
+        p.error("cannot overwrite an input record")
+    result = strict_json(a.manifest.read_bytes())
+    records = [strict_json(path.read_bytes()) for path in a.records]
+    print(write_report(result, a.output, records, paths=a.path_samples, max_qubits=a.max_qubits))
+    return result["status"]
+
+
 def build_command(argv):
     from llvqm.build import build, describe, devices
     from llvqm.search import DEFAULT_BUDGET, MAX_BUDGET, OBJECTIVES
@@ -18,6 +46,9 @@ def build_command(argv):
     p.add_argument("--entry")
     p.add_argument("-I", "--include", action="append", default=[])
     p.add_argument("-o", "--output", default="llvqm-build", help="parent of the new run directory")
+    p.add_argument("--report", type=Path, help="write a self-contained HTML report")
+    p.add_argument("--path-samples", action="append", type=_path_samples, default=[],
+                   help="replay additional paths for --report (repeatable)")
     p.add_argument("--target", action="append", help="kingston, forte, h2 or all (default)")
     p.add_argument("--bind", action="append", default=[], metavar="NAME=ANGLE")
     p.add_argument("--objective", choices=list(OBJECTIVES), default="two-qubit")
@@ -34,6 +65,8 @@ def build_command(argv):
         draws = None if a.samples is None else ([] if not a.samples else list(map(float, a.samples.split(","))))
     except ValueError as exc:
         p.error(str(exc))
+    if a.path_samples and a.report is None:
+        p.error("--path-samples requires --report")
     if draws is not None and any(not 0 <= v < 1 for v in draws):
         p.error("samples must be in [0,1)")
     if not 1 <= a.budget <= MAX_BUDGET or a.seed < 0 or a.max_qubits < 0:
@@ -43,7 +76,8 @@ def build_command(argv):
         p.error("expected --bind NAME=ANGLE")
     result = build(a.input, targets=names, output_dir=a.output, entry=a.entry, fmt=a.fmt,
                    paths=a.include, bindings=pairs, objective=a.objective, budget=a.budget,
-                   seed=a.seed, simulate=a.simulate, samples=draws, jit=a.jit, max_qubits=a.max_qubits)
+                   seed=a.seed, simulate=a.simulate, samples=draws, jit=a.jit, max_qubits=a.max_qubits,
+                   report=a.report, report_paths=a.path_samples)
     print(json.dumps(result, allow_nan=False) if a.json else describe(result))
     return result["status"]
 
@@ -198,6 +232,8 @@ def reproduce_command(argv):
 
 
 def main():
+    if sys.argv[1:2] == ["report"]:
+        return report_command(sys.argv[2:])
     if sys.argv[1:2] == ["reduce"]:
         return reduce_command(sys.argv[2:])
     if sys.argv[1:2] == ["reproduce"]:
@@ -210,7 +246,7 @@ def main():
         return recheck_command(sys.argv[2:])
     p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm 1.0.0")
-    p.add_argument("command", choices="build verify-build debug reduce reproduce compile verify inspect opt run export replay check-isa".split())
+    p.add_argument("command", choices="build report verify-build debug reduce reproduce compile verify inspect opt run export replay check-isa".split())
     p.add_argument("input", type=str)
     p.add_argument("--from", dest="src")
     p.add_argument("--to", dest="dst")
