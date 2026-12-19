@@ -18,7 +18,7 @@ The [candidate record](../docs/releases/v0.1.0-candidate.json) captures the two 
 
 ### Reproduce the technical checks
 
-Use the checkout containing this assessment, Python 3.12 and the [full dependencies](../README.md#compile-for-three-devices). Use a matching LLVM and Clang and set `LLVM_BIN` as described there. From the checkout root, run the following in a fresh shell. If you already have a trusted candidate archive, skip the first packaging command and verify its SHA-256 against the candidate record before extraction.
+For the original source decision, use the `v0.1.0` checkout, Python 3.12 and the [full dependencies](../README.md#compile-for-three-devices). Use a matching LLVM and Clang and set `LLVM_BIN` as described there. From the checkout root, run the following in a fresh shell. If you already have a trusted candidate archive, skip the first packaging command and verify its SHA-256 against the candidate record before extraction.
 
 ```sh
 python3.12 ci/package.py
@@ -46,4 +46,35 @@ LLVQM_ROOT="$SUITE_ROOT" "$python" evaluation/decision.py "$archive" "$evidence"
 
 The assessment checks source bytes and digests, the recorded CI snapshot, local test counts, permitted axioms and the audited theorem. It reads the saved build and HTML for both examples, checks the receipts, reconstructs each winning proposal and reads the six physical files again. It supports moving an entire evidence directory. It reads the retained Actions results offline. Inspect the linked jobs to confirm their provenance. Hashes require a trusted reference.
 
-The current candidate should return `pass` with exit 0. The [comparison protocol in the archived documentation](../docs/UX.md) remains available as a separate experiment. Its results do not enter the release decision.
+The exact v0.1.0 candidate should return `pass` with exit 0. The [comparison protocol in the archived documentation](../docs/UX.md) remains available as a separate experiment. Its results do not enter the release decision.
+
+## Linux x86_64
+
+The supplementary executable has a separate decision. From the checkout
+containing [linux_decision.py](linux_decision.py), put the two named downloads
+from [v0.1.0](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0)
+under `dist/` and run
+
+```sh
+python3.12 evaluation/linux_decision.py \
+  dist/llvqm-0.1.0-linux-x86_64.tar.gz dist/llvqm-0.1.0.tar.gz
+```
+
+This offline assessment can run on a different host architecture. It compares
+both archive hashes and the source inventory with the release records. It then
+checks the ELF architecture, file set, modes, digests, source correspondence,
+retained test logs and the agent’s Linux decision. It never executes the binary.
+The original [Linux record](../docs/releases/v0.1.0-linux-x86_64-candidate.json)
+uses an external inventory. The [review](../docs/releases/v0.1.0-linux-x86_64-review.json)
+belongs only to that archive. See [the historical checks](../docs/releases/v0.1.0-linux-x86_64/README.md).
+
+For a new release, follow the [Linux build instructions](../docs/Verification.md#check-a-linux-x86_64-bundle)
+with `--adapters`. Keep the new candidate file
+`v<VERSION>-linux-x86_64-candidate.json` in `docs/releases/` and the corresponding
+`smoke.log` in `docs/releases/v<VERSION>-linux-x86_64/`. Review the source record
+separately. Ask one AI agent to review the exact Linux archive, its SHA-256,
+source identity, startup instructions, notices and checks. Save its actual
+five-field decision as `docs/releases/v<VERSION>-linux-x86_64-review.json`.
+The same exit codes apply. A changed archive stays on hold until its matching
+records exist. CI exercises these checks with newly built files and requires
+a stale approval to stay on hold. The assessment does not publish assets.

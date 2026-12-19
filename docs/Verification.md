@@ -77,7 +77,7 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
-| `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate |
+| `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
 [Audit.lean](../proofs/Audit.lean) checks 95 results. It allows only `propext`, `Classical.choice` and `Quot.sound` as axioms. It loads external dependencies into a separate environment, then uses `Lean.Kernel.Environment.replay` (the kernel check used by `leanchecker`) on the imported LLVQM and LLVQMProofs declarations. Each audited theorem must be absent before replay and present afterwards. The kernel skips unsafe and partial definitions. External dependencies remain trusted.
 
@@ -107,6 +107,43 @@ python3.12 -m venv .venv
 The last command runs `ci/check.sh all`, builds Bell via the CLI and the ordered `10` case via Python, compares HTML with build JSON and rechecks all six device files. It verifies the extracted sources against the archive before and after the run. Each run writes a fresh directory with the transcript, reports, manifests, files and, on success, `candidate.json`. That record binds the archive and inventory hashes to the version, platform, tools, suite counts, proof declarations, profile hashes, input identifiers, file hashes and readback hashes. Keep the original archive and evidence together.
 
 These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [developer comparison](UX.md) is on hold pending a replacement method. Assess usability independently of the engineering checks. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
+
+## Check a Linux x86_64 bundle
+
+On x86_64 Ubuntu 24.04 install the [build dependencies](../README.md#compile-for-three-devices)
+and GNU binutils. From a clean checkout with a matching source archive, run
+
+```sh
+archive="$PWD/dist/llvqm-0.1.0.tar.gz"
+commit="$(git rev-parse HEAD)"
+out="$(mktemp -d)"
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --output "$out" --adapters
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.0-linux-x86_64.tar.gz"
+```
+
+The [recipe](../ci/linux_bundle.py) compares the source with the checkout,
+extracts it into a fresh directory, runs Lake, generates four portable
+examples and collects the compiled modules, runtime, launcher, adapters,
+[notices](../ci/linux/NOTICE.md) and examples. The release archive contains
+`BUNDLE.json` with its source commit, source archive and inventory digests,
+recipe path and digest, and a SHA-256 for each payload file. The launcher
+avoids writing bytecode caches in a bundle. The archive and its external
+checksum are separate from the smoke log and candidate record.
+
+The build unpacks the bundle into a new location. It tests a symlinked CLI,
+three portable circuits and the Python API without Lean or Lake on PATH.
+It also uses Lean to regenerate all four examples from the relocated modules.
+`--adapters` adds Bell JIT execution, an HTML report and readback of the three
+device files. CI uses this option. The separate `--check` command compares
+the archive, file modes, architecture, inventory and source hashes without
+executing the binary. Verify the whole archive against an independent
+release record as well. Native toolchain output can vary between builds.
+
+The original [v0.1.0 download](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0)
+predates the embedded inventory and the new notices. Its exact bytes use
+the [retained external record](https://github.com/llvqm/llvqm-project/blob/main/docs/releases/v0.1.0-linux-x86_64-candidate.json)
+and a [separate assessment](https://github.com/llvqm/llvqm-project/blob/main/evaluation/README.md#linux-x86_64).
+Each changed archive needs a fresh review. The recipe and CI do not publish anything.
 
 ## Scope and limitations
 

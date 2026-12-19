@@ -2,7 +2,7 @@
 
 LLVQM 0.1.0 compiles Lean quantum circuits for three offline device profiles. Inspect the constraints, compare placements and replay measurement paths from a CLI, Python, or a self-contained English and Japanese HTML report.
 
-The [v0.1.0 release](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0) includes a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. Keep the hidden `.lake` directory when moving it.
+The [v0.1.0 release](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0) includes a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. [Build and verify a new bundle](docs/Verification.md#check-a-linux-x86_64-bundle) from its matching source archive. Keep the hidden `.lake` directory when moving it.
 
 ## Compile for three devices
 

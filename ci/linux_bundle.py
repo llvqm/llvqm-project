@@ -151,7 +151,7 @@ def smoke(archive, work, adapters):
         (tools/name).symlink_to(shutil.which(name))
     (tools/"llvqm").symlink_to(root/"bin/llvqm")
     (tools/"python3").symlink_to(sys.executable)
-    clean = dict(PATH=str(tools), HOME=str(work), PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+    clean = dict(PATH=str(tools), HOME=str(work), PYTHONNOUSERSITE="1")
 
     def run(*args, cwd=root, env=clean):
         return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
@@ -161,7 +161,8 @@ def smoke(archive, work, adapters):
                                   ("adaptive", ".25,.75,.25,.75", "111")]:
         require(run("llvqm", "run", f"examples/{case}.llqir", "--samples", draws) == expected,
                 f"incorrect portable {case} result")
-    require(run("python3", "-S", "-c", "import llvqm; print(llvqm.__version__)",
+    require(not any((root/"python").rglob("__pycache__")), "portable CLI created bytecode caches")
+    require(run("python3", "-B", "-S", "-c", "import llvqm; print(llvqm.__version__)",
                 env=dict(clean, PYTHONPATH=str(root/"python"))) == package.VERSION, "portable API failed")
     log = ["Relocated CLI, portable examples and Python API passed without Lean or Lake on PATH"]
     env = environment()
@@ -187,6 +188,12 @@ def build(source, commit, output, adapters=False):
     source_hash = package.check(source)
     inventory, sources = index(source)
     manifest = identity(commit, source_hash, inventory, sources)
+    if (package.BASE/".git").exists():
+        # Do not label a dirty checkout with an unrelated commit.
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=package.BASE, text=True).strip()
+        require(commit == head, "the specified commit differs from HEAD")
+        subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", head, "--", *sources],
+                       cwd=package.BASE, check=True)
     output.mkdir(parents=True, exist_ok=True)
     dest = output/NAME
     checksum = output/(NAME + ".sha256")
@@ -227,6 +234,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.check:
+            require(not args.adapters, "--adapters is available with --output")
             package.check(args.source)
             files = inspect(args.check, args.source, args.commit)
             print("Linux bundle checked", len(files), package.sha(args.check.read_bytes()))

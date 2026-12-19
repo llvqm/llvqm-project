@@ -1,0 +1,24 @@
+set -euo pipefail
+cd /release/build
+echo '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  lean-4.36.0-linux.tar.zst' | sha256sum --check
+cd /release/assets
+echo '4880f047379a1b2d7d12ac2fc928fa65c467e1ae18636348ba9b3640410da324  llvqm-0.1.0.tar.gz' | sha256sum --check
+mkdir -p /opt/toolchain /work
+tar --zstd -xf /release/build/lean-4.36.0-linux.tar.zst -C /opt/toolchain --strip-components=1
+export PATH=/opt/toolchain/bin:$PATH
+export LEAN_NUM_THREADS=5
+lean --version
+lake --version
+python3.12 --version
+llvm-as-18 --version | head -3
+tar xzf /release/assets/llvqm-0.1.0.tar.gz -C /work
+cd /work/llvqm-0.1.0
+python3.12 ci/package.py --check /release/assets/llvqm-0.1.0.tar.gz
+lake build 2>&1 | tee /release/build/lake-build.log
+file .lake/build/bin/llvqm
+ldd .lake/build/bin/llvqm
+ls -lh .lake/build/bin/llvqm
+LLVQM_PYTHON=python3.12 bin/llvqm --version
+LLVQM_PYTHON=python3.12 bin/llvqm run examples/bell.llq --samples .25,.25
+lake test 2>&1 | tee /release/build/lake-test.log
+bash /release/build/package-linux.sh
