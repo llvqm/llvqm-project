@@ -1,14 +1,52 @@
 # LLVQM
 
-LLVQM compiles quantum circuits written in Lean into a finite set of operations and branches. At runtime, measurement results determine which branch to take.
+LLVQM 0.1.0 compiles Lean quantum circuits for three offline device profiles. Inspect the constraints, compare placements and replay measurement paths from a CLI, Python, or a self-contained English and Japanese HTML report.
 
-The new `.llq` format is a Lean DSL. Each file starts with `llq 1`. The compiler no longer accepts the line-oriented syntax of legacy LLQ versions 1, 2, and 3.
+## Compile for three devices
+
+Use Lean 4.36.0 with Lake, Python 3.12 and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `python3.12-venv`, `build-essential`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
+
+```sh
+elan toolchain install "$(cat lean-toolchain)"
+lake build
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt \
+  -r python/requirements-h2.txt -r python/requirements-metrics.txt
+.venv/bin/python -m pip check
+export LLVM_BIN=/usr/lib/llvm-18/bin
+bin/llvqm --version
+bin/llvqm build examples/bell.llq --target all --jit --samples .25,.25 \
+  --report bell.html --json > bell.json
+bin/llvqm verify-build bell.json
+```
+
+The Bell example returns `11` on these draws. Open `bell.html` offline to inspect each candidate, the chosen route, measurements and validation results. Keep `bell.json` next to the run directory named in it. Each invocation uses a fresh directory under `llvqm-build/`.
+
+| Profile | Accepted file | Constraint examples |
+| --- | --- | --- |
+| IBM Kingston | `kingston.qasm` | Physical OpenQASM 3, directed CZ coupling, restricted feedback |
+| IonQ Forte | `forte.json` | Native gates in turns, implicit final readout |
+| Quantinuum H2-1 | `h2.bc` | Adaptive QIR 2.0, LLVM and Quantinuum checks |
+
+A build keeps each successful file. A violation gives exit 1 even if another device passed. Invalid CLI arguments give 2, and an unverified result with no definite failure gives 3. Only a fully successful run gives 0. The [pinned profiles](profiles/README.md) describe offline checks. No job is submitted, and live calibration, availability and hardware acceptance remain unknown.
+
+For the [Python API](docs/Build.md), run `PYTHONPATH=python .venv/bin/python` from the same directory.
+
+```python
+import llvqm
+
+result = llvqm.build("examples/order.llq", targets="all", samples=[.25, .25],
+                     jit=True, report="order.html")
+assert result["status"] == 0
+assert result["execution"]["original"]["bits"] == [True, False]
+assert llvqm.recheck_build(result)["rechecked"] == 3
+```
+
+Use [the debugger](docs/Debugging.md) to stop before a measurement, step back, compare the first differing event or shrink a reproducer. The [report walkthrough](docs/Reports.md) follows three different paths through one circuit. See [costs and search](docs/Metrics.md) for the worst-path two-qubit objective and [verification](docs/Verification.md) for proof and numerical boundaries.
 
 ## Build and run your first circuit
 
-Use Lean 4.36.0 and Lake. The root Lake project has no external package dependencies. [GitHub Actions](.github/workflows/check.yml) runs all five suites on Ubuntu 24.04 with Python 3.12.
-
-Run these commands from the repository root.
+The root Lake project has no external package dependencies. With Python 3.12 on the path, these local commands work without the device adapters. The `.llq` format is a Lean DSL. Each file starts with `llq 1`. See [migration](docs/Guide.md#migration-to-010) for older input and package versions.
 
 ```sh
 lake build
@@ -84,7 +122,7 @@ Install the Python adapters to import OpenQASM, work with QPY and Gymnasium, and
 The commands below use the IR file created in the previous section.
 
 ```sh
-python3.12 -m venv .venv
+test -d .venv || python3.12 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt
 bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.ll
 bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.qasm
@@ -103,23 +141,21 @@ The [typed linking example](examples/Linked.lean) combines two circuits with the
 
 ## Verify and package the project
 
+With the dependencies above installed, run the full suite or select `core`, `proofs`, `python`, `interop` or `native`. Only the separate project in `proofs/` depends on mathlib. The combined run also tests all three device formats against a fresh Lean proof audit.
+
 ```sh
-ci/check.sh core
-ci/check.sh python
-ci/check.sh interop
-ci/check.sh native
 (cd proofs && lake exe cache get)
-ci/check.sh proofs
-python3 ci/package.py /tmp/llvqm-1.0.0.tar.gz
+ci/check.sh all
+.venv/bin/python ci/package.py
+.venv/bin/python ci/package.py --check
 ```
 
-Once the dependencies are available, `ci/check.sh all` runs all five suites. Only the separate project in `proofs/` depends on mathlib.
+This produces `dist/llvqm-0.1.0.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. The [developer comparison](docs/UX.md) is on hold pending a replacement method. Publication requires a separate decision.
 
-The source archive includes the code, dependency manifests, examples, and tests. After extraction, run `lake build` in the project directory and install the adapters you need.
-
-- [Language, IR, CLI, and API guide](docs/Guide.md)
-- [Implementation stages, feature coverage, and verification results](docs/Verification.md)
+- [Language, IR, CLI and API guide](docs/Guide.md)
+- [Per-file verification and rounding](docs/Artifacts.md)
 - [Lean proof modules](proofs/LLVQMProofs.lean)
+- [CI workflow](.github/workflows/check.yml)
 
 ## License
 

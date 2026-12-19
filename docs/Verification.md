@@ -52,29 +52,53 @@ The [Kingston pass](../LLVQM/Target.lean) binds symbolic angles and decomposes g
 
 The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends at the validated output IR. The Python OpenQASM writer, external hardware scheduling, and floating-point execution remain outside its scope.
 
-## Continuous integration and local verification
+## From input to physical program
 
-The [GitHub Actions workflow](../.github/workflows/check.yml) runs the core, proofs, Python, interoperability, and native suites on Ubuntu 24.04 with Python 3.12. The native job installs Clang and LLVM 18 and sets `LLVM_BIN=/usr/lib/llvm-18/bin`. [All five jobs passed on main at ff6697d](https://github.com/llvqm/llvqm-project/actions/runs/50236861403).
+Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`. A [clean auxiliary wire](Phase.md) requires a necessity witness and returns to zero.
 
-### Local baseline
+The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
 
-The full `ci/check.sh all` run used macOS arm64, Lean 4.36.0, Python 3.12, LLVM 23, Qiskit 2.6.3, and Aer 0.18.4. The root Lake project has no external packages.
+## Continuous integration
 
-A second run used the source archive extracted into a separate directory. Both the LLVQM core and the proofs were rebuilt there. The run reused the Python environment and the external dependency cache in `proofs/.lake/packages`.
+[GitHub Actions](../.github/workflows/check.yml) runs six jobs on Ubuntu 24.04 with Python 3.12. The native and combined jobs select LLVM 18 and Clang 18. The root build uses Lean 4.36.0 and has no Lake dependencies. The proof project pins mathlib separately.
 
-| Check | Result |
+| Job | What must pass |
 | --- | --- |
-| Lean core build and `lake test` | Passed |
-| Proof project build | Passed |
-| Axiom dependencies of 22 selected results | Limited to `propext`, `Classical.choice`, and `Quot.sound` |
-| Python core | 19 tests passed |
-| OpenQASM, Qiskit, and the optimization environment | 24 tests passed |
-| QIR and native execution | 18 tests passed |
-| Typed linking and qJIT | The large-angle regression passed and the linking example returned `#v[true, true, false]` |
+| `core` | Lean build, `lake test` and empty root dependency list |
+| `proofs` | Proof build, registered rule checks and axiom audit |
+| `python` | Core API, search, debugger, reports, UX thresholds and packaging |
+| `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
+| `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
+| `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate |
+
+The audit currently checks 84 results. Only `propext`, `Classical.choice` and `Quot.sound` are allowed as axioms. The tests match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
+
+## Verify an extracted candidate
+
+From the source checkout, first install the [toolchain](../README.md#compile-for-three-devices) and set `LLVM_BIN`. The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
+
+```sh
+python3.12 ci/package.py
+archive="$PWD/dist/llvqm-0.1.0.tar.gz"
+python3.12 ci/package.py --check "$archive"
+dest="$(mktemp -d)"
+tar -xzf "$archive" -C "$dest"
+cd "$dest/llvqm-0.1.0"
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt \
+  -r python/requirements-h2.txt -r python/requirements-metrics.txt
+.venv/bin/python -m pip check
+(cd proofs && lake exe cache get)
+.venv/bin/python ci/check_candidate.py "$archive" --output "$dest/checks"
+```
+
+The last command runs `ci/check.sh all`, builds Bell via the CLI and the ordered `10` case via Python, compares HTML with build JSON and rechecks all six device files. It verifies the extracted sources against the archive before and after the run. Each run writes a fresh directory with the transcript, reports, manifests, files and, on success, `candidate.json`. That record binds the archive and inventory hashes to the version, platform, tools, suite counts, proof declarations, profile hashes, input identifiers, file hashes and readback hashes. Keep the original archive and evidence together.
+
+These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [developer comparison](UX.md) is on hold pending a replacement method. Assess usability independently of the engineering checks. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
 
 ## Scope and limitations
 
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
 - **Formal guarantees.** The proofs apply to the definitions in Lean. They do not establish end-to-end correctness for external parsers, file conversion, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
-- **Distribution.** The distribution is a source archive. The separate archive test reused cached dependencies. Linux binary distributions remain untested.
+- **Distribution.** The distribution is a source archive. External dependencies and toolchains are installed separately. No Linux binary archive is supplied.

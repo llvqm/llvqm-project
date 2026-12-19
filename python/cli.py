@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from llvqm import load, run, export, trace, replay
+from llvqm import __version__, load, run, export, trace, replay
 from llvqm.core import PASSES, run_samples, run_shots
 
 
@@ -232,6 +232,41 @@ def reproduce_command(argv):
 
 
 def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(f"""LLVQM {__version__} · Compile, check and replay quantum circuits
+
+Usage
+  llvqm COMMAND INPUT [options]
+  llvqm COMMAND --help
+  llvqm --version
+
+Device files
+  build         Check, optimize and write files for kingston, forte, h2 or all
+  verify-build  Read back the selected files from a build manifest
+  report        Explore a saved build and measurement paths in offline HTML
+  check-isa     Check a physical circuit against an instruction set
+
+Debugging
+  debug         Step through a sampled path or compare optimization and JIT
+  reduce        Shrink a reproducible difference in a separate directory
+  reproduce     Check the saved symptom against the reduced circuit
+
+Circuit tools
+  compile       Write portable llvqm.ir/1
+  verify        Validate a circuit or check constraints with --target
+  inspect       Show gate counts and depth
+  opt           Optimize a circuit and optionally save a trace
+  replay        Reapply a saved optimization trace
+  run           Simulate or use the local LLVM JIT
+  export        Write Lean source, QIR, OpenQASM, QPY or IR
+
+Try from the source root
+  bin/llvqm run examples/bell.llq --samples .25,.25
+  bin/llvqm build examples/bell.llq --target all --report bell.html --json > bell.json
+  bin/llvqm verify-build bell.json
+
+Device checks use offline profiles. See docs/Build.md for dependencies and exit codes.""")
+        return 0
     if sys.argv[1:2] == ["report"]:
         return report_command(sys.argv[2:])
     if sys.argv[1:2] == ["reduce"]:
@@ -245,7 +280,7 @@ def main():
     if sys.argv[1:2] == ["verify-build"]:
         return recheck_command(sys.argv[2:])
     p = argparse.ArgumentParser(prog="llvqm", description="Compile, check and execute Lean quantum circuits.")
-    p.add_argument("--version", action="version", version="llvqm 1.0.0")
+    p.add_argument("--version", action="version", version="llvqm " + __version__)
     p.add_argument("command", choices="build report verify-build debug reduce reproduce compile verify inspect opt run export replay check-isa".split())
     p.add_argument("input", type=str)
     p.add_argument("--from", dest="src")
