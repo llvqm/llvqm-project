@@ -38,6 +38,14 @@ bin/llvqm
 ci/check.sh
 ci/check_candidate.py
 ci/check_ux.py
+ci/linux/NOTICE.md
+ci/linux/README.md
+ci/linux/libuv/LICENSE
+ci/linux/libuv/LICENSE-extra
+ci/linux/libuv/inet-license.txt
+ci/linux/libuv/tree-license.txt
+ci/linux/mimalloc/LICENSE
+ci/linux_bundle.py
 ci/package.py
 ci/source-files.txt
 docs/Artifacts.md

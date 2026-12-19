@@ -1,0 +1,240 @@
+"""Build and check the supplementary Linux x86_64 archive from exact source bytes."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+import package
+
+ROOT = package.ROOT + "-linux-x86_64"
+NAME = ROOT + ".tar.gz"
+MANIFEST = "BUNDLE.json"
+RECIPE = "ci/linux_bundle.py"
+KERNEL = ".lake/build/bin/llvqm"
+EXECUTABLES = {KERNEL, "bin/llvqm"}
+EXAMPLES = ("bell", "order", "adaptive", "choose")
+NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-license.txt",
+           "libuv/inet-license.txt", "mimalloc/LICENSE")
+LEAN_LICENSES = ("LICENSE", "LICENSES")
+REFERENCE = f"v{package.VERSION}-linux-x86_64-candidate.json"
+SMOKE_LOG = "smoke.log"
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def index(source):
+    """Read the manifest of a source archive checked against a trusted reference."""
+    with tarfile.open(source, "r:gz") as tar:
+        raw = tar.extractfile(package.ROOT + "/" + package.MANIFEST).read()
+    data = json.loads(raw)
+    require(data["schema"] == "llvqm.source/1" and data["version"] == package.VERSION,
+            "unexpected source identity")
+    return package.sha(raw), data["files"]
+
+
+def payload_paths(sources):
+    copied = {path for path in sources if path.split("/")[0] in
+              {"bin", "python", "examples", "profiles", "native"} or path in
+              {"LICENSE", "NOTICE", "lean-toolchain", "lakefile.toml", "ci/check_ux.py", "tests/ux/paths.json"}}
+    modules = {".lake/build/lib/lean/" + path[:-5] + suffix for path in sources
+               if path.endswith(".lean") and (path == "LLVQM.lean" or path.startswith("LLVQM/"))
+               for suffix in (".olean", ".ilean")}
+    require(all(package.allowed(p) for p in copied) and "bin/llvqm" in copied and modules,
+            "invalid source inventory for Linux")
+    return copied, modules
+
+
+def identity(commit, source_hash, inventory, sources):
+    require(re.fullmatch(r"[0-9a-f]{40}", commit), "expected a full Git commit")
+    return dict(schema="llvqm.linux/1", version=package.VERSION, platform="linux-x86_64",
+                commit=commit, sourceArchive=source_hash, sourceInventory=inventory,
+                recipe=RECIPE, recipeHash=sources[RECIPE])
+
+
+def inspect(archive, source, commit, *, historical=False):
+    """Check every path, byte digest, executable mode and source link without executing the payload."""
+    inventory, sources = index(source)
+    copied, modules = payload_paths(sources)
+    expected = copied | modules | {KERNEL, "README.md"}
+    expected.update(f"examples/{case}.llqir" for case in EXAMPLES)
+    expected.update("third-party/lean/" + path for path in LEAN_LICENSES)
+    if not historical:
+        expected.update("third-party/" + path for path in NOTICES)
+        expected.add(MANIFEST)
+    files = {}
+    record = None
+    with tarfile.open(archive, "r:gz") as tar:
+        for member in tar:
+            name = member.name.removeprefix(ROOT + "/")
+            if historical and member.isdir() and (member.name == ROOT or (
+                    member.name == ROOT + "/" + name and any(p.startswith(name + "/") for p in expected))):
+                continue
+            require(member.name == ROOT + "/" + name and name in expected and name not in files
+                    and member.isfile() and member.size > 0
+                    and member.mode == (0o755 if name in EXECUTABLES else 0o644),
+                    f"unexpected bundle member or mode: {member.name}")
+            data = tar.extractfile(member).read()
+            if name == KERNEL:
+                require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\x00",
+                        "expected a little-endian x86_64 ELF executable")
+            if name == MANIFEST:
+                record = json.loads(data)
+            files[name] = package.sha(data)
+    require(files.keys() == expected, f"missing bundle members: {sorted(expected - files.keys())}")
+    for path in copied:
+        require(files[path] == sources[path], f"source differs: {path}")
+    if not historical:
+        for path in NOTICES:
+            require(files["third-party/" + path] == sources["ci/linux/" + path],
+                    f"notice differs: {path}")
+        manifest = identity(commit, package.sha(source.read_bytes()), inventory, sources)
+        manifest["files"] = {k: v for k, v in files.items() if k != MANIFEST}
+        require(record == manifest, "Linux inventory, commit, recipe or source digest differs")
+    return files
+
+
+def environment():
+    env = dict(os.environ, LLVQM_PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
+    for key in ("LLVQM_ROOT", "LLVQM_OVERRIDE", "LEAN_PATH", "PYTHONPATH"):
+        env.pop(key, None)
+    return env
+
+
+def assemble(root, work, manifest, sources):
+    env = environment()
+    subprocess.run(["lake", "build"], cwd=root, env=env, check=True)
+    subprocess.run(["lake", "test"], cwd=root, env=env, check=True)
+    prefix = Path(subprocess.check_output(["lean", "--print-prefix"], cwd=root, env=env, text=True).strip())
+    copied, modules = payload_paths(sources)
+    files = {path: (root/path).read_bytes() for path in copied | modules}
+    for path in LEAN_LICENSES:
+        files["third-party/lean/" + path] = (prefix/path).read_bytes()
+    for path in NOTICES:
+        files["third-party/" + path] = (root/"ci/linux"/path).read_bytes()
+    lean = (root/"lean-toolchain").read_text().strip().split(":v")[-1]
+    files["README.md"] = ((root/"ci/linux/README.md").read_text().replace("@LEAN@", lean)
+                          .replace("@VERSION@", package.VERSION).replace("@SOURCE@", manifest["sourceArchive"])
+                          .replace("@COMMIT@", manifest["commit"]).encode())
+    subprocess.run(["strip", "--strip-debug", "-o", work/"llvqm", root/KERNEL], check=True)
+    files[KERNEL] = (work/"llvqm").read_bytes()
+    for case in EXAMPLES:
+        path = work/(case + ".llqir")
+        subprocess.run(["bin/llvqm", "export", f"examples/{case}.llq", "-o", path],
+                       cwd=root, env=env, check=True)
+        files["examples/" + path.name] = path.read_bytes()
+    manifest = dict(manifest, files={k: package.sha(v) for k, v in files.items()})
+    files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+    return files
+
+
+def smoke(archive, work, adapters):
+    """Exercise an unpacked archive in a new location, first without Lean or Lake on PATH."""
+    location = work/"new location"
+    with tarfile.open(archive, "r:gz") as tar:
+        tar.extractall(location, filter="data")
+    root = location/ROOT
+    tools = work/"tools"
+    tools.mkdir()
+    for name in ("dirname", "readlink"):
+        (tools/name).symlink_to(shutil.which(name))
+    (tools/"llvqm").symlink_to(root/"bin/llvqm")
+    (tools/"python3").symlink_to(sys.executable)
+    clean = dict(PATH=str(tools), HOME=str(work), PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+
+    def run(*args, cwd=root, env=clean):
+        return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
+
+    require(run("llvqm", "--version", cwd=work) == "llvqm " + package.VERSION, "relocated CLI failed")
+    for case, draws, expected in [("bell", ".25,.25", "11"), ("order", ".25,.25", "10"),
+                                  ("adaptive", ".25,.75,.25,.75", "111")]:
+        require(run("llvqm", "run", f"examples/{case}.llqir", "--samples", draws) == expected,
+                f"incorrect portable {case} result")
+    require(run("python3", "-S", "-c", "import llvqm; print(llvqm.__version__)",
+                env=dict(clean, PYTHONPATH=str(root/"python"))) == package.VERSION, "portable API failed")
+    log = ["Relocated CLI, portable examples and Python API passed without Lean or Lake on PATH"]
+    env = environment()
+    for case in EXAMPLES:
+        path = work/("recompiled-" + case + ".llqir")
+        run("bin/llvqm", "export", f"examples/{case}.llq", "-o", path, env=env)
+        require(path.read_bytes() == (root/f"examples/{case}.llqir").read_bytes(), f"{case} IR differs")
+    log.append("Four examples reproduced using the relocated compiled modules")
+    if adapters:
+        report = run("bin/llvqm", "build", "examples/bell.llqir", "--target", "all", "--budget", "2",
+                     "--jit", "--samples", ".25,.25", "--report", "bell.html", "--json", env=env)
+        (root/"bell.json").write_text(report)
+        result = json.loads(run("bin/llvqm", "verify-build", "bell.json", "--json", env=env))
+        require(result["status"] == 0 and result["rechecked"] == 3 and (root/"bell.html").is_file(),
+                "incomplete adapter smoke test")
+        log.append("Bell JIT, report and three device readbacks passed")
+    return log
+
+
+def build(source, commit, output, adapters=False):
+    require(platform.system() == "Linux" and platform.machine() == "x86_64", "build on Linux x86_64")
+    require(source.name == package.NAME, "unexpected source archive name")
+    source_hash = package.check(source)
+    inventory, sources = index(source)
+    manifest = identity(commit, source_hash, inventory, sources)
+    output.mkdir(parents=True, exist_ok=True)
+    dest = output/NAME
+    checksum = output/(NAME + ".sha256")
+    require(not any((output/p).exists() for p in (NAME, checksum.name, REFERENCE, SMOKE_LOG)),
+            "use a fresh output directory")
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        work = Path(tmp)
+        with tarfile.open(source, "r:gz") as tar:
+            tar.extractall(work, filter="data")
+        staged = work/NAME
+        package.write_payload(staged, ROOT, assemble(work/package.ROOT, work, manifest, sources), EXECUTABLES)
+        files = inspect(staged, source, commit)
+        log = smoke(staged, work, adapters)
+        require(package.check(source) == source_hash, "source changed during build")
+        digest = package.sha(staged.read_bytes())
+        line = digest + "  " + NAME
+        (work/checksum.name).write_text(line + "\n")
+        log = [line, files[KERNEL] + "  " + KERNEL, *log]
+        (work/SMOKE_LOG).write_text("\n".join(log) + "\n")
+        record = dict(schema="llvqm.linux-reference/1", version=package.VERSION, layout="embedded",
+                      archive=digest, commit=commit, sourceArchive=source_hash, sourceInventory=inventory,
+                      files=files, logs={SMOKE_LOG: package.sha((work/SMOKE_LOG).read_bytes())})
+        (work/REFERENCE).write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
+        for path in (NAME, checksum.name, SMOKE_LOG, REFERENCE):
+            (work/path).replace(output/path)
+    print(*log, sep="\n")
+    print(f"Verified {len(files)} files including {MANIFEST} from {source_hash}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="matching LLVQM source distribution")
+    parser.add_argument("--commit", required=True, help="full source commit")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path, help="build, verify and smoke-test in this directory")
+    mode.add_argument("--check", type=Path, help="check a bundle without running its executable")
+    parser.add_argument("--adapters", action="store_true", help="also run the three-device JIT smoke test")
+    args = parser.parse_args()
+    try:
+        if args.check:
+            package.check(args.source)
+            files = inspect(args.check, args.source, args.commit)
+            print("Linux bundle checked", len(files), package.sha(args.check.read_bytes()))
+        else:
+            build(args.source.resolve(), args.commit, args.output.resolve(), args.adapters)
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

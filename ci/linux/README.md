@@ -1,0 +1,78 @@
+# LLVQM @VERSION@ for Linux x86_64
+
+## Run a circuit
+
+Extract the archive and run the following from its top-level directory on a
+glibc-based x86_64 Linux system with Python 3.12 available as `python3`.
+The native executable is prebuilt. The portable circuit examples only need
+the Python standard library for these commands.
+
+```sh
+bin/llvqm --version
+bin/llvqm run examples/bell.llqir --samples .25,.25
+bin/llvqm run examples/adaptive.llqir --samples .25,.75,.25,.75
+```
+
+Expect `llvqm @VERSION@`, `11` and `111`. To use another Python path, set
+`LLVQM_PYTHON` to the absolute path of a Python 3.12 executable. Keep the
+whole directory together, including the hidden `.lake` directory. To run
+the CLI elsewhere, add `$PWD/bin` to `PATH` or symlink `bin/llvqm`.
+
+## Compile Lean circuit source
+
+For trusted `.llq` files, put Lean @LEAN@ on `PATH`. If you have elan,
+install the pinned toolchain once. LLVQM's own modules are already built.
+
+```sh
+elan toolchain install "$(cat lean-toolchain)"
+bin/llvqm run examples/bell.llq --samples .25,.25
+```
+
+Lean source and entry expressions can run code. Use only trusted inputs.
+
+## Compile and verify offline device files
+
+On Ubuntu 24.04 install `python3.12-venv`, `build-essential`, `clang-18` and
+`llvm-18`. Install the adapters in a local virtual environment.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt \
+  -r python/requirements-h2.txt -r python/requirements-metrics.txt
+.venv/bin/python -m pip check
+export LLVM_BIN=/usr/lib/llvm-18/bin
+bin/llvqm build examples/bell.llqir --target all --jit --samples .25,.25 \
+  --report bell.html --json > bell.json
+bin/llvqm verify-build bell.json
+```
+
+Expect three rechecked files. Keep the build directory with the JSON
+record. Open `bell.html` locally to inspect the results in English or
+Japanese. These checks use pinned IBM Kingston, IonQ Forte and Quantinuum
+H2-1 profiles. No hardware job is submitted.
+
+For the Python API, use `PYTHONPATH=python .venv/bin/python` from the
+extracted root. Read the [guide](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Guide.md)
+and [build reference](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Build.md).
+
+## Distribution
+
+Built for Linux x86_64 with Lean @LEAN@. The launcher
+`bin/llvqm` uses the ELF executable `.lake/build/bin/llvqm`. The package
+includes compiled LLVQM modules, Python code, report assets, runtime C
+source, profiles and examples. Python, the Lean toolchain, LLVM, Clang
+and third-party Python adapters are external dependencies.
+
+Built by [ci/linux_bundle.py](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/ci/linux_bundle.py)
+from commit `@COMMIT@`. The source archive
+`llvqm-@VERSION@.tar.gz` has SHA-256
+`@SOURCE@`. Keep that archive for rebuilding.
+`BUNDLE.json` includes its hash and a SHA-256 for each payload file.
+For a published download compare the archive against the separate
+[release record](https://github.com/llvqm/llvqm-project/tree/main/docs/releases)
+before unpacking. A development build can have a different hash from the
+published version even when their filenames agree.
+
+See LICENSE and NOTICE for LLVQM and
+[third-party notices and rebuilding](third-party/NOTICE.md) for the
+compiler, runtime and linked libraries.

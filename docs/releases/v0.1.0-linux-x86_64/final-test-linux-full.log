@@ -1,0 +1,11 @@
+llvqm-0.1.0-linux-x86_64.tar.gz: OK
+.lake/build/bin/llvqm: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.6.32, not stripped
+7acfac12c46edd92882369a9032050fa81bd583fce592cc3d2d1b4c1f0a81cb7  .lake/build/bin/llvqm
+llvqm 0.1.0
+OK: Lean source and --entry from relocated precompiled modules
+OK: four portable examples match fresh compilation
+Rechecked 3 files
+{"status": 0, "files": ["kingston.qasm", "forte.json", "h2.bc"], "rechecked": 3}
+OK: verified offline report, CLI and Python readback for three devices
+OK: LLVM 18 JIT adaptive=111
+Full binary checks complete

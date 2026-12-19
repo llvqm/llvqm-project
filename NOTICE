@@ -8,3 +8,6 @@ profiles/kingston.json includes the CZ operand pairs from IBM's Qiskit IBM
 Runtime fake backend configuration (Apache License 2.0). LLVQM extracts the
 ordered pairs and supplies its own offline constraints and profile schema.
 The source revision is recorded in that file.
+
+For the supplementary Linux x86_64 executable, see third-party/NOTICE.md
+in the bundle or ci/linux/NOTICE.md in the source distribution.
