@@ -89,6 +89,22 @@ def _failure(exc, stage):
                 verdict=diag["severity"], diagnostics=[diag])
 
 
+def _reconstruct(ir, bindings, data, winner, candidate):
+    """Rebuild the selected proposal before publication and again during verification."""
+    plan = winner["plan"]
+    optimized, history = trace(ir, plan["passes"])
+    rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
+                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
+                    optimized=optimized)
+    rebuilt["trace"] = history
+    compare(rebuilt, candidate)
+    compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
+    compare(rebuilt["allocation"], winner["allocation"])
+    compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
+    compare(rebuilt["theorem"], winner["theorem"])
+    return rebuilt
+
+
 def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
     data = profile(name)
     local = []
@@ -113,7 +129,8 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines):
     winner = rank(report["candidates"], objective)[0]
     if winner["id"] != report["selected"] or selection.result is None or selection.receipt is None:
         raise Error("missing selected candidate")
-    candidate, receipt = selection.result, selection.receipt
+    candidate = _reconstruct(ir, bindings, data, winner, selection.result)
+    receipt = selection.receipt
     compare(winner["evidence"], evidence(ir, bindings, data, winner["plan"], candidate, receipt))
     result["transformation"] = candidate
     result["artifact"] = store.publish(receipt, name+CODECS[name].suffix)
@@ -239,7 +256,7 @@ def _recheck_device(ir, bindings, item, folder):
     if (item["profileHash"] != digest(data) or report["revision"] != data["revision"]
             or item["revision"] != data["revision"] or item["backend"] != data["backend"]
             or item["sources"] != data["sources"] or report["device"] != name
-            or item["verdict"] != "checked" or report["status"] != 0):
+            or item["verdict"] != "checked" or report["status"] != 0 or report["verdict"] != "checked"):
         raise Error("stale or inconsistent hardware profile")
     options(report["objective"], report["budget"], report["seed"])
     plans = list(proposals(ir, data, report["budget"], report["seed"]))
@@ -249,21 +266,13 @@ def _recheck_device(ir, bindings, item, folder):
     ordered = rank(trials, report["objective"])
     compare(report["tried"], len(plans))
     compare(report["eligible"], len(ordered))
+    compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])
     if not ordered or ordered[0]["id"] != report["selected"]:
         raise Error("unverified or inconsistent winner")
     winner = ordered[0]
     plan = winner["plan"]
     candidate = item["transformation"]
-    optimized, history = trace(ir, plan["passes"])
-    rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
-                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                    optimized=optimized)
-    rebuilt["trace"] = history
-    compare(rebuilt, candidate)
-    compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
-    compare(rebuilt["allocation"], winner["allocation"])
-    compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
-    compare(rebuilt["theorem"], winner["theorem"])
+    rebuilt = _reconstruct(ir, bindings, data, winner, candidate)
     codec = CODECS[name]
     path = folder/(name+codec.suffix)
     info = recheck(rebuilt["program"], codec, path, item["artifact"])

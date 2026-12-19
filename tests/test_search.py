@@ -25,7 +25,7 @@ def diamond(left, right, depth):
 
 
 def candidates():
-    return [dict(id=i, metrics=diamond(*values), status=0, verdict="checked", ancillas=0,
+    return [dict(id=i, metrics=diamond(*values), status=0, verdict="checked", theorem=search.THEOREM, ancillas=0,
                  checks=dict(proof="checked", constraints="checked", readback="checked", isa="checked"))
             for i, values in enumerate([(8, 8, 14), (4, 10, 12), (1, 11, 15)])]
 

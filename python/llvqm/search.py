@@ -40,8 +40,9 @@ def rank(rows, objective="two-qubit"):
     fields = OBJECTIVES[objective]
 
     def eligible(r):
-        return (r.get("status") == 0 and r.get("verdict") == "checked"
-                and r.get("ancillas") in (0, 1)
+        return (type(r.get("status")) is int and r["status"] == 0 and r.get("verdict") == "checked"
+                and r.get("theorem") == THEOREM
+                and type(r.get("ancillas")) is int and r["ancillas"] in (0, 1)
                 and all(r.get("checks", {}).get(k) == "checked"
                         for k in ("proof", "constraints", "readback", "isa"))
                 and all(v == "checked" for v in r["checks"].values()))
@@ -170,19 +171,48 @@ def _prepare(ir, plan, cache, timings, index):
     return cache[order]
 
 
+def _coverage(result, data, plan, optimized):
+    """Require the concrete inputs and device projection of the audited reconstruction."""
+    fields = {"optimized", "program", "expanded", "parts", "hints", "allocation",
+              "constraints", "control", "theorem"}
+    projection = {"h2": {"qir"}, "forte": {"terminal"}, "kingston": set()}[data["device"]]
+    if not (fields | projection) <= result.keys() or result.get("theorem") != THEOREM:
+        raise UnknownCapability("missing audited proof conditions or device projection")
+    checks = result["constraints"]
+    if (checks.get("status") != 0 or checks.get("verdict") != "checked"
+            or checks.get("isa") != data["revision"] or checks.get("placement_unverified") != []):
+        raise UnknownCapability("incomplete native constraint verification")
+    program = result["program"]
+    width = len(optimized["blocks"])
+    if (result["optimized"] != optimized or len(result["expanded"]["blocks"]) != width
+            or len(result["hints"]) != width or len(result["parts"]) != width
+            or program["device"] != data["device"] or program["revision"] != data["revision"]
+            or program["placement"] != plan["placement"]):
+        raise Error("proof conditions do not match the input or proposal")
+    wire = program["ancilla"]
+    if (wire != result["allocation"]["wire"] or (wire is not None and
+            (type(wire) is not int or wire in plan["placement"] or not data["initial_zero"]
+             or not 0 <= wire < data["qubits"]))):
+        raise Error("invalid proof conditions for phase correction")
+    if ((data["device"] == "h2" and (result["qir"].get("major"), result["qir"].get("minor")) != (2, 0))
+            or (data["device"] == "forte" and not isinstance(result["terminal"], dict))
+            or (data["device"] == "kingston" and not isinstance(result["control"], list))):
+        raise UnknownCapability("missing proof projection for the pinned device")
+
+
 def _check(ir, data, bindings, plan, optimized, lines):
     result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
                    optimized=optimized, lines=lines)
     if result.get("theorem") != THEOREM:
         raise UnknownCapability("missing audited pipeline theorem")
-    if result["constraints"].get("status") != 0 or result["constraints"].get("verdict") != "checked":
-        raise UnknownCapability("incomplete native constraint verification")
+    _coverage(result, data, plan, optimized)
     return result
 
 
 def evidence(ir, bindings, data, plan, result, receipt):
     """Bind one reconstruction to the selected bytes, including classical decoding."""
+    _coverage(result, data, plan, result["optimized"])
     doc = dict(source=digest(ir), bindings=digest(bindings), profile=digest(data),
                proposal=digest(plan), transformation=digest(result),
                target=digest(result["program"]), artifact=receipt.sha256,
