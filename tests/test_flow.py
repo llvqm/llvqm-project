@@ -228,6 +228,38 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaises(l.Error):
             l.load(EX / "choose.llq", "choose 3")
 
+    def test_family_v1(self):
+        path = EX / "family.llq"
+        source = path.read_bytes()
+        self.assertEqual(word(l.run(l.load(path), [.25])), "1")
+        for payload in ("", "1001", "01100100"):
+            n = len(payload)
+            data = ",".join("true" if b == "1" else "false" for b in payload)
+            request = f"(request {n} #v[{data}])"
+            with self.subTest(payload=payload):
+                ir = l.load(path, f"loadV1.measured {request} with outputConfig {n}")
+                self.assertEqual(ir["registers"], [dict(name="bits", width=n)])
+                self.assertEqual(ir["qubits"], n)
+                self.assertEqual(ir["blocks"][0]["output"], list(range(n)))
+                concrete = roundtrip(ir, "llqir")
+                self.assertEqual(ir, concrete)
+                self.assertEqual(word(l.run(l.optimize(concrete), [.25]*n)), payload)
+                body = l.load(path, f"loadV1.coherent {request}")
+                self.assertEqual(body["blocks"][0]["ops"],
+                                 [o for o in ir["blocks"][0]["ops"] if o["name"] != "measure"])
+                self.assertEqual(body["blocks"][0]["output"], [])
+        self.assertEqual(path.read_bytes(), source)
+        for request in ("request 2 #v[false]", "request 1 #v[2]", "request (-1) #v[]"):
+            with self.subTest(request=request), self.assertRaises(l.Error):
+                l.load(path, f"loadV1.measured ({request})")
+        with self.assertRaisesRegex(l.Error, "readout width mismatch"):
+            l.load(path, "loadV1.measured (request 1 #v[true]) with outputConfig 2")
+        from llvqm.forte import terminal
+        from llvqm.profiles import profile
+        empty = l.load(path, "loadV1.measured (request 0 #v[])")
+        with self.assertRaisesRegex(l.Error, "Forte register width"):
+            terminal(dict(flow=empty, angleUnit="radian", revision=profile("forte")["revision"]))
+
     def test_bad_source(self):
         cases = ("llq 1\nqubit a\nmeasure a", "llq 2\n", "llq 3\n", "llq 1\n#run (pure 5 : Circuit Nat)",
                  "llq 1\n#run", "llq 1\n#run qubit", "llq 1\nimport Mathlib\n#run qubit",
