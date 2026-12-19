@@ -10,6 +10,7 @@ import LLVQMProofs.Map
 import LLVQMProofs.Rules
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization
+import LLVQMProofs.FlowSemantics
 import LLVQMProofs.Kingston.Flow
 import LLVQM.Target.Model
 import LLVQMProofs.Placement

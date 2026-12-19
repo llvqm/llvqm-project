@@ -1,7 +1,79 @@
 import LLVQMProofs
+import LLVQM
+import Lean.Replay
 import Lean.Util.CollectAxioms
 
 open LLVQM
+
+private def localModule (name : Lean.Name) : Bool :=
+  (`LLVQM).isPrefixOf name || (`LLVQMProofs).isPrefixOf name
+
+/-- The same kernel replay operation as leanchecker, run once over the
+project's declarations. The starting environment contains only dependencies. -/
+private def replayProject (env : Lean.Environment) (targets : List Lean.Name) : IO Lean.Kernel.Environment := do
+  let mut imports := #[]
+  let mut seen : Lean.NameSet := {}
+  let mut decls : Std.HashMap Lean.Name Lean.ConstantInfo := {}
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    if localModule name then
+      for dep in data.imports do
+        unless localModule dep.module || seen.contains dep.module do
+          imports := imports.push { module := dep.module : Lean.Import }
+          seen := seen.insert dep.module
+      for ci in data.constants do
+        decls := decls.insert ci.name ci
+  let base ← Lean.importModules imports {}
+  if base.header.moduleNames.any localModule then
+    throw <| IO.userError "kernel replay base unexpectedly imports LLVQM"
+  for thm in targets do
+    let some (.thmInfo _) := decls[thm]?
+      | throw <| IO.userError s!"{thm} is not a project theorem"
+    if base.contains thm then
+      throw <| IO.userError s!"replay base already contains {thm}"
+  let checked ← base.toKernelEnv.replay decls
+  for thm in targets do
+    unless (checked.find? thm).isSome do
+      throw <| IO.userError s!"kernel did not replay {thm}"
+
+  return checked
+
+open Lean
+
+/- Encode kernel syntax structurally, independent of notation, pretty-printer
+options, binder display names and source positions. Keep binder kinds,
+de Bruijn indices, universe arguments and fully qualified constants. -/
+private def levelJSON : Level → Json
+  | .zero => .str "zero"
+  | .succ u => .arr #[.str "succ", levelJSON u]
+  | .max u v => .arr #[.str "max", levelJSON u, levelJSON v]
+  | .imax u v => .arr #[.str "imax", levelJSON u, levelJSON v]
+  | .param n => .arr #[.str "param", toJson n]
+  | .mvar m => .arr #[.str "mvar", toJson m.name]
+
+private def typeJSON : Expr → Json
+  | .bvar i => .arr #[.str "bvar", toJson i]
+  | .fvar f => .arr #[.str "fvar", toJson f.name]
+  | .mvar m => .arr #[.str "mvar", toJson m.name]
+  | .sort u => .arr #[.str "sort", levelJSON u]
+  | .const n us => .arr #[.str "const", toJson n, toJson (us.map levelJSON)]
+  | .app f x => .arr #[.str "app", typeJSON f, typeJSON x]
+  | .lam _ t b k => .arr #[.str "lam", .str (reprStr k), typeJSON t, typeJSON b]
+  | .forallE _ t b k => .arr #[.str "forall", .str (reprStr k), typeJSON t, typeJSON b]
+  | .letE _ t v b nd => .arr #[.str "let", toJson nd, typeJSON t, typeJSON v, typeJSON b]
+  | .lit (.strVal s) => .arr #[.str "str", .str s]
+  | .lit (.natVal n) => .arr #[.str "nat", toJson n]
+  | .mdata _ b => typeJSON b
+  | .proj n i s => .arr #[.str "proj", toJson n, toJson i, typeJSON s]
+
+private def statementHashes (env : Lean.Kernel.Environment) (targets : List Name) : IO Json := do
+  let statements ← targets.mapM fun n => do
+    let some info := env.find? n | throw <| IO.userError s!"missing result {n}"
+    let statement := Json.arr #[toJson info.levelParams, typeJSON info.type]
+    return Json.arr #[toJson n, .str statement.compress]
+  let python := (← IO.getEnv "LLVQM_PYTHON").getD "python3"
+  let output ← IO.Process.run {cmd := python, args := #["statement_hashes.py"]}
+    (some (toJson statements).compress)
+  IO.ofExcept (Json.parse output)
 
 run_cmd do
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
@@ -11,6 +83,7 @@ run_cmd do
   unless rules.map Prod.fst == Optimize.registered do
     throwError "optimizer registry does not match the audited rules"
   let targets := [``Dynamic.cancel_preserves_walk, ``Flow.validate_sound, ``IR.angle_sound, ``IR.Program.declared_sound, ``simplify_preserves,
+    ``Checked.gate_support, ``Checked.segment_unitary, ``Checked.segment_probability_sum,
     ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
     ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
     ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``Dynamic.zero_operator, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
@@ -50,12 +123,16 @@ run_cmd do
     let unexpected := axioms.filter (!allowed.contains ·)
     unless unexpected.isEmpty do
       throwError "{thm} depends on unapproved axioms {unexpected}"
+  let checked ← replayProject (← Lean.getEnv) targets
+  let hashes ← statementHashes checked targets
   if let some path ← IO.getEnv "LLVQM_AUDIT_OUTPUT" then
     let record := Lean.Json.mkObj [
       ("schema", Lean.toJson "llvqm.audit/1"),
       ("pipeline", Lean.toJson pipeline.toString),
       ("passes", Lean.toJson Optimize.registered),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
+      ("kernelReplay", .str "Lean.Kernel.Environment.replay"),
+      ("statementHashes", hashes),
       ("results", Lean.toJson (targets.map (·.toString)))]
     IO.FS.writeFile path (record.compress ++ "\n")
-  Lean.logInfo m!"Checked dependencies of {targets.length} LLVQM results"
+  Lean.logInfo m!"Replayed and checked statements and dependencies of {targets.length} LLVQM results"

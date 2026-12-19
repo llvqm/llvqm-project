@@ -23,7 +23,8 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | Area | Current implementation and evidence |
 | --- | --- |
 | LLQ and numerical execution | The new DSL and IR support state-vector simulation, measurement, and reset. `Tests.lean` executes all gates. Floating-point error can affect branch selection when a sample is close to a measurement threshold. |
-| Coefficient theories and exact matrices | The core definitions in [LLVQM/IR](../LLVQM/IR) and the [proof modules](../proofs/LLVQMProofs) support `IR.read_unitary`, `IR.probability_sum`, and `IR.Exact.call_eval_complex`. Checking the syntax of a theory does not establish that a model satisfies its assumptions. |
+| Coefficient theories and exact matrices | `Checked.gate_support` derives the gate requirements from the successful [Flow check](../LLVQM/Flow.lean). For a named theory and every satisfying assignment, [FlowSemantics](../proofs/LLVQMProofs/FlowSemantics.lean) proves `Checked.segment_unitary` and `Checked.segment_probability_sum` for every contiguous gate sequence within a block, bounded by measurements, resets or barriers. These use the optimizer’s exact matrix product at the actual Flow width. The second result groups any input basis column by any bit-list readout under a supplied probability map. Checking cannot establish that a satisfying assignment exists. |
+| Earlier call-list semantics | [Semantics](../proofs/LLVQMProofs/Semantics.lean) proves `IR.read_unitary` and `IR.probability_sum` for `IR.Program.code`. The coefficient model leaves that list empty. These lemmas alone say nothing about gates in a Flow. `IR.Exact.call_eval_complex` specializes a call to the complex model. |
 | `Quantum` and measurement paths | [Dynamic](../proofs/LLVQMProofs/Dynamic.lean) interprets states, measurements, branches, and public outputs in the standard complex model. `Dynamic.normalized` proves that the sum of all path weights is one. Execution tests check that skipped branches consume no measurement samples. |
 | `IR/Verified`, passes, and rules | For every successful `Checked.optimize`, [Optimization](../proofs/LLVQMProofs/Optimization.lean) proves both `Dynamic.optimize_preserves_walk` (every execution path) and `Dynamic.optimize_preserves_segments` (the exact operator between observations, resets and barriers, for scalar models satisfying the Hadamard law). `Dynamic.inverse_product` covers all registered cancellations. `IR.Rule.collectedRz` and `Dynamic.zero_operator` establish the exact sum and zero identities. The standard complex model satisfies the law. |
 | `QJIT/Proof` and circuit composition | `IR.Rule.circuit_append` and `Dynamic.code_append` establish the semantics of concatenating gate sequences and dynamic instruction sequences. `Family.link` requires a common signature. An executable example checks the path from typed linking to native execution. |
@@ -72,13 +73,17 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | Job | What must pass |
 | --- | --- |
 | `core` | Lean build, `lake test` and empty root dependency list |
-| `proofs` | Proof build, registered rule checks and axiom audit |
+| `proofs` | Proof build, registered rule checks, kernel replay, axiom audit and statement checks |
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
 | `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate |
 
-The audit currently checks 84 results. Only `propext`, `Classical.choice` and `Quot.sound` are allowed as axioms. The tests match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
+[Audit.lean](../proofs/Audit.lean) checks 95 results. It allows only `propext`, `Classical.choice` and `Quot.sound` as axioms. It loads external dependencies into a separate environment, then uses `Lean.Kernel.Environment.replay` (the kernel check used by `leanchecker`) on the imported LLVQM and LLVQMProofs declarations. Each audited theorem must be absent before replay and present afterwards. The kernel skips unsafe and partial definitions. External dependencies remain trusted.
+
+[statements.json](../proofs/statements.json) fixes the full ordered list and a SHA-256 digest of each replayed theorem’s type. The encoding includes implicit arguments, universe levels and qualified constants. It omits source metadata and binder display names. This checks the statement at the pinned Lean version. It does not freeze the definitions referenced by a statement. Review those changes separately. On a mismatch the audit fails and writes `proofs/.lake/statements.actual.json`. Review the changes in the corresponding Lean statements before replacing any pins.
+
+The integration tests compare the entire list and all digests, match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
 
 ## Verify an extracted candidate
 

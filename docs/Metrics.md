@@ -69,7 +69,7 @@ operation, updates the embedding for each inserted exchange and checks
 its restoration before a join. The final list of paths agrees in order,
 public bits and probability for arbitrary logical inputs. The device cases
 include specialization of known tests, Forte's implicit readout and
-H2's result allocation. The proof audit checks theorem dependencies.
+H2's result allocation. The proof audit replays project theorems and checks their statements and dependencies.
 Python separately checks the pinned constraints, replay of the proposed
 optimization and [the staged file](Artifacts.md).
 

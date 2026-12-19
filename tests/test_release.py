@@ -87,14 +87,36 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.audit["pipeline"], search.THEOREM)
         self.assertEqual(self.audit["passes"], list(PASSES))
         self.assertEqual(set(self.audit["allowedAxioms"]), {"propext", "Classical.choice", "Quot.sound"})
-        for theorem in (search.THEOREM, "LLVQM.Target.Check.project_sound",
-                        "LLVQM.Target.Native.compile_sound", "LLVQM.Target.Phase.allocation_sound",
-                        "LLVQM.Target.Native.emitted_walk", "LLVQM.Target.Check.program_json",
-                        "LLVQM.Target.Check.program_sound", "LLVQM.Target.Check.packed_data_walk",
-                        "LLVQM.Target.Forte.terminal_sound", "LLVQM.Target.H2.pack_sound",
-                        "LLVQM.Routing.Transport.walk_lift", "LLVQM.Dynamic.optimize_preserves_walk",
-                        "LLVQM.OpenQASM.Kingston.decompose_sound"):
-            self.assertIn(theorem, self.audit["results"])
+        self.assertEqual(self.audit["kernelReplay"], "Lean.Kernel.Environment.replay")
+        pinned = json.loads((ROOT/"proofs"/"statements.json").read_text())
+        self.assertEqual(self.audit["results"], [name for name, _ in pinned])
+        self.assertEqual(self.audit["statementHashes"], dict(pinned))
+        self.assertEqual(len(pinned), len(dict(pinned)))
+        self.assertIn(search.THEOREM, self.audit["results"])
+        for _, digest in pinned:
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_statement_pin_rejects_drift(self):
+        # Use a separate two-statement inventory to exercise the same check
+        # as the Lean driver without updating the tracked baseline.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pins", ROOT/"proofs"/"statement_hashes.py")
+        pins = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pins)
+        actual = [[search.THEOREM, "premise → result"], ["second", "other"]]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with self.assertRaisesRegex(ValueError, "statements changed"):
+                pins.check(actual, root)
+            baseline = (root/".lake"/"statements.actual.json").read_bytes()
+            (root/"statements.json").write_bytes(baseline)
+            self.assertEqual(list(pins.check(actual, root)), [search.THEOREM, "second"])
+            for altered in (actual[:1], actual[::-1], actual + actual,
+                            [[search.THEOREM, "premise → True"], actual[1]],
+                            [[search.THEOREM, "False → premise → result"], actual[1]]):
+                with self.assertRaises(ValueError):
+                    pins.check(altered, root)
+                self.assertEqual((root/"statements.json").read_bytes(), baseline)
 
     def test_bell_and_physical_mutations(self):
         saved, folder = self.build("bell", ".25,.25", 0, FILES)
