@@ -62,12 +62,12 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
         if records or paths:
             raise Error("missing report input")
         return data
-    data["input"] = {k: src[k] for k in ("name", "hash", "locations")}
+    data["input"] = dict(name=src["name"], hash=src["hash"], locations=src.get("locations", []))
     data["input"]["qubits"] = src["ir"]["qubits"]
     data["input"]["blocks"] = src["ir"]["blocks"]
     bindings = build["bindings"]
     execution = build.get("execution")
-    if execution:
+    if execution and "comparison" in execution:
         check = execution["comparison"]
         first = check["stages"][0]
         if (first["hash"] != src["hash"] or first["lean"]["result"] != execution["original"]
@@ -83,7 +83,8 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
         session = Debugger.replay(record, max_qubits=max_qubits, max_amplitudes=0)
         data["paths"].append(_path(src, bindings, record["samples"], session.result, session.events))
     for samples in paths:
-        session = Debugger._from_input(src, samples, bindings=bindings,
+        session = Debugger._from_input(dict(src, locations=src.get("locations", [])), samples,
+                                       bindings=bindings,
                                        max_qubits=max_qubits, max_amplitudes=0)
         data["paths"].append(_path(src, bindings, session.record()["samples"], session.result,
                                    session.events))

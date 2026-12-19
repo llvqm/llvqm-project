@@ -279,7 +279,12 @@ def recheck_build(result, directory=None):
             raise Error("invalid build schema")
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
-        compare(_optimize(ir, None)[0], result["optimization"])
+        optimization, _ = _optimize(ir, None)
+        # llvqm.build/1 predates explanatory source ranges. Keep all original
+        # replay fields mandatory, and recheck the new ranges whenever present.
+        if "rewrites" not in result["optimization"]:
+            optimization.pop("rewrites")
+        compare(optimization, result["optimization"])
         names = devices(result["targets"])
         if set(names) != set(result["devices"]):
             raise Error("incomplete device set")

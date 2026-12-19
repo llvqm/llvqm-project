@@ -111,6 +111,22 @@ class Reports(unittest.TestCase):
                 llvqm.write_report(data, source)
             self.assertEqual(source.read_text(), "original")
 
+    def test_previous_build_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = llvqm.build(EX/"rotations.llq", bindings={"theta": "pi/3"},
+                                 targets="forte", budget=1, output_dir=tmp)
+            self.assertTrue(report["optimization"]["rewrites"])
+            old = deepcopy(report)
+            del old["optimization"]["rewrites"]
+            del old["input"]["locations"]
+            self.assertEqual(llvqm.recheck_build(old)["files"], ["forte.json"])
+            self.assertEqual(report_data(old)["input"]["locations"], [])
+            old["optimization"]["trace"][1]["changes"][0]["start"] += 1
+            report["optimization"]["rewrites"][0]["originals"][0]["instruction"] += 1
+            for doc in [old, report]:
+                with self.assertRaises(llvqm.Error):
+                    llvqm.recheck_build(doc)
+
     def test_static_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             ir = flow(2, [block([op("cx", 0, 1)])], 0)
