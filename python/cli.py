@@ -127,7 +127,8 @@ def recheck_command(argv):
     from llvqm.profiles import UnknownCapability
     try:
         data = sys.stdin.buffer.read() if a.manifest == "-" else Path(a.manifest).read_bytes()
-        result = recheck_build(strict_json(data), a.directory)
+        manifest = strict_json(data)
+        result = recheck_build(manifest, a.directory)
     except (ValueError, OSError, ImportError) as exc:
         status = 3 if isinstance(exc, (UnknownCapability, ImportError)) else 1
         result = dict(status=status, error=str(exc))
@@ -136,7 +137,14 @@ def recheck_command(argv):
     elif "error" in result:
         print(result["error"], file=sys.stderr)
     else:
-        print(f"Rechecked {result['rechecked']} files")
+        count = result["rechecked"]
+        print(f"Rechecked {count} file{'s' if count != 1 else ''}")
+        for name, item in manifest["devices"].items():
+            if item["status"]:
+                print(f"  {name}  {item['verdict']}")
+        for issue in manifest["diagnostics"]:
+            if "device" not in issue:
+                print(f"  {issue['severity']}  {issue['message']}")
     return result["status"]
 
 

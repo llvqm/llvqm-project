@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import secrets
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, localcontext
@@ -175,6 +176,7 @@ class Codec:
     read: Callable
     check: Callable
     readout: Callable | None = None
+    tools: Callable | None = None
 
 
 @dataclass(frozen=True)
@@ -189,10 +191,13 @@ class Verified:
     rounding: tuple
     checks: dict
     readout: dict | None
+    tools: dict | None = None
 
     def report(self):
         data = {key: copy.deepcopy(value) for key, value in vars(self).items() if key != "path"}
         data["rounding"] = list(data["rounding"])
+        if self.tools is None:
+            del data["tools"]
         return data
 
 
@@ -214,9 +219,12 @@ def verify(program, codec, data):
     readout = codec.readout(copy.deepcopy(program)) if codec.readout else None
     if codec.readout and (not isinstance(readout, dict) or not readout):
         raise UnknownCapability("missing readout projection")
-    return dict(readout=readout, device=codec.device, revision=program["revision"], targetHash=digest(program),
+    result = dict(readout=readout, device=codec.device, revision=program["revision"], targetHash=digest(program),
                 readbackHash=digest(actual), sha256=sha256(data), size=len(data),
                 rounding=tuple(rounding.entries), checks={**checks, "readback": "checked"})
+    if codec.tools:
+        result["tools"] = codec.tools()
+    return result
 
 
 def recheck(program, codec, path, receipt):
@@ -253,11 +261,13 @@ class Artifacts:
     def stage(self, program, codec):
         if self._tmp is None:
             raise Error("staging directory is closed")
-        with tempfile.NamedTemporaryFile(dir=self._tmp.name, suffix=codec.suffix, delete=False) as file:
+        # The private staging directory protects partial bytes. Publication keeps
+        # the normal file mode selected by the caller's umask.
+        path = Path(self._tmp.name)/(secrets.token_hex(16) + codec.suffix)
+        with path.open("xb") as file:
             file.write(codec.write(copy.deepcopy(program)))
             file.flush()
             os.fsync(file.fileno())
-            path = Path(file.name)
         receipt = Verified(path, **verify(program, codec, path.read_bytes()))
         self._accepted[path] = receipt, digest(receipt.report())
         return receipt

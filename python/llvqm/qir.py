@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import ROOT, Error, binary64_angle, block, flow, instruction, invoke, width
+from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, flow, instruction, invoke, width
 
 QIS = "__quantum__qis__"
 RT = "__quantum__rt__"
@@ -400,13 +400,34 @@ def _resolve_results(blocks, *, rename):
     return result
 
 
+def _llvm_dirs():
+    override = os.environ.get("LLVM_BIN")
+    if override:
+        # Use the requested installation consistently, even if a tool is missing.
+        yield Path(override)
+        return
+    yield Path("/opt/homebrew/opt/llvm/bin")
+    yield Path("/usr/local/opt/llvm/bin")
+    linux = [p for p in Path("/usr/lib").glob("llvm-*") if p.name[5:].isdigit()]
+    for p in sorted(linux, key=lambda p: int(p.name[5:]), reverse=True):
+        yield p/"bin"
+    for directory in os.get_exec_path():
+        if directory:
+            yield Path(directory)
+
+
 def llvm(tool):
-    homes = [os.environ["LLVM_BIN"]] if os.getenv("LLVM_BIN") else []
-    for home in [*homes, "/opt/homebrew/opt/llvm/bin", "/usr/lib/llvm-23/bin", None]:
-        found = shutil.which(tool, path=home)
-        if found:
-            return found
-    raise Error(f"LLVM tool {tool} not found, set LLVM_BIN")
+    for directory in _llvm_dirs():
+        found = shutil.which(tool, path=str(directory))
+        if not found:
+            continue
+        # Lean ships a private clang without the system C headers.
+        if tool == "clang" and not os.getenv("LLVM_BIN"):
+            root = Path(found).resolve().parent
+            if (root/"lean").exists() and (root/"leanc").exists():
+                continue
+        return found
+    raise ToolUnavailable(f"LLVM tool {tool} not found, set LLVM_BIN")
 
 
 def llvm_run(args, text=""):
@@ -419,7 +440,10 @@ def llvm_run(args, text=""):
             if key in env:
                 env[key] = os.pathsep.join(x for x in env[key].split(os.pathsep)
                                            if x and not x.startswith(root + os.sep))
-    return invoke(args, text, env)
+    try:
+        return invoke(args, text, env)
+    except (PermissionError, FileNotFoundError) as exc:
+        raise ToolUnavailable(f"LLVM tool unavailable: {exc}") from exc
 
 
 def assemble(text):
@@ -495,10 +519,10 @@ def _instrument(text):
 
 def execute_batches(ir, batches, max_qubits, *, observe=False):
     if ir["qubits"] > min(24, max_qubits):
-        raise Error(f"qJIT capacity exceeded: {ir['qubits']} qubits "
+        raise LocalLimit(f"qJIT capacity exceeded: {ir['qubits']} qubits "
                     f"(--max-qubits {max_qubits}, hard limit 24)")
     if slots(ir) > 1000000:
-        raise Error(f"qJIT capacity exceeded: {slots(ir)} result slots (limit 1000000)")
+        raise LocalLimit(f"qJIT capacity exceeded: {slots(ir)} result slots (limit 1000000)")
     # User LLVM text is never executed: re-emit from the validated flow.
     qir = render(ir)
     verify_generated(ir, qir)

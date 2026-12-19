@@ -1,6 +1,8 @@
 from copy import deepcopy
 from itertools import product
 import json
+import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import llvqm
-from llvqm.core import ROOT, block, flow, instruction as op
+from llvqm.core import ROOT, ToolUnavailable, block, flow, instruction as op
 from llvqm.profiles import DEVICES, UnknownCapability
 
 CLI = ROOT/"bin/llvqm"
@@ -47,7 +49,10 @@ class Batch(unittest.TestCase):
                     self.assertEqual(report["status"], 1 if 1 in states else max(states))
                     successes = [k for k in DEVICES if labels[k] == 0]
                     self.assertEqual(report["files"], successes)
-                    self.assertCountEqual([p.name for p in Path(report["directory"]).iterdir()], successes)
+                    if successes:
+                        self.assertCountEqual([p.name for p in Path(report["directory"]).iterdir()], successes)
+                    else:
+                        self.assertIsNone(report["directory"])
 
     def test_cli_api_and_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,6 +120,67 @@ class Batch(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaises(llvqm.Error):
                     llvqm.recheck_build(doc)
 
+    def test_symlink_and_missing_lean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            alias = Path(tmp)/"alias"
+            alias.symlink_to(CLI)
+            launcher = Path(tmp)/"llvqm"
+            launcher.symlink_to(alias.name)
+            env = dict(os.environ, PATH="/usr/bin:/bin", LLVQM_PYTHON=sys.executable)
+            run = subprocess.run([launcher, "--version"], env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(llvqm.__version__, run.stdout)
+            with patch("llvqm.core.shutil.which", return_value=None):
+                with self.assertRaisesRegex(ToolUnavailable, r"Lean 4\.36\.0 on PATH.*llqir"):
+                    llvqm.compile_source("llq 1\n#run x")
+
+    def test_tool_lookup(self):
+        from llvqm import qir
+        with tempfile.TemporaryDirectory() as tmp:
+            lean, llvm = Path(tmp)/"lean-bin", Path(tmp)/"llvm-bin"
+            for folder in (lean, llvm):
+                folder.mkdir()
+                for name in (("lean", "leanc", "clang") if folder == lean else ("clang",)):
+                    (folder/name).touch(mode=0o755)
+            with patch.dict(os.environ, LLVM_BIN=""), patch.object(qir, "_llvm_dirs", return_value=[lean, llvm]):
+                self.assertEqual(qir.llvm("clang"), str(llvm/"clang"))
+            with patch.dict(os.environ, LLVM_BIN=str(llvm)):
+                with self.assertRaisesRegex(ToolUnavailable, "lli"):
+                    qir.llvm("lli")
+
+    def test_local_width_and_device_width(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = flow(21, [block([op("measure", 0)], [0])], 1)
+            report = llvqm.build(case, output_dir=tmp, targets="forte", budget=1, simulate=True)
+            self.assertEqual((report["status"], report["files"]), (3, ["forte.json"]))
+            self.assertEqual(report["diagnostics"][0]["code"], "simulation-limit")
+            self.assertEqual(llvqm.recheck_build(report)["status"], 3)
+            case["qubits"] = 37
+            failure = llvqm.build(case, output_dir=tmp, targets="forte", budget=1, simulate=True)
+            self.assertEqual(failure["status"], 1)
+            self.assertIsNone(failure["directory"])
+            self.assertEqual(len(list(Path(tmp).glob("run-*"))), 1)
+
+    def test_mixed_devices_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = flow(1, [block([op("x", 0)])], 0)
+            with patch.dict("sys.modules", {"openqasm3": None}):
+                result = llvqm.build(case, targets=["forte", "kingston"], budget=1, output_dir=tmp)
+            self.assertEqual(result["status"], 3)
+            self.assertEqual(len(result["diagnostics"]), 1)
+            diag, = result["diagnostics"]
+            self.assertEqual(diag["device"], "kingston")
+            self.assertIn("python/requirements.txt", diag["suggestion"])
+            manifest = Path(tmp)/"mixed.json"
+            manifest.write_text(json.dumps(result))
+            check = launch("verify-build", manifest)
+            self.assertEqual(check.returncode, 3, check.stderr)
+            self.assertIn("kingston  unverified", check.stdout)
+            original = Path(result["directory"])/"forte.json"
+            comparator = Path(tmp)/"ordinary.txt"
+            comparator.write_text("mode")
+            self.assertEqual(original.stat().st_mode & 0o777, comparator.stat().st_mode & 0o777)
+
     def test_command_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             for flags in [["--target", "unknown"], ["--target", "all", "--target", "forte"],
@@ -130,6 +196,7 @@ class Batch(unittest.TestCase):
             report = json.loads(proc.stdout)
             self.assertEqual(report["files"], [])
             self.assertEqual(report["devices"]["forte"]["diagnostics"][0]["code"], "bindings")
+            self.assertEqual(report["diagnostics"][0]["severity"], "error")
 
     def test_missing_capability(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,6 +206,9 @@ class Batch(unittest.TestCase):
             self.assertEqual(result["status"], 3)
             self.assertEqual(result["files"], [])
             self.assertEqual(len(result["devices"]), 3)
+            self.assertEqual({d["device"] for d in result["diagnostics"]}, set(DEVICES))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(llvqm.recheck_build(result)["status"], 3)
 
 
 class IBM(unittest.TestCase):
@@ -149,9 +219,66 @@ class IBM(unittest.TestCase):
             self.assertEqual(result["status"], 0)
             self.assertEqual(result["files"], ["forte.json", "kingston.qasm"])
             self.assertEqual(llvqm.recheck_build(result)["rechecked"], 2)
+            cli = launch("build", EX/"bell.llq", "--target", "forte,kingston", "-o", tmp, "--budget", "1",
+                         "--json")
+            self.assertEqual(json.loads(cli.stdout)["files"], result["files"])
 
 
 class Native(unittest.TestCase):
+    def test_jit_capability_and_mismatch(self):
+        from llvqm import qir
+        ir = flow(1, [block([op("h", 0), op("measure", 0)], [0])], 1)
+        locate, observe = qir.llvm, qir.observe
+
+        def missing_lli(tool):
+            if tool == "lli":
+                raise ToolUnavailable("LLVM tool lli not found")
+            return locate(tool)
+
+        def mismatched(*args):
+            data = observe(*args)
+            data["result"]["bits"] = [False]
+            data["events"][-1]["bits"] = [False]
+            return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = dict(samples=[.25], budget=1, output_dir=tmp, targets="forte", jit=True)
+            with patch.object(qir, "llvm", missing_lli):
+                missing = llvqm.build(ir, **opts)
+            self.assertEqual(missing["status"], 3)
+            self.assertEqual(missing["diagnostics"][0]["severity"], "unverified")
+            self.assertEqual(llvqm.recheck_build(missing)["status"], 3)
+            valid = llvqm.build(ir, **opts)
+            self.assertEqual(valid["status"], 0)
+            with patch.object(qir, "observe", mismatched):
+                bad = llvqm.build(ir, **opts)
+            self.assertFalse(bad["execution"]["matches"])
+            self.assertEqual(bad["status"], 1)
+            for result in (missing, valid, bad):
+                self.assertEqual(result["files"], ["forte.json"])
+                self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
+    def test_wrong_validator_and_receipt(self):
+        import quantinuum_qircheck as module
+        ir = flow(1, [block([op("x", 0)])], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = dict(budget=1, output_dir=tmp, targets="h2")
+            with patch.object(module, "__version__", "0.0.1-stub", create=True):
+                missing = llvqm.build(ir, **opts)
+            self.assertEqual((missing["status"], missing["files"]), (3, []))
+            self.assertIn("0.0.1-stub", missing["diagnostics"][0]["message"])
+            valid = llvqm.build(ir, **opts)
+            self.assertEqual(valid["status"], 0)
+            metadata = valid["devices"]["h2"]["artifact"]["tools"]
+            self.assertEqual(metadata["quantinuum-qircheck"], "0.9.0")
+            self.assertEqual(llvqm.recheck_build(valid)["status"], 0)
+            with patch.object(module, "__version__", "0.0.1-stub", create=True):
+                with self.assertRaises(UnknownCapability):
+                    llvqm.recheck_build(valid)
+            metadata["llvm-dis"] = "unknown"
+            with self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(valid)
+
     def test_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = launch("build", EX/"adaptive.llq", "-o", tmp, "--budget", "1",

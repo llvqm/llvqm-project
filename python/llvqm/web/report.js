@@ -82,7 +82,7 @@
       span(n + tr(n === 1 ? " qubit" : " qubits", " 量子ビット")),
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
-    const notes = data.diagnostics.map(diagnostic);
+    const notes = data.diagnostics.filter(d => !d.device).map(diagnostic);
     get("summary").replaceChildren(intro, ...notes);
   }
 

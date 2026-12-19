@@ -5,6 +5,10 @@ From a built LLVQM checkout, choose all three offline profiles or repeat
 Kingston needs OpenQASM 3 from `python/requirements.txt`, Forte uses the
 standard library and H2 needs LLVM and `python/requirements-h2.txt`.
 Set `LLVM_BIN` to the directory containing the matching LLVM tools.
+An explicit directory is authoritative. Otherwise LLVQM checks Homebrew,
+versioned Linux installations such as `/usr/lib/llvm-18/bin`, then PATH.
+The search skips Lean's private clang. Source input (`.llq`) also needs
+Lean 4.36.0 on PATH. A built compiler can process `.llqir` without it.
 
 ```sh
 bin/llvqm build examples/bell.llq --target all --json > bell.json
@@ -34,7 +38,8 @@ with LLVM too. This numerical check is separate from the Lean proof.
 Each invocation creates a fresh directory below `-o` (default
 `llvqm-build`). The JSON document's `directory` and `files` are the
 authoritative list for this run. Only the selected, already checked files
-are moved into place. Earlier runs remain in their own directories. The
+are moved into place. If no file qualifies the empty directory is removed
+and `directory` is null. Earlier runs remain in their own directories. The
 result includes the checked source, profile revisions and sources, trials,
 selected transformations, angle rounding bounds, [receipts](Artifacts.md)
 and hashes. Keep this JSON with the files. It can contain the complete
@@ -52,6 +57,19 @@ keeps its original failure status. It does not retest rejected candidates.
 | 1 | A violation, execution mismatch or processing error occurred |
 | 2 | The CLI arguments were invalid |
 | 3 | A required capability could not be verified and no definite failure occurred |
+
+Top-level `diagnostics` includes the reasons for each unsuccessful device
+tagged with its `device` name, alongside input, execution or report errors.
+The full list of attempted plans remains in each device's search record.
+A binding error is an input error. A missing adapter, unavailable JIT tool
+or local capacity limit returns 3 when there is no definite failure. This
+keeps files that passed their own checks. An observed simulation mismatch
+or a circuit wider than the selected hardware still returns 1.
+
+The local executors default to 20 qubits. See [the limits](Guide.md#follow-a-measurement-path)
+before increasing `--max-qubits`. Kingston shares joined continuations.
+Its structured representation has a safety limit of 100,000 block visits.
+Exceeding this internal limit leaves the check unverified.
 
 With all profiles selected, `adaptive.llq` demonstrates partial success.
 The pinned Kingston subset forbids measurement within a conditional.

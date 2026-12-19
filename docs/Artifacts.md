@@ -12,7 +12,8 @@ read from disk. A candidate passes when the following agree.
 3. The bytes to publish still have the checked SHA-256 hash.
 
 Publishing moves that file to its final name. It never calls the writer a
-second time. Receipts belong to the active staging directory and can only
+second time. Files inherit the usual permissions from the process umask.
+The run directory itself remains private to its owner. Receipts belong to the active staging directory and can only
 be used once. Recheck an existing output with `recheck`, its target program,
 the corresponding codec and the saved receipt. This also detects an older
 device revision or a changed file with identical decoded instructions.
@@ -62,6 +63,12 @@ instructions. The reader ignores comments and never executes the file.
 Each receipt distinguishes LLVM verification, QIR version, the pinned
 [Quantinuum validator](https://pypi.org/project/quantinuum-qircheck/0.9.0/),
 the H2 profile check and agreement with the exact graph after rounding.
+The imported validator must match the distribution and version named by
+the frozen H2 profile. A missing or mismatched validator leaves H2
+unverified. The receipt's `tools` field in `devices.h2.artifact` records
+`quantinuum-qircheck`, `llvm-as`, `opt` and `llvm-dis` versions. They
+are bound to the winning candidate and compared on recheck. Keep the
+matching toolchain for reproducing that receipt.
 A well-formed module can still fail the last check, for example when its
 true and false targets are exchanged. The reader intentionally rejects
 other QIR dialects and extra definitions, even if LLVM accepts them.

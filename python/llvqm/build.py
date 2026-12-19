@@ -82,7 +82,7 @@ def _failure(exc, stage):
     diag = diagnostic(exc, stage)
     if stage in {"input", "output"} and isinstance(exc, OSError):
         diag.update(severity="error", suggestion="Check the file path and permissions.")
-    elif stage == "simulation":
+    elif stage == "simulation" and diag["code"] == "simulation":
         diag.update(suggestion="Check the draws, simulation width, bindings and local LLVM tools.")
     elif not isinstance(exc, (Error, ImportError, FileNotFoundError)):
         diag.update(severity="error")
@@ -198,6 +198,15 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
                     statuses.append(item["status"])
                     if not item["status"]:
                         result["files"].append(item["artifact"]["file"])
+                    else:
+                        # Only report reasons supporting this device verdict. A trial
+                        # with a known violation cannot rule out an unverified plan.
+                        result["diagnostics"].extend(
+                            dict(d, device=name) for d in item["diagnostics"]
+                            if (d["severity"] == "unverified") == (item["status"] == 3))
+            if not result["files"]:
+                folder.rmdir()
+                result["directory"] = None
         except _ERRORS as exc:
             failure = _failure(exc, stage)
             result["diagnostics"].extend(failure["diagnostics"])
@@ -245,6 +254,8 @@ def describe(result):
         for issue in item["diagnostics"]:
             lines.append(f"    {issue['message']}  {issue['suggestion']}")
     for issue in result["diagnostics"]:
+        if "device" in issue:
+            continue
         lines.append(f"  {issue['message']}  {issue['suggestion']}")
     if result["files"]:
         lines.append(f"  Output  {result['directory']}")
@@ -305,14 +316,16 @@ def recheck_build(result, directory=None):
         names = devices(result["targets"])
         if set(names) != set(result["devices"]):
             raise Error("incomplete device set")
-        folder = Path(directory if directory is not None else result["directory"])
+        location = directory if directory is not None else result["directory"]
         files, states = [], []
         for name in names:
             item = result["devices"][name]
             if item["device"] != name or (item["status"] == 0) != ("artifact" in item):
                 raise Error("inconsistent device status or artifact")
             if not item["status"]:
-                files.append(_recheck_device(ir, result["bindings"], item, folder))
+                if not location:
+                    raise Error("missing artifact directory")
+                files.append(_recheck_device(ir, result["bindings"], item, Path(location)))
             states.append(item["status"])
         states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
         compare(files, result["files"])
