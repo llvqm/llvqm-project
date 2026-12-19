@@ -1,0 +1,7 @@
+{
+  "version": "0.1.1",
+  "archive": "ce6aa273bd7fe79e37e124d82c0cf181ac0704972c46e9f16f361e6e9ec7a5d3",
+  "agent": "Codex",
+  "decision": "approve",
+  "reason": "I verified all 141 file digests, the x86_64 ELF and executable modes, the approved source correspondence, startup instructions and third-party notices. The retained smoke log confirms relocation, four reproduced examples, Bell JIT and three device readbacks. No Linux release blocker found."
+}
