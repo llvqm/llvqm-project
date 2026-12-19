@@ -3,6 +3,7 @@ LICENSE
 LLVQM.lean
 LLVQM/Amplitude.lean
 LLVQM/DSL.lean
+LLVQM/Family.lean
 LLVQM/Flow.lean
 LLVQM/Gate.lean
 LLVQM/IR/Angle.lean
@@ -63,6 +64,7 @@ examples/adaptive.llq
 examples/bell.llq
 examples/choose.llq
 examples/dependent.llq
+examples/family.llq
 examples/feedback.llq
 examples/order.llq
 examples/physical.qasm

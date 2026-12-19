@@ -189,7 +189,38 @@ private def testGateSupport : IO Unit := do
       "coefficient feature location"
   | .ok _ => throw (IO.userError "accepted h without declared support")
 
+private def testFamily : IO Unit := do
+  let sig : QJIT.Signature.{1,0,0} := {
+    Args _ n := Vector Bool n
+    Output _ n _ := Vector Bool n
+    width _ n _ := n
+    read _ _ _ qs := measureWith qs Vector.reverse
+    decode _ _ _ data := .ok data }
+  let e : QJIT.FamilyV1 sig := {
+    workspace _ := 1
+    family.body _ _ _ _ := do
+      let aux ← qubit
+      gate .x aux }
+  let req : QJIT.Request sig := ⟨Bool, 2, #v[false, true]⟩
+  let p ← IO.ofExcept (e.prepare req)
+  requireTest (p.program.flow.qubits == 3 && p.program.flow.blocks[0]!.output == [1,0])
+    "family allocation and public order"
+  let out : Vector Bool 2 ← IO.ofExcept (p.complete [true, false])
+  requireTest (out == #v[true, false] && !(p.complete [false]).isOk) "family decoder"
+  let bad := {e with workspace := fun _ => 0}
+  requireTest (!(bad.prepare req).isOk) "family workspace mismatch"
+  let small := {e with admitRequest := fun r =>
+    if r.n ≤ 1 then .ok () else .error "size limit"}
+  requireTest (!(small.prepare req).isOk) "family request rejection"
+  let effects : List (Qubit → Circuit Unit) :=
+    [fun q => measure q >>= fun _ => pure (), fun q => reset q]
+  for f in effects do
+    let measured : QJIT.FamilyV1 sig := { e with
+      family := {body := fun _ _ _ _ => do f (← qubit)} }
+    requireTest (!(measured.coherent req).compile.isOk) "coherent family contains observation"
+
 def main : IO Unit := do
+  testFamily
   testGateSupport
   testTransport
   testH2

@@ -1,4 +1,4 @@
-import LLVQM.QJIT
+import LLVQM.Family
 import LLVQM.Optimize
 import Lean.Elab.BuiltinCommand
 
@@ -12,8 +12,14 @@ def saveEntry (value : Result Checked) : IO Unit := do
   else
     IO.println checked.render
 
-def emitEntry {α} [Readout α] (c : Circuit α) (config : Config := {}) : IO Unit := do
-  let (p, sites) ← IO.ofExcept (compileWithSites c config)
+class SourceEntry (α : Type) where
+  lower : α → Config → Result (Checked × Array (List Site))
+
+instance {α} [Readout α] : SourceEntry (Circuit α) := ⟨fun c cfg => compileWithSites c cfg⟩
+instance {m} : SourceEntry (QJIT.EntryV1 m) := ⟨fun e cfg => e.compileWithSites cfg⟩
+
+def emitEntry {α} [SourceEntry α] (c : α) (config : Config := {}) : IO Unit := do
+  let (p, sites) ← IO.ofExcept (SourceEntry.lower c config)
   saveEntry (.ok p)
   if let some dst ← IO.getEnv "LLVQM_SOURCE_MAP" then
     IO.FS.writeFile dst (Lean.toJson sites).compress
