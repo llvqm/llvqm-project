@@ -197,6 +197,8 @@ def _decode(data):
     def visit(statements, known, depth):
         body = []
         for s in statements:
+            if isinstance(s, a.Pragma):
+                raise Error("unexpected pragma in physical OpenQASM")
             if s.annotations:
                 raise Error("unexpected statement annotation")
             if isinstance(s, a.BranchingStatement):

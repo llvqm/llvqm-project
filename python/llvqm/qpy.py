@@ -2,7 +2,39 @@
 from __future__ import annotations
 
 import io
+import struct
 from .core import Error, binary64_angle
+
+
+# Combined qubits and classical bits materialized by a single adapter.
+MAX_WIDTH = 100_000
+
+
+def _check_header(data):
+    """Check the single top-level circuit before Qiskit allocates its registers."""
+    from qiskit.qpy import common, formats as f, type_keys
+    header = f.FILE_HEADER._make(struct.unpack_from(f.FILE_HEADER_PACK, data))
+    version = header.qpy_version
+    if header.preface != b"QISKIT" or not 1 <= version <= common.QPY_VERSION:
+        raise Error("invalid or unsupported QPY header")
+    if header.num_programs != 1:
+        raise Error("expected one bound QPY circuit")
+    pos = f.FILE_HEADER_SIZE if version < 10 else f.FILE_HEADER_V10_SIZE
+    if version >= 5:
+        if data[pos:pos+1] != type_keys.Program.CIRCUIT:
+            raise Error("expected a QPY circuit")
+        pos += f.TYPE_KEY_SIZE
+    if version >= 16:
+        pos, = struct.unpack_from(f.CIRCUIT_TABLE_ENTRY_PACK, data, pos)
+    if version < 2:
+        header, layout = f.CIRCUIT_HEADER, f.CIRCUIT_HEADER_PACK
+    elif version < 12:
+        header, layout = f.CIRCUIT_HEADER_V2, f.CIRCUIT_HEADER_V2_PACK
+    else:
+        header, layout = f.CIRCUIT_HEADER_V12, f.CIRCUIT_HEADER_V12_PACK
+    circuit = header._make(struct.unpack_from(layout, data, pos))
+    if circuit.num_qubits + circuit.num_clbits > MAX_WIDTH:
+        raise Error("QPY circuit width limit exceeded")
 
 
 def decode(data, private, public):
@@ -10,7 +42,12 @@ def decode(data, private, public):
     from qiskit.circuit.classical import expr
     from qiskit.circuit import Clbit, ControlledGate
     from qiskit.circuit.library import get_standard_gate_name_mapping
-    circuits = qpy.load(io.BytesIO(data))
+    from qiskit.exceptions import QiskitError
+    try:
+        _check_header(data)
+        circuits = qpy.load(io.BytesIO(data))
+    except (QiskitError, struct.error, OverflowError, EOFError) as exc:
+        raise Error(f"invalid QPY file: {exc}") from exc
     if len(circuits) != 1 or circuits[0].parameters:
         raise Error("expected one bound QPY circuit")
     circuit = circuits[0]

@@ -7,6 +7,22 @@ from openqasm3 import ast as a
 from .core import Error, instruction
 
 
+# Leave room for the exact numerator and denominator, including binary64
+# subnormal values as written by QPY. Check before constructing powers of ten.
+MAX_DECIMAL_DIGITS = 2048
+MAX_EXPONENT = 2048
+EXPANSION_LIMIT = 100_000
+
+
+def decimal(text):
+    text = text.replace("_", "")
+    digits, _, exponent = text.lower().partition("e")
+    if (len(digits.replace(".", "")) > MAX_DECIMAL_DIGITS or
+            (exponent and (len(exponent.lstrip("+-")) > 4 or abs(int(exponent)) > MAX_EXPONENT))):
+        raise Error("OpenQASM decimal literal exceeds digit or exponent limit")
+    return F(text)
+
+
 def add(x, y):
     z = x.copy()
     for k,v in y.items():
@@ -54,7 +70,7 @@ def value(x, env, lines=()):
             if not token:
                 raise Error("unreadable decimal literal")
             text = token[1]
-        return {"":F(text.replace("_",""))}, False
+        return {"":decimal(text)}, False
     if isinstance(x,a.UnaryExpression) and x.op.name == "-":
         inner, is_int = value(x.expression,env,lines)
         return scale(-1,inner), is_int
@@ -171,11 +187,12 @@ def normalize(name,q,args,from_qpy):
 
 class Expander:
     def __init__(self,source,from_qpy):
-        self.lines = source.splitlines()
+        # ANTLR counts only LF when assigning token spans.
+        self.lines = source.split("\n")
         self.from_qpy = from_qpy
         self.defs = {}
         self.constants = {}
-        self.remaining = 100000
+        self.remaining = EXPANSION_LIMIT
 
     def spend(self,n):
         self.remaining -= n
@@ -267,10 +284,16 @@ class Expander:
                 result.extend(instruction(g,*q,angles=list(map(render,args)))
                               for g,q,args in self.gates(s,qs,env,refs))
             elif isinstance(s,a.QuantumReset):
-                result.extend(instruction("reset",q) for q in refs(s.qubits,qs,env))
+                wires = refs(s.qubits,qs,env)
+                self.spend(len(wires))
+                result.extend(instruction("reset",q) for q in wires)
             elif isinstance(s,a.QuantumBarrier):
-                q = [b for ref in s.qubits for b in refs(ref,qs,env)]
-                result.append(instruction("barrier", *(q or sum(qs.values(),[]))))
+                groups = (refs(ref,qs,env) for ref in s.qubits) if s.qubits else qs.values()
+                wires = []
+                for group in groups:
+                    self.spend(len(group))
+                    wires.extend(group)
+                result.append(instruction("barrier", *wires))
             else:
                 result.append((s,env))
         return result

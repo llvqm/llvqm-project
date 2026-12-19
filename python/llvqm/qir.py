@@ -166,15 +166,22 @@ def parse(text, *, locations=None, filename="<QIR>"):
         raise Error("unsupported QIR profile")
     if not re.search(r'!"qir_major_version", i32 2\b', text):
         raise Error("expected QIR 2")
-    if not re.search(r'^define (?:i64|void) @[\w.]+\(\) #\d+ \{', text, re.M):
+    # Count headers separately. An unterminated definition must never cause
+    # a new scan of the remainder of the module at each following header.
+    definitions = re.finditer(r"^[ \t]*define\b", text, re.M)
+    first = next(definitions, None)
+    if first is None or next(definitions, None) is not None:
+        raise Error("expected one QIR entry")
+    entry_header = re.compile(r'define (?:i64|void) @[\w.]+\(\) #\d+ \{').match(text, first.start())
+    if not entry_header:
         raise Error("unsupported QIR entry signature")
     metadata = re.search(r"^; llvqm.registers (.+)$", text, re.M)
     registers = json.loads(metadata[1]) if metadata else None
-    parts = list(re.finditer(r"^define\b[^{]*\{(.*?)^\}", text, re.S | re.M))
-    if len(parts) != 1:
-        raise Error("expected one QIR entry")
-    body = parts[0][1]
-    start_line = text.count("\n", 0, parts[0].start(1)) + 1
+    end = re.compile(r"^[ \t]*\}[ \t]*\r?(?:;[^\n]*)?$", re.M).search(text, entry_header.end())
+    if end is None:
+        raise Error("unterminated QIR entry")
+    body = text[entry_header.end():end.start()]
+    start_line = text.count("\n", 0, entry_header.end()) + 1
     table, numbers = {}, {}
     label = None
     for n, line in enumerate(body.splitlines(), start_line):

@@ -29,7 +29,8 @@ class Targets(unittest.TestCase):
         from qiskit import qasm3
 
         params = ["x", "rz", "U", "input", "float", "measure", "tau", "τ", "CX", "u3",
-                  "true", "im", "llvqm_param_0", "q", "x2", "theta"]
+                  "true", "im", "a·b", "a٩", "a\u0301", "sin", "cos", "arctan", "sqrt", "mod",
+                  "popcount", "sizeof", "llvqm_param_0", "q", "x2", "theta"]
         expr = "-x+2*rz/3+" + "+".join(params[2:]) + "+pi/4"
         ir = flow(1, [block([op("x", 0), op("rz", 0, angles=[expr]),
                              op("measure", 0)], [0])], 1, params=params)
@@ -47,6 +48,78 @@ class Targets(unittest.TestCase):
                         source.replace(b'"x"', b'42'), source.replace(b'"x"', b'"pi"')]:
             with self.assertRaisesRegex(l.Error, "parameter metadata"):
                 read(damaged, "qasm")
+
+    def test_decimal_spans_and_limits(self):
+        isa = dict(llvqm_isa=1, name="test", qubits=3, instructions=[
+            dict(name="rzz", arity=2, parameters=1, bounds=[["0", "pi/2"]], operands=[[1, 2]])])
+        for sep in ("\f", "\r", "\u2028", "\u2029"):
+            comment = f"// notes{sep}// other\n"
+            physical = "OPENQASM 3.0;\n" + comment + "//  0.5\nrzz(3.0) $1, $2;"
+            self.assertEqual(check_physical(physical, isa)["status"], 1)
+            logical = "OPENQASM 3.0;\nqubit q;\n" + comment + "// 0.25\nrx(3.0) q;"
+            self.assertEqual(read(logical.encode(), "qasm")["blocks"][0]["ops"][0]["angles"], ["3"])
+        for value in ("1e2049", "1e-2049", "1e2_049", "0."+"0"*2048):
+            with self.assertRaisesRegex(l.Error, "decimal literal"):
+                check_physical(f"OPENQASM 3.0;\nrzz({value}) $1, $2;", isa)
+            with self.assertRaisesRegex(l.Error, "decimal literal"):
+                read(f"OPENQASM 3.0;\nqubit q; rx({value}) q;".encode(), "qasm")
+
+    def test_digit_separators_force_real_division(self):
+        from qiskit import qasm3
+        for angle in ("1_0/4", "2_5/1_0", "-1_0/4", "pi/2+1_0/4"):
+            with self.subTest(angle=angle):
+                ir = flow(1, [block([op("rx", 0, angles=[angle]), op("measure", 0)], [0])], 1)
+                source = l.export(ir, "qasm", consumer="ibm-composer-v1")
+                self.assertIn(b".0/", source)
+                self.assertEqual(l.run(read(source, "qasm"), [.8]), l.run(ir, [.8]))
+                if angle == "1_0/4":
+                    self.assertEqual(qasm3.loads(source.decode()).data[0].operation.params, [2.5])
+
+    def test_qasm_register_budgets_and_indices(self):
+        from unittest.mock import patch
+        with patch("llvqm.qiskit_io.MAX_WIDTH", 8):
+            for text in ("qubit[5] q; qubit[4] r;", "qubit[5] q; bit[4] c;", "bit[9] c;"):
+                with self.assertRaisesRegex(l.Error, "declared width"):
+                    read(("OPENQASM 3.0; "+text).encode(), "qasm")
+        with patch("llvqm.qasm_static.EXPANSION_LIMIT", 8):
+            for text in ("reset q;", "barrier;", "barrier q;", "measure q;"):
+                with self.assertRaisesRegex(l.Error, "expansion limit"):
+                    read(("OPENQASM 3.0; qubit[9] q; "+text).encode(), "qasm")
+        with self.assertRaisesRegex(l.Error, "unsupported reference"):
+            read(b"OPENQASM 3.0; qubit q; bit c; c = measure q; if (c[0][0]) { x q; }", "qasm")
+        with self.assertRaisesRegex(l.Error, "pragma"):
+            check_physical('OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[1] llvqm_out;\n'
+                           'pragma foo\nllvqm_out[0] = 1;', TARGET)
+
+    def test_qpy_registers_and_header(self):
+        from qiskit import qpy
+        from qiskit_aer import AerSimulator
+        from unittest.mock import patch
+        ops = [op("x", 0), op("measure", 0, slot=9), op("measure", 1, slot=17)]
+        ir = flow(2, [block(ops, [17, 9])], 2)
+        payload = l.export(ir, "qpy")
+        qc, = qpy.load(io.BytesIO(payload))
+        self.assertEqual([(r.name, len(r)) for r in qc.cregs], [("llvqm_out", 2)])
+        self.assertNotIn("store", qc.count_ops())
+        result = AerSimulator().run(qc, shots=8).result()
+        self.assertTrue(result.results[0].metadata["measure_sampling"])
+        self.assertEqual(result.get_counts(), {"10": 8})
+        self.assertEqual(l.run(read(payload, "qpy"), [.2, .2])["bits"], [False, True])
+        fallback = flow(2, [block(ops, [9, 9, -1])], 3)
+        with patch("llvqm.qiskit_io.MAX_WIDTH", 7):
+            fallback_data = l.export(fallback, "qpy")
+        qc, = qpy.load(io.BytesIO(fallback_data))
+        self.assertEqual(qc.num_clbits, 5)
+        self.assertEqual(qc.count_ops()["store"], 3)
+        self.assertEqual(l.run(read(fallback_data, "qpy"), [.2, .2])["bits"], [True, True, False])
+        with patch("llvqm.qiskit_io.MAX_WIDTH", 3), self.assertRaisesRegex(l.Error, "width limit"):
+            l.export(ir, "qpy")
+        with patch("llvqm.qpy.MAX_WIDTH", 3), patch.object(qpy, "load", side_effect=AssertionError):
+            with self.assertRaisesRegex(l.Error, "width limit"):
+                read(payload, "qpy")
+        for bad in (b"", b"garbage", payload[:20]):
+            with self.assertRaisesRegex(l.Error, "QPY"):
+                read(bad, "qpy")
 
     def test_qasm_pi_in_parameter_names(self):
         from qiskit import qasm3
@@ -389,6 +462,15 @@ attributes #0 = { "entry_point" "qir_profiles"="adaptive_profile" "required_num_
                     if value == values[0]:
                         for sample, expected in [(.1, True), (.5, False)]:
                             self.assertEqual(l.run(restored, [sample])["bits"], [expected])
+
+    def test_qir_rejects_extra_definitions(self):
+        ir = flow(1, [block([op("x", 0)])], 0)
+        text = l.export(ir, "ll").decode()
+        for extra in ["define void @f() {\n", "  define void @f() { ret void }\n"]:
+            with self.assertRaisesRegex(l.Error, "expected one QIR entry"):
+                parse(text + extra*20)
+        with self.assertRaisesRegex(l.Error, "unterminated QIR entry"):
+            parse(text.replace("\n}", "\n"))
 
     def test_qir_invalid_double(self):
         ir = flow(1, [block([op("rz", 0, angles=["1"])])], 0)

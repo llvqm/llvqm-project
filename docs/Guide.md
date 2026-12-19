@@ -114,7 +114,7 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 ### Angles and coefficients
 
-Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. A terminating decimal in a sum or a binding is exact. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
 The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and `half`. LLVQM can store and validate circuits with custom equations. Numerical execution requires the compiler to recognize a realization of those equations in the standard complex model.
 
@@ -155,7 +155,9 @@ Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable rel
 
 ### OpenQASM and device checks
 
-OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
+OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+
+OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Names outside the supported identifier grammar, keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
 
 In LLVQM IR, `U(θ,φ,λ) = P(φ) Ry(θ) P(λ)` and `u3(θ,φ,λ) = exp(−i(θ+φ+λ)/2) U(θ,φ,λ)`. LLVQM retains this phase for compatibility with existing circuits. For example, `u3(π,0,0) = −i U(π,0,0)`. The extra factor leaves standalone measurement probabilities unchanged and becomes a relative phase under control. Use `U` for the Qiskit `UGate` matrix. These conventions describe LLVQM operations. The importer interprets OpenQASM gates according to their source definitions.
 
@@ -181,7 +183,7 @@ reports the same JSON on both commands. Plain `verify` still validates only the 
 
 ### Qiskit and QPY
 
-A QPY file must contain one Qiskit circuit with all parameters bound. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
+A QPY file must contain one Qiskit circuit with all parameters bound. Import checks its top-level circuit header before loading. Both directions limit the circuit to 100,000 qubits and classical bits combined. The writer assigns private bits densely, even when the IR measurement IDs have gaps. A single block that returns each measurement exactly once measures directly into the requested output order, so Aer can sample terminal measurements in a batch. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
 
 For QPY export, LLVQM decomposes `U`, `u3`, and `cu` into phase gates and Y rotations. Each of the three angles in `u3` contributes a separate global phase of minus half that angle. This keeps small rotations intact and avoids overflow when the sum of finite angles exceeds the binary64 range. Import preserves the exact binary64 value of each QPY angle.
 
