@@ -85,6 +85,24 @@ class Routing(unittest.TestCase):
         self.assertEqual(len(view), 35)
         self.assertEqual([b["slot"] for b in view if "slot" in b], list(reversed(range(17))))
 
+    def test_retest_after_join_keeps_measurements_unconditional(self):
+        for rounds in (2, 17):
+            blocks = [block([op("measure", 1, slot=rounds)], [rounds])]
+            for gate in ("z", "x"):
+                for slot in reversed(range(rounds)):
+                    join = len(blocks)-1
+                    blocks.append(block([op(gate, 1)], test=-2, one=join, zero=join))
+                    ops = [] if gate == "z" else [op("h", 0), op("measure", 0, slot=slot)]
+                    blocks.append(block(ops, test=slot, one=join+1, zero=join))
+            ir = flow(2, blocks, 1)
+            view = check_control(ir, profile("kingston"))
+            self.assertEqual(len(view), 4*rounds+1)
+            self.assertEqual(view[-1], dict(block=0))
+            for k in range(2*rounds):
+                i = 4*rounds-2*k
+                self.assertEqual(view[2*k], dict(block=i))
+                self.assertEqual(view[2*k+1], dict(slot=k % rounds, one=[dict(block=i-1)], zero=[]))
+
     def test_adaptive_history(self):
         ir = load(ROOT / "examples/adaptive.llq")
         for device in ("kingston", "forte"):

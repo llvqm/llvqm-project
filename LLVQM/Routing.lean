@@ -166,14 +166,15 @@ private structure Builder where
   memo : Std.HashMap (Nat × Facts) Nat := {}
   left : Nat := 100000
 
-/-- Keep a fact only while a lower-numbered block could still test it.
-    Memoizing before expanding the other arm makes independent rounds linear.
-    Interning the resulting nodes also rejoins equal specialized suffixes. -/
-private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) :
+/-- Forget path-specific facts at a join before looking up the suffix.
+    Retaining an earlier result past its join could put a later unconditional
+    measurement inside both arms. Re-tests in the same arm still specialize. -/
+private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) (joins : Std.HashSet Nat) :
     Nat → Nat → Facts → StateT Builder Result Nat
   | 0, _, _ => throw "incomplete structured branch view"
   | fuel+1, i, incoming => do
-    let known := incoming.filter fun f => lastUse.getD f.1 c.blocks.size ≤ i
+    let known := if joins.contains i then [] else
+      incoming.filter fun f => lastUse.getD f.1 c.blocks.size ≤ i
     if let some j := (← get).memo[(i, known)]? then return j
     if (← get).left == 0 then throw "structured branch view exceeds 100000 block visits"
     modify fun st => { st with left := st.left - 1 }
@@ -182,11 +183,11 @@ private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) :
     let node : Node ← if b.test == -1 then pure { block := i } else do
       match decideBranch known b with
       | some j =>
-        let tail ← buildView c lastUse fuel j facts
+        let tail ← buildView c lastUse joins fuel j facts
         pure { block := i, test := -2, one := tail, zero := tail }
       | none =>
-        let one ← buildView c lastUse fuel b.one ((b.test.toNat, true) :: facts)
-        let no ← buildView c lastUse fuel b.zero ((b.test.toNat, false) :: facts)
+        let one ← buildView c lastUse joins fuel b.one ((b.test.toNat, true) :: facts)
+        let no ← buildView c lastUse joins fuel b.zero ((b.test.toNat, false) :: facts)
         pure { block := i, test := b.test, one, zero := no }
     let st ← get
     let j := st.shared.getD node st.nodes.size
@@ -199,11 +200,18 @@ private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) :
 def structured (p : Checked) : Result (Array Node) := do
   let n := p.flow.blocks.size
   let mut lastUse : Std.HashMap Nat Nat := {}
+  let mut seen : Std.HashSet Nat := {}
+  let mut joins : Std.HashSet Nat := {}
   for i in [:n] do
-    let test := p.flow.blocks[i]!.test
-    if test ≥ 0 && !lastUse.contains test.toNat then
-      lastUse := lastUse.insert test.toNat i
-  let (_, st) ← buildView p.flow lastUse n (n-1) [] |>.run {}
+    let b := p.flow.blocks[i]!
+    if b.test ≥ 0 && !lastUse.contains b.test.toNat then
+      lastUse := lastUse.insert b.test.toNat i
+    -- Two edges from a single predecessor still form a straight line.
+    if b.test != -1 then
+      for target in (if b.test == -2 || b.one == b.zero then [b.one] else [b.one, b.zero]) do
+        if seen.contains target then joins := joins.insert target
+        seen := seen.insert target
+  let (_, st) ← buildView p.flow lastUse joins n (n-1) [] |>.run {}
   return st.nodes
 
 end LLVQM.Routing
