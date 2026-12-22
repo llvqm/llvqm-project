@@ -105,7 +105,8 @@ def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
     optimized, history = trace(ir, plan["passes"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                    optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False))
+                    optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False),
+                    lookahead=plan.get("lookahead", False))
     rebuilt["trace"] = history
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
@@ -312,7 +313,8 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
     legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
     compare(ranking_order(report["objective"], legacy=legacy), report["order"])
     plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
-                           global_phase=global_phase, legacy=legacy))
+                           global_phase=global_phase, legacy=legacy,
+                           lookahead=any("lookahead" in r["plan"] for r in trials)))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
     for row in trials:

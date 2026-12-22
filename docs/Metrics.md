@@ -63,6 +63,18 @@ the interaction graph as far as possible. The report records every
 plan that was tried. This is a bounded comparison, with no claim of
 global optimality.
 
+For a single block that does not embed directly, the placer also tries
+up to 32 seeded connected patches. It routes the interaction list backwards
+to suggest an initial placement, then scores it forwards. Plans marked
+`lookahead` keep up to 16 layouts and score SWAPs against the next eight
+two-qubit gates. They split a shortest path between the two endpoints,
+considering up to three such paths. The search is limited to 2–128
+interactions and at most 24 occupied wires. Longer streams and directed
+graphs without a connected bidirectional subgraph keep the ordinary
+shortest-path search. Only blocks ending in a return may keep a changed
+layout. A SWAP still needs two occupied wires on a bidirectional edge.
+Rechecking older manifests reproduces their original routing choices.
+
 A proposal supplies decisions and routing hints. The Lean kernel starts
 with the validated source and rebuilds the optimized input, parameter
 binding, common decomposition, route, physical operations, phase

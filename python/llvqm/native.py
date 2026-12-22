@@ -171,7 +171,7 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact",
-          phase_spare=False):
+          phase_spare=False, lookahead=False):
     theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
@@ -191,7 +191,8 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     try:
         view = check_control(expanded, data)
         if hints is None:
-            hints = propose(expanded, labels, topology, retain=retain, reverse=reverse)
+            hints = propose(expanded, labels, topology, retain=retain, reverse=reverse,
+                            lookahead=lookahead)
     except RouteError as exc:
         shortened = global_phase == "projective" and preview["zeta8Exponent"] != 0
         raise _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened) from exc

@@ -11,7 +11,7 @@ from .metrics import metrics
 from .native import THEOREM, contract, lower, residual_scalar, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
-from .routing import RouteError
+from .routing import RouteError, graph as topology, refine_layout
 
 OBJECTIVES = {
     "two-qubit": ("path_two_qubit_max", "path_depth_bound"),
@@ -160,7 +160,7 @@ def check_capacity(ir, data):
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def _layouts(ir, data, budget, seed):
+def _layouts(ir, data, budget, seed, *, lookahead=True):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
@@ -174,6 +174,10 @@ def _layouts(ir, data, budget, seed):
 
     def attempts():
         yield first, 0, False, False, False
+        if lookahead:
+            refined = refine_layout(ir, topology(data), layout, random.Random(seed))
+            if refined is not None:
+                yield refined, 0, True, True, False
         yield layout, 0, True, False, False
         yield layout, 1, False, True, False
         yield _layout(ir, data, rng, graph=graph), 0, True, True, True
@@ -186,6 +190,8 @@ def _layouts(ir, data, budget, seed):
     for labels, order, alternate, retain, reverse in attempts():
         plan = dict(placement=labels, passes=orders[order], alternate=alternate,
                     retain=retain, reverse=reverse)
+        if lookahead and retain and data["coupling"] != "all-to-all":
+            plan["lookahead"] = True
         key = digest(plan)
         if key in seen:
             continue
@@ -195,14 +201,15 @@ def _layouts(ir, data, budget, seed):
             return
 
 
-def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False):
+def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False,
+              lookahead=True):
     """Count both exact phase strategies against the same proposal budget.
 
     The preview is independent of synthesis and its limits. Only Kingston
     inserts routing swaps, which have zero phase debt there. The kernel
     rechecks the allocation on the actual routed program in every trial.
     """
-    plans = _layouts(ir, data, budget, seed)
+    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy)
     if legacy:
         yield from plans
         return
@@ -331,7 +338,8 @@ def _coverage(result, data, plan, optimized, global_phase):
 def _check(ir, data, bindings, plan, optimized, lines, global_phase):
     result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                   optimized=optimized, lines=lines, global_phase=global_phase, phase_spare=plan["phaseSpare"])
+                   optimized=optimized, lines=lines, global_phase=global_phase, phase_spare=plan["phaseSpare"],
+                   lookahead=plan.get("lookahead", False))
     if result.get("theorem") != theorem_for(global_phase):
         raise UnknownCapability("missing audited pipeline theorem")
     _coverage(result, data, plan, optimized, global_phase)
