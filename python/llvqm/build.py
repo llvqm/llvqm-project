@@ -11,6 +11,10 @@ from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidenc
                      options, proposals, rank, search)
 
 
+BUILD_SCHEMA = "llvqm.build/2"
+LEGACY_SCHEMA = "llvqm.build/1"
+
+
 def devices(targets):
     if targets is None or targets == "all":
         return list(DEVICES)
@@ -172,7 +176,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
     bindings = [list(item) for item in (bindings.items() if isinstance(bindings, dict) else bindings)]
     if any(len(item) != 2 or any(not isinstance(v, str) for v in item) for item in bindings):
         raise Error("expected parameter and exact angle string pairs")
-    result = dict(schema="llvqm.build/1", globalPhase=global_phase, maxQubits=max_qubits,
+    result = dict(schema=BUILD_SCHEMA, globalPhase=global_phase, maxQubits=max_qubits,
                   targets=names, bindings=bindings, devices={},
                   files=[], diagnostics=[], directory=None)
     with Compilation() as observations:
@@ -339,8 +343,12 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
 def recheck_build(result, directory=None):
     """Reconstruct selected candidates and inspect their original bytes without writing."""
     try:
-        if result["schema"] != "llvqm.build/1":
+        if result["schema"] not in (BUILD_SCHEMA, LEGACY_SCHEMA):
             raise Error("invalid build schema")
+        if result["schema"] == LEGACY_SCHEMA and "globalPhase" not in result:
+            raise Error("llvqm.build/1 lacks phase evidence. For a v0.1.0 manifest, "
+                        "use the v0.1.0 verify-build command with the original artifacts. "
+                        "For newer builds, restore the complete manifest.")
         global_phase = result["globalPhase"]
         theorem_for(global_phase)
         ir = kernel(result["input"]["ir"])

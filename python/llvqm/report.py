@@ -10,7 +10,7 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .build import aggregate, devices
+from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices
 from .core import Error, digest
 from .debug import Debugger
 
@@ -54,7 +54,7 @@ def _artifact(receipt):
 
 def report_data(build, records=(), *, paths=(), max_qubits=20):
     """Project the saved verdicts without reranking or filtering devices by path."""
-    if (not isinstance(build, dict) or build.get("schema") != "llvqm.build/1"
+    if (not isinstance(build, dict) or build.get("schema") not in (BUILD_SCHEMA, LEGACY_SCHEMA)
             or not isinstance(build.get("devices"), dict)
             or not isinstance(build.get("input", {}), dict)):
         raise Error("expected a build result")

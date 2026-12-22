@@ -54,6 +54,26 @@ class Batch(unittest.TestCase):
                     else:
                         self.assertIsNone(report["directory"])
 
+    def test_manifest_versions(self):
+        import hashlib
+        from llvqm.report import report_data
+        fixture = ROOT/"tests/fixtures/v0.1.0"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(hashlib.sha256((fixture/"forte.json").read_bytes()).hexdigest(),
+                         saved["devices"]["forte"]["artifact"]["sha256"])
+        self.assertNotIn("globalPhase", report_data(saved))
+        with self.assertRaisesRegex(llvqm.Error, "v0.1.0 verify-build"):
+            llvqm.recheck_build(saved, fixture)
+        with tempfile.TemporaryDirectory() as tmp:
+            current = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(current["schema"], "llvqm.build/2")
+            self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
+            # The v0.1.1 schema already includes phase evidence.
+            self.assertEqual(llvqm.recheck_build(dict(current, schema="llvqm.build/1"))["rechecked"], 1)
+            del current["globalPhase"]
+            with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
+                llvqm.recheck_build(current)
+
     def test_cli_api_and_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = EX/"rotations.llq"
