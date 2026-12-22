@@ -2,7 +2,7 @@ import unittest
 
 from llvqm.core import ROOT, Error, block, flow, instruction as op, kernel, load, run
 from llvqm.profiles import UnknownCapability, profile
-from llvqm.routing import RouteError, check_control, graph, propose, route, schedule
+from llvqm.routing import RouteError, check_control, control_graph, graph, propose, route, schedule
 
 LINE = dict(device="test-line", revision="1", qubits=3,
             coupling=[[0, 1], [1, 0], [1, 2], [2, 1]])
@@ -70,6 +70,40 @@ class Routing(unittest.TestCase):
         with self.assertRaisesRegex(RouteError, "conditional execution"):
             check_control(ir, profile("forte"))
 
+    def test_internal_join_retains_enclosing_outcome(self):
+        # Both inner tests read the outer result. Only one of the two
+        # predecessors of block 3 can actually reach it in each case.
+        for one, zero, yes, no in [(6, 0, [6, 4, 3, 1], []), (0, 6, [], [6, 5, 3, 2])]:
+            with self.subTest(outer_one=one):
+                blocks = [block([op("measure", 1, slot=1)], [1]),
+                          block([op("x", 1)], test=-2),
+                          block([op("z", 1)], test=-2),
+                          block([], test=0, one=1, zero=2),
+                          block([op("x", 1)], test=-2, one=3, zero=3),
+                          block([op("z", 1)], test=-2, one=3, zero=3),
+                          block([], test=0, one=4, zero=5),
+                          block([op("measure", 0)], test=0, one=one, zero=zero)]
+                view = check_control(flow(2, blocks, 1), profile("kingston"))
+                self.assertEqual(view, [dict(block=7),
+                    dict(slot=0, one=[dict(block=i) for i in yes], zero=[dict(block=i) for i in no]),
+                    dict(block=0)])
+
+    def test_internal_join_keeps_only_common_facts(self):
+        # Inside the true arm of a, both values of b can reach block 6.
+        # The next test of a specializes, while b must be tested again.
+        blocks = [block([], [0, 1])]
+        for slot in (1, 0, 1):
+            join = len(blocks)-1
+            blocks.extend([block([op("x", 2)], test=-2, one=join, zero=join),
+                           block([op("z", 2)], test=-2, one=join, zero=join),
+                           block([], test=slot, one=join+1, zero=join+2)])
+        blocks.append(block([op("measure", 0), op("measure", 1, slot=1)], test=0, one=9, zero=0))
+        graph = control_graph(flow(3, blocks, 2))
+        outer, = [n for n in graph if n["block"] == 6]
+        inner, = [n for n in graph if n["block"] == 3]
+        self.assertEqual((outer["test"], graph[outer["one"]]["block"]), (-2, 4))
+        self.assertEqual(inner["test"], 1)
+
     def test_budget_follows_specialized_paths(self):
         blocks = [block([], [0])] + [
             block([op("measure", 0)] if i == 17 else [], test=0, one=i-1, zero=i-1)
@@ -84,6 +118,39 @@ class Routing(unittest.TestCase):
         view = schedule(flow(1, blocks, 1))
         self.assertEqual(len(view), 35)
         self.assertEqual([b["slot"] for b in view if "slot" in b], list(reversed(range(17))))
+
+    def test_retest_after_join_keeps_measurements_unconditional(self):
+        def trace(nodes, outcomes):
+            index = len(nodes)-1
+            path = []
+            while True:
+                node = nodes[index]
+                path.append(node.get("block", index))
+                slot = node["test"]
+                if slot == -1:
+                    return path
+                index = node["one" if slot == -2 or outcomes[slot] else "zero"]
+
+        for rounds in (2, 17):
+            blocks = [block([op("measure", 1, slot=rounds)], [rounds])]
+            for gate in ("z", "x"):
+                for slot in reversed(range(rounds)):
+                    join = len(blocks)-1
+                    blocks.append(block([op(gate, 1)], test=-2, one=join, zero=join))
+                    ops = [] if gate == "z" else [op("h", 0), op("measure", 0, slot=slot)]
+                    blocks.append(block(ops, test=slot, one=join+1, zero=join))
+            ir = flow(2, blocks, 1)
+            view = check_control(ir, profile("kingston"))
+            graph = control_graph(ir)
+            for pair in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                bits = pair * rounds
+                self.assertEqual(trace(graph, bits), trace(blocks, bits))
+            self.assertEqual(len(view), 4*rounds+1)
+            self.assertEqual(view[-1], dict(block=0))
+            for k in range(2*rounds):
+                i = 4*rounds-2*k
+                self.assertEqual(view[2*k], dict(block=i))
+                self.assertEqual(view[2*k+1], dict(slot=k % rounds, one=[dict(block=i-1)], zero=[]))
 
     def test_adaptive_history(self):
         ir = load(ROOT / "examples/adaptive.llq")

@@ -1,7 +1,7 @@
 """Propose layouts and ask Lean to reconstruct and check native templates."""
 from .core import Error, instruction, kernel
 from .profiles import UnknownCapability, inspect, profile, require
-from .routing import check_control, graph, propose
+from .routing import RouteError, check_control, graph, propose
 
 THEOREM = "LLVQM.Target.Check.rebuild_sound"
 SEGMENTS = "LLVQM.Target.Check.rebuild_segments"
@@ -105,22 +105,42 @@ def require_checked(report):
     return report
 
 
-def _expanded_lines(ir, expanded, lines):
-    """Preserve feedback locations even if optimization changes instruction counts."""
-    if not lines:
-        return None
-    result = {}
-    for i, (before, after) in enumerate(zip(ir["blocks"], expanded["blocks"], strict=True)):
-        a, b = before["ops"], after["ops"]
-        if (i, len(a)) in lines and before["test"] == after["test"]:
-            result[i, len(b)] = lines[i, len(a)]
-        measurements = {op["slot"]: j for j, op in enumerate(a) if op["name"] == "measure"}
-        unchanged = a == b
-        for j, op in enumerate(b):
-            k = j if unchanged else measurements.get(op["slot"]) if op["name"] == "measure" else None
-            if k is not None and (i, k) in lines:
-                result[i, j] = lines[i, k]
-    return result
+def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened):
+    """Replay provenance only on rejection. Never link an ambiguous index to input."""
+    from .core import trace_steps
+    from .debug import _explain, _origins
+
+    i, j = exc.block, exc.instruction
+    original = ir["blocks"][i]["ops"]
+    ops = expanded["blocks"][i]["ops"]
+    if j == len(ops):
+        # These transformations preserve the block graph and its terminators.
+        return RouteError(exc.code, exc.detail, i, len(original), lines)
+    if ops[j]["name"] == "measure":
+        for k, op in enumerate(original):
+            if op["name"] == "measure" and op["slot"] == ops[j]["slot"]:
+                return RouteError(exc.code, exc.detail, i, k, lines)
+
+    fallback = RouteError(exc.code, exc.detail, i, j, stage="expanded")
+    if shortened:
+        return fallback
+    before = optimized["blocks"][i]["ops"]
+    k = j
+    if before != ops:
+        row = kernel(optimized, "expandOrigins", bindings=bindings)[i]
+        if len(row) != len(ops):
+            return fallback
+        k = row[j]
+    if original != before:
+        positions = _origins(ir, {})
+        previous = ir
+        for after, record in trace_steps(ir, passes):
+            positions, _ = _explain(previous, after, record["pass"], positions)
+            previous = after
+        if previous != optimized or len(positions[i, k]) != 1:
+            return fallback
+        k = positions[i, k][0]["instruction"]
+    return RouteError(exc.code, exc.detail, i, k, lines)
 
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
@@ -141,10 +161,13 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     else:
         expanded = kernel(optimized, "expand", bindings=bindings)
         action = "pipeline"
-    lines = _expanded_lines(ir, expanded, lines)
-    view = check_control(expanded, data, lines)
-    if hints is None:
-        hints = propose(expanded, labels, topology, retain=retain, reverse=reverse, lines=lines)
+    try:
+        view = check_control(expanded, data)
+        if hints is None:
+            hints = propose(expanded, labels, topology, retain=retain, reverse=reverse)
+    except RouteError as exc:
+        shortened = global_phase == "projective" and preview["zeta8Exponent"] != 0
+        raise _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened) from exc
     try:
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
