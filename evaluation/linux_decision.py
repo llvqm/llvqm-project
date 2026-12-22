@@ -37,20 +37,22 @@ def check_logs(ref, folder):
         require(all(phrase in log for phrase in expected), f"missing check in {name}")
 
 
-def decide(ref, source_ref, archive, source, folder=EVIDENCE, review_path=REVIEW):
+def decide(ref, source_ref, archive, source, folder=EVIDENCE, review_path=REVIEW, *, version=package.VERSION):
     gates = dict(identity="unverified", files="unverified", smoke="unverified", agent="unverified")
-    result = dict(schema="llvqm.linux-assessment/1", version=package.VERSION, gates=gates,
+    result = dict(schema="llvqm.linux-assessment/1", version=version, gates=gates,
                   verdict="hold", reasons=[])
     try:
         require(ref and source_ref, "missing candidate record")
-        require(ref["schema"] == "llvqm.linux-reference/1" and ref["layout"] in ("external", "embedded")
+        layout = "external" if version == "0.1.0" else "embedded"
+        require(ref["schema"] == "llvqm.linux-reference/1" and ref["layout"] == layout
                 and source_ref["schema"] == "llvqm.reference/1"
-                and ref["version"] == source_ref["version"] == package.VERSION
+                and ref["version"] == source_ref["version"] == version
                 and re.fullmatch(r"[a-f0-9]{40}", ref["commit"]), "invalid Linux or source record")
-        require(archive.name == linux.NAME and source.name == package.NAME, "unexpected archive name")
-        require(checksum(archive) == ref["archive"], "Linux archive differs from the reviewed candidate")
-        require(checksum(source) == ref["sourceArchive"] == source_ref["archive"]
-                and linux.index(source)[0] == ref["sourceInventory"] == source_ref["source"],
+        require(archive.name == f"llvqm-{version}-linux-x86_64.tar.gz"
+                and source.name == f"llvqm-{version}.tar.gz", "unexpected archive name")
+        require(linux.file_hash(archive) == ref["archive"], "Linux archive differs from the reviewed candidate")
+        require(linux.file_hash(source) == ref["sourceArchive"] == source_ref["archive"]
+                and linux.index(source, version)[0] == ref["sourceInventory"] == source_ref["source"],
                 "source archive or inventory differs")
     except ERRORS as exc:
         result["reasons"].append(f"candidate identity needs verification ({exc})")
@@ -58,7 +60,7 @@ def decide(ref, source_ref, archive, source, folder=EVIDENCE, review_path=REVIEW
     gates["identity"] = "pass"
     result.update(archive=ref["archive"], source=ref["sourceArchive"], commit=ref["commit"])
     try:
-        files = linux.inspect(archive, source, ref["commit"], historical=ref["layout"] == "external")
+        files = linux.inspect(archive, source, ref["commit"], version=version)
         require(files == ref["files"], "payload inventory differs")
         gates["files"] = "pass"
         result["files"] = len(files)
@@ -90,7 +92,13 @@ def main():
     parser.add_argument("source", type=Path, help="associated LLVQM source archive")
     args = parser.parse_args()
     try:
-        result = decide(read(REFERENCE), read(SOURCE), args.archive, args.source)
+        match = re.fullmatch(r"llvqm-(\d+\.\d+\.\d+)-linux-x86_64\.tar\.gz", args.archive.name)
+        require(match, "unexpected Linux archive name")
+        version = match[1]
+        stem = f"v{version}-linux-x86_64"
+        result = decide(read(RELEASES/(stem + "-candidate.json")),
+                        read(RELEASES/f"v{version}-candidate.json"), args.archive, args.source,
+                        RELEASES/stem, RELEASES/(stem + "-review.json"), version=version)
     except ERRORS as exc:
         result = dict(schema="llvqm.linux-assessment/1", verdict="hold", reasons=[str(exc)])
     print(json.dumps(result, indent=2, sort_keys=True))

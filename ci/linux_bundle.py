@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,14 @@ NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-lice
 LEAN_LICENSES = ("LICENSE", "LICENSES")
 REFERENCE = f"v{package.VERSION}-linux-x86_64-candidate.json"
 SMOKE_LOG = "smoke.log"
+MAX_MEMBER = 256 * 1024**2
+MAX_TOTAL = 512 * 1024**2
+MAX_MANIFEST = 4 * 1024**2
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def require(ok, reason):
@@ -34,12 +43,14 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def index(source):
+def index(source, version=package.VERSION):
     """Read the manifest of a source archive checked against a trusted reference."""
     with tarfile.open(source, "r:gz") as tar:
-        raw = tar.extractfile(package.ROOT + "/" + package.MANIFEST).read()
+        member = tar.getmember(f"llvqm-{version}/{package.MANIFEST}")
+        require(member.isfile() and 0 < member.size <= MAX_MANIFEST, "invalid source inventory size")
+        raw = tar.extractfile(member).read()
     data = json.loads(raw)
-    require(data["schema"] == "llvqm.source/1" and data["version"] == package.VERSION,
+    require(data["schema"] == "llvqm.source/1" and data["version"] == version,
             "unexpected source identity")
     return package.sha(raw), data["files"]
 
@@ -56,16 +67,18 @@ def payload_paths(sources):
     return copied, modules
 
 
-def identity(commit, source_hash, inventory, sources):
+def identity(commit, source_hash, inventory, sources, version=package.VERSION):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "expected a full Git commit")
-    return dict(schema="llvqm.linux/1", version=package.VERSION, platform="linux-x86_64",
+    return dict(schema="llvqm.linux/1", version=version, platform="linux-x86_64",
                 commit=commit, sourceArchive=source_hash, sourceInventory=inventory,
                 recipe=RECIPE, recipeHash=sources[RECIPE])
 
 
-def inspect(archive, source, commit, *, historical=False):
+def inspect(archive, source, commit, *, version=package.VERSION):
     """Check every path, byte digest, executable mode and source link without executing the payload."""
-    inventory, sources = index(source)
+    historical = version == "0.1.0"
+    root = f"llvqm-{version}-linux-x86_64"
+    inventory, sources = index(source, version)
     copied, modules = payload_paths(sources)
     expected = copied | modules | {KERNEL, "README.md"}
     expected.update(f"examples/{case}.llqir" for case in EXAMPLES)
@@ -75,23 +88,35 @@ def inspect(archive, source, commit, *, historical=False):
         expected.add(MANIFEST)
     files = {}
     record = None
+    total = 0
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
-            name = member.name.removeprefix(ROOT + "/")
-            if historical and member.isdir() and (member.name == ROOT or (
-                    member.name == ROOT + "/" + name and any(p.startswith(name + "/") for p in expected))):
+            total += member.size
+            require(0 <= member.size <= MAX_MEMBER and total <= MAX_TOTAL, "Linux bundle size limit exceeded")
+            name = member.name.removeprefix(root + "/")
+            if historical and member.isdir() and (member.name == root or (
+                    member.name == root + "/" + name and any(p.startswith(name + "/") for p in expected))):
                 continue
-            require(member.name == ROOT + "/" + name and name in expected and name not in files
+            require(member.name == root + "/" + name and name in expected and name not in files
                     and member.isfile() and member.size > 0
                     and member.mode == (0o755 if name in EXECUTABLES else 0o644),
                     f"unexpected bundle member or mode: {member.name}")
-            data = tar.extractfile(member).read()
-            if name == KERNEL:
-                require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\x00",
-                        "expected a little-endian x86_64 ELF executable")
-            if name == MANIFEST:
-                record = json.loads(data)
-            files[name] = package.sha(data)
+            with tar.extractfile(member) as stream:
+                if name == MANIFEST:
+                    require(member.size <= MAX_MANIFEST, "Linux inventory size limit exceeded")
+                    data = stream.read()
+                    record = json.loads(data)
+                    files[name] = package.sha(data)
+                else:
+                    digest = hashlib.sha256()
+                    if name == KERNEL:
+                        header = stream.read(20)
+                        require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00",
+                                "expected a little-endian x86_64 ELF executable")
+                        digest.update(header)
+                    for chunk in iter(lambda: stream.read(1024**2), b""):
+                        digest.update(chunk)
+                    files[name] = digest.hexdigest()
     require(files.keys() == expected, f"missing bundle members: {sorted(expected - files.keys())}")
     for path in copied:
         require(files[path] == sources[path], f"source differs: {path}")
@@ -99,7 +124,7 @@ def inspect(archive, source, commit, *, historical=False):
         for path in NOTICES:
             require(files["third-party/" + path] == sources["ci/linux/" + path],
                     f"notice differs: {path}")
-        manifest = identity(commit, package.sha(source.read_bytes()), inventory, sources)
+        manifest = identity(commit, file_hash(source), inventory, sources, version)
         manifest["files"] = {k: v for k, v in files.items() if k != MANIFEST}
         require(record == manifest, "Linux inventory, commit, recipe or source digest differs")
     return files
@@ -237,7 +262,7 @@ def main():
             require(not args.adapters, "--adapters is available with --output")
             package.check(args.source)
             files = inspect(args.check, args.source, args.commit)
-            print("Linux bundle checked", len(files), package.sha(args.check.read_bytes()))
+            print("Linux bundle checked", len(files), file_hash(args.check))
         else:
             build(args.source.resolve(), args.commit, args.output.resolve(), args.adapters)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as exc:

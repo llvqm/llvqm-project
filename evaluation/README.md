@@ -74,6 +74,12 @@ This offline assessment can run on a different host architecture. It compares
 both archive hashes and the source inventory with the release records. It then
 checks the ELF architecture, file set, modes, digests, source correspondence,
 retained test logs and the agent’s Linux decision. It never executes the binary.
+The recheck selects the records, logs and review using the version in the
+Linux archive name. Both archives must match those records. Only v0.1.0
+uses the external layout. Later versions require the embedded inventory
+and third-party notices. Inspection hashes the payload in chunks and
+limits members to 256 MiB each, 512 MiB in total and inventories to 4 MiB.
+
 The original [Linux record](../docs/releases/v0.1.0-linux-x86_64-candidate.json)
 uses an external inventory. The [review](../docs/releases/v0.1.0-linux-x86_64-review.json)
 belongs only to that archive. See [the historical checks](../docs/releases/v0.1.0-linux-x86_64/README.md).
