@@ -8,7 +8,7 @@ from . import h2, ionq, kingston
 from .artifacts import Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
 from .metrics import metrics
-from .native import THEOREM, contract, lower, theorem_for
+from .native import THEOREM, contract, lower, residual_scalar, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
 from .routing import RouteError
@@ -382,6 +382,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
                        ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
                        phase=result["phase"], equivalence=result["equivalence"])
+            if global_phase == "projective":
+                row["residualScalar"] = residual_scalar(row["equivalence"]["residual"], result["realization"]["stage"])
             stage = "readback"
             receipt = store.stage(target, CODECS[name])
             if (not receipt.checks or receipt.checks.get("readback") != "checked"

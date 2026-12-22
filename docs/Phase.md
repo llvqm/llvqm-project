@@ -153,6 +153,13 @@ in the complex model. Equivalent histograms alone do not establish the
 operator relation. The device IR and its scalar are exact. The separate
 [file checks](Artifacts.md) record numerical rounding.
 
+For display, the CLI, HTML report and candidate JSON field `residualScalar`
+combine the two contributions and reduce the rational multiple of π modulo
+2π. For example, at stage 4, −43π/8 gives ζ₁₆⁵. A rational radian term
+remains explicit. For stages above 128, the display uses the smallest
+sufficient dyadic stage (at least 3) to keep the notation bounded.
+The original `equivalence.residual` stays intact for proof replay.
+
 For C₁ the factor is non-real. For C₄ it is −1, and for C₈ it is 1.
 A minus sign on only one branch of a controlled operation changes the
 result of an X-basis measurement. Before coherent reuse, rebuild the

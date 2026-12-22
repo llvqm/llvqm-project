@@ -257,7 +257,7 @@
           eq.requested + " → " + eq.effective));
         body.append(keyval(tr("Proof scope", "証明範囲"), eq.scope));
         body.append(keyval(tr("Residual scalar", "残る位相因子"),
-          "ζ₈^" + eq.residual.zeta8Exponent + " exp(i·(" + eq.residual.nativeAngle + "))"));
+          c.residualScalar ?? ("ζ₈^" + eq.residual.zeta8Exponent + " exp(i·(" + eq.residual.nativeAngle + "))")));
         if (eq.effective === "projective") body.append(el("p", "",
           tr("Standalone terminal readout only. Restore and verify the scalar before coherent reuse.",
              "単独の終端測定専用です。コヒーレントな再利用には位相の復元と検証が必要です。")));

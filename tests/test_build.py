@@ -206,6 +206,42 @@ class Batch(unittest.TestCase):
             self.assertFalse(dst.exists())
             self.assertEqual(launch("export", EX/"bell.llq", "--global-phase", "exact").returncode, 0)
 
+    def test_residual_scalar_display(self):
+        from llvqm.native import residual_scalar
+        from llvqm.build import describe
+        from test_report import model
+
+        def display(angle, stage=4, z=0):
+            return residual_scalar(dict(zeta8Exponent=z, nativeAngle=angle), stage)
+
+        self.assertEqual(display("-43*pi/8"), "ζ₁₆⁵")
+        self.assertEqual(display("-43*pi/8", z=10), "ζ₁₆⁹")
+        self.assertEqual(display("9*pi/4", z=7), "1")
+        self.assertEqual(display("-pi/3"), "exp(i·(5*pi/3))")
+        self.assertEqual(display("1/7+-pi/8"), "exp(i·(1/7+15*pi/8))")
+        self.assertEqual(display("pi/8", 3), "exp(i·(pi/8))")
+        self.assertEqual(display("pi/8", 10**9), "ζ₁₆¹")
+        with tempfile.TemporaryDirectory() as tmp:
+            source, page = Path(tmp)/"t.llq", Path(tmp)/"report.html"
+            source.write_text("""llq 1
+def single : Circuit Bool := do
+  let q ← qubit
+  gate .tdg q
+  measure q
+#circuit single with { coefficients := .dyadic 4 }
+""")
+            result = llvqm.build(source, targets="forte", budget=1, output_dir=tmp,
+                                 report=page, global_phase="projective")
+            row = result["devices"]["forte"]["search"]["candidates"][0]
+            self.assertEqual(row["equivalence"]["residual"]["nativeAngle"], "-pi/8")
+            self.assertEqual(row["residualScalar"], "ζ₁₆¹⁵")
+            self.assertIn("U = ζ₁₆¹⁵ V", describe(result))
+            self.assertEqual(model(page.read_text())["devices"]["forte"]["search"]["candidates"][0], row)
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+            row["residualScalar"] = "1"
+            with self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(result)
+
     def test_projective_scope(self):
         from llvqm.native import lower
         measured = op("measure", 0)

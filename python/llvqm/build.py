@@ -5,7 +5,7 @@ import tempfile
 from .artifacts import Artifacts, Verified, compare, recheck
 from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
-from .native import contract, lower, theorem_for
+from .native import contract, lower, realization, residual_scalar, theorem_for
 from .profiles import DEVICES, profile
 from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
                      options, proposals, rank, ranking_order, search)
@@ -265,7 +265,6 @@ def describe(result):
             report = item["search"]
             best = report["candidates"][report["selected"]]
             eq = best["equivalence"]
-            scalar = eq["residual"]
             lines.append(f"  {name}  checked  {item['artifact']['file']}  "
                          f"{eq['effective']} ({eq['scope']})  "
                          f"max 2Q {best['metrics']['path_two_qubit_max']}  "
@@ -275,7 +274,8 @@ def describe(result):
                          f"{best['phase']['two_qubit']}/{best['metrics']['two_qubit']} 2Q  "
                          f"candidate #{best['id']}  {report['eligible']}/{report['tried']} eligible")
             if eq["effective"] == "projective":
-                lines.append(f"    U = ζ₈^{scalar['zeta8Exponent']} exp(i·({scalar['nativeAngle']})) V"
+                scalar = residual_scalar(eq["residual"], item["transformation"]["realization"]["stage"])
+                lines.append(f"    U = {scalar} V"
                              "  Restore and verify the scalar before coherent reuse.")
         else:
             lines.append(f"  {name}  {item['verdict']}")
@@ -321,6 +321,8 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
         eq = row["equivalence"]
         residual = eq["residual"] if global_phase == "projective" else None
         compare(contract(global_phase, row["theorem"], residual, row["phase"]), eq)
+        if "residualScalar" in row:
+            compare(residual_scalar(eq["residual"], realization(ir)["stage"]), row["residualScalar"])
         compare(digest(eq), row["evidence"]["fields"]["equivalence"])
         compare(digest(row["evidence"]["fields"]), row["evidence"]["sha256"])
     ordered = rank(trials, report["objective"], global_phase=global_phase, legacy=legacy)

@@ -1,4 +1,7 @@
 """Propose layouts and ask Lean to reconstruct and check native templates."""
+from fractions import Fraction
+
+from .artifacts import coefficients
 from .core import Error, instruction, kernel
 from .profiles import UnknownCapability, inspect, profile, require
 from .routing import RouteError, check_control, graph, propose
@@ -36,6 +39,29 @@ def contract(global_phase, theorem, residual, correction):
         scope = "exact-segments"
     return dict(requested=global_phase, effective=global_phase, scope=scope, theorem=theorem,
                 residual=residual, correction=correction)
+
+
+def residual_scalar(witness, stage):
+    """Canonical display only. Preserve the original two-part proof witness."""
+    radians, pi = coefficients(witness["nativeAngle"])
+    turns = (pi/2 + Fraction(witness["zeta8Exponent"], 8)) % 1
+    if not radians:
+        if not turns:
+            return "1"
+        bits = turns.denominator.bit_length() - 1
+        if turns.denominator == 1 << bits and (stage is None or bits <= stage):
+            # Avoid constructing a huge root order from an untrusted stage.
+            k = stage if stage is not None and stage <= 128 else max(3, bits)
+            order = str(1 << k).translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
+            exponent = str(turns.numerator << (k - bits)).translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
+            return f"ζ{order}{exponent}"
+    terms = [str(radians)] if radians else []
+    if turns:
+        multiple = 2*turns
+        numerator = "" if multiple.numerator == 1 else f"{multiple.numerator}*"
+        denominator = "" if multiple.denominator == 1 else f"/{multiple.denominator}"
+        terms.append(f"{numerator}pi{denominator}")
+    return "exp(i·(" + "+".join(terms) + "))"
 
 
 def realization(ir, global_phase="exact"):
