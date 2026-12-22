@@ -34,6 +34,14 @@ other profiles. The compiler reserves at most one free physical address
 for the entire program, assuming verified zero preparation. Its address
 never enters logical result registers.
 
+The baseline reserves a wire only when at least one segment fails the
+determinant test. If every segment passes and at least one phase debt is
+nonzero, the search can also propose a free, initially zero wire to
+reduce cost. The kernel checks the routed debts, physical address and
+pulse restoration for that proposal. `allocation.reason` distinguishes
+the mandatory and optional cases. A zero debt throughout the program
+leaves the wire free.
+
 [Ancilla.lean](../proofs/LLVQMProofs/Ancilla.lean) proves the determinant
 obstruction under the native determinant bound, the allocation witness,
 the exact pulse readback and VJ = JU for the zero embedding J. The matrix
@@ -71,6 +79,21 @@ Kingston template, including 70 CZ operations. Eight consecutive
 `cp(pi/4)` operations on the same pair of five data wires share one
 correction and use only the 16 entanglers of the decompositions.
 
+For example, apply H to five qubits, then one `cp(pi/4)` on wires 0
+and 1, then measure all five. With `--budget 2` and the default
+`--objective two-qubit`, the first two proposals use identical placement,
+passes and decomposition. The offline profiles give the following counts.
+
+| Target | Two-qubit gates on data alone | Two-qubit gates with one spare | Selected wire |
+| --- | ---: | ---: | ---: |
+| Kingston | 186 | 2 | 5 |
+| Forte | 54 | 2 | 5 |
+| H2 | 54 | 2 | 5 |
+
+Both proposals preserve exact phase. The [ranking](Metrics.md#verified-search)
+compares checked physical costs and prefers the data-only plan on a tie.
+The optional proposal is independent of any failure of the baseline.
+
 Each candidate has a limit of 8,192 native correction gates across the
 whole graph. This accommodates a single seven-carrier Kingston parity
 network in either template and bounds repeated expansions. A preflight
@@ -80,8 +103,9 @@ and consumes none of the budget, even when another run needs an extra
 wire. If the limit is exceeded, the candidate is unverified
 (`phase-limit`) and the diagnostic gives a lower bound. An eight-wire
 Kingston `p(pi/64)` already needs 13,793 correction gates with the primary
-template. No approximation, phase omission or extra wire is authorized by
-this limit.
+template. With a budget of two and a free zero wire, the second proposal
+passes with one correction gate. The first retains its own limit diagnostic.
+The limit never permits approximation, phase omission or a new allocation.
 
 The CLI and HTML report show the correction's share of native gates and
 two-qubit gates. In the JSON build result each successfully lowered

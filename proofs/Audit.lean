@@ -125,6 +125,7 @@ run_cmd do
     ``Target.Native.compile_sound, ``Target.Native.dataFlow_none,
     ``Target.Native.readWalk_standard, ``Target.Native.emitted_walk,
     ``Target.Parity.fan_apply, ``Target.Parity.synthesize_sound, ``Target.Native.onData_sound,
+    ``Target.Native.corrections_agree,
     ``Target.Forte.radians, ``Target.Forte.gpi_matrix, ``Target.Forte.gpi2_matrix,
     ``Target.Forte.zz_matrix, ``Target.Forte.output_sound, ``Target.Forte.terminal_sound,
     ``Target.H2.fresh, ``Target.H2.finish_sound, ``Target.H2.code_sound, ``Target.H2.walk_sound,

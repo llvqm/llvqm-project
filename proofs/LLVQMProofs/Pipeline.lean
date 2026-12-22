@@ -199,8 +199,8 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
     r.program.placement = s.placement ∧
     r.program.ancilla = r.candidate.native.program.ancilla ∧
     (∀ wire, r.program.ancilla = some wire →
-      Native.Necessary (backend s.alternate f) r.candidate.routed.program s.graph.capacity
-        s.initialZero wire) ∧
+      Native.Authorized (backend s.alternate f) r.candidate.routed.program s.graph.capacity
+        s.initialZero s.phaseSpare wire) ∧
     (∀ fuel i (path : Path r.candidate.native.ctx.n),
       Native.execute r.candidate.native fuel i path =
         walk {r.candidate.routed.program.flow with params := []} Exact.θ fuel i path) ∧

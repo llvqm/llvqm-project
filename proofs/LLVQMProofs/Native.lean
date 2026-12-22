@@ -78,6 +78,19 @@ theorem onData_sound {a : Angle} {ops : List Op} (ok : onData c a = .ok ops) :
     rw [Exact.matrix_append,scalar_sound ht,Matrix.smul_mul,Matrix.one_mul,
         ← (raw_sound hd).1,Parity.synthesize_sound hx]
 
+/-- Both correction strategies implement the same operator, including its
+scalar, on every input. The decoded spare pulses also return the wire to zero.
+No assumption about which candidate wins the cost comparison is needed. -/
+theorem corrections_agree {a : Angle} {q : ℕ} {ops extra : List Op}
+    (data : onData c a = .ok ops) (spare : Phase.correction c.backend.family q a = .ok extra)
+    (U : Reg c.n) :
+    ∃ ps, extra.mapM (Phase.readPulse q) = .ok ps ∧
+      Phase.paired U (Phase.product Exact.θ ps) * Phase.J (Basis c.n) =
+        Phase.J (Basis c.n) * (Exact.matrix c.n ops * U) := by
+  refine ⟨_, Phase.read_correction spare, ?_⟩
+  rw [onData_sound data, Matrix.smul_mul, Matrix.one_mul]
+  exact Phase.correct c.backend.family Exact.θ a U
+
 /-- The physical matrix for a coherent run on the initialized subspace.
 The auxiliary product is decoded from the emitted operations at its actual
 address. No auxiliary action is assumed when there is no extra wire. -/
@@ -256,17 +269,17 @@ theorem execute_sound {o : Output} (covered : Covered o)
     simp only [Trace.emit, Trace.recover, ih]
     rfl
 
-def Necessary (b : Backend) (p : Target.Program) (capacity : ℕ) (init : Bool)
+def Authorized (b : Backend) (p : Target.Program) (capacity : ℕ) (init spare : Bool)
     (q : ℕ) : Prop :=
   q < capacity ∧ q ∉ p.placement ∧ init = true ∧
     ∃ xs, Phase.amounts b.family p.flow = .ok xs ∧
-      ∃ a ∈ xs, Phase.obstructed b.family p.placement.length a = .ok true
+      Phase.Justified b.family p.placement.length xs spare
 
-theorem successful {p : Target.Program} {graph : Routing.Graph} {init : Bool} {o : Output}
-    (ok : translate b graph init p = .ok o) :
+theorem successful {p : Target.Program} {graph : Routing.Graph} {init spare : Bool} {o : Output}
+    (ok : translate b graph init p spare = .ok o) :
     o.source = p ∧ o.ctx.backend = b ∧ o.ctx.n = p.flow.qubits ∧ o.ctx.aux = o.program.ancilla ∧
     o.program.placement = p.placement ∧ o.program.flow.blocks.size = p.flow.blocks.size ∧
-    (∀ q, o.program.ancilla = some q → Necessary b p graph.capacity init q) ∧ Covered o := by
+    (∀ q, o.program.ancilla = some q → Authorized b p graph.capacity init spare q) ∧ Covered o := by
   unfold translate at ok
   obtain ⟨debts,hd,h⟩ := Exact.bind_ok ok
   obtain ⟨plan,hp,h⟩ := Exact.bind_ok h
@@ -302,11 +315,11 @@ theorem successful {p : Target.Program} {graph : Routing.Graph} {init : Bool} {o
 in the routing coordinates and the native execution in physical coordinates.
 The full matrices are recorded for each coherent segment in Covered. -/
 theorem compile_sound {p : Checked} {args : Bindings} {device rev : String}
-    {labels : List ℕ} {g : Routing.Graph} {init : Bool} {hints : Array (List Routing.Hint)}
-    {r : Candidate} (ok : compile p args b device rev labels g init hints = .ok r) :
+    {labels : List ℕ} {g : Routing.Graph} {init spare : Bool} {hints : Array (List Routing.Hint)}
+    {r : Candidate} (ok : compile p args b device rev labels g init hints spare = .ok r) :
     r.native.source = r.routed.program ∧ r.native.ctx.backend = b ∧
     r.native.program.placement = labels ∧ Covered r.native ∧
-    (∀ q, r.native.program.ancilla = some q → Necessary b r.routed.program g.capacity init q) ∧
+    (∀ q, r.native.program.ancilla = some q → Authorized b r.routed.program g.capacity init spare q) ∧
     (∀ fuel i (path : Path r.native.ctx.n), execute r.native fuel i path =
       walk {r.routed.program.flow with params := []} Exact.θ fuel i path) ∧
     Routing.recover r.routed = r.expanded.flow ∧
@@ -322,10 +335,10 @@ theorem compile_sound {p : Checked} {args : Bindings} {device rev : String}
   obtain ⟨routed,hr,h⟩ := Exact.bind_ok h
   obtain ⟨o,ho,h⟩ := Exact.bind_ok h
   cases h
-  obtain ⟨source,backend,_,_,place,_,necessary,coverage⟩ := successful ho
+  obtain ⟨source,backend,_,_,place,_,authorized,coverage⟩ := successful ho
   obtain ⟨render,_,recover,_⟩ := Routing.successful hr
   obtain ⟨_,_,_,_,env,henv,walks⟩ := OpenQASM.kingston_preserves_walk _ _ _ hs
-  refine ⟨source,backend,?_,coverage,necessary,?_,recover,env,henv,?_⟩
+  refine ⟨source,backend,?_,coverage,authorized,?_,recover,env,henv,?_⟩
   · dsimp only
     rw [place,render]
     rfl

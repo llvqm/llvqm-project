@@ -245,6 +245,18 @@ def main : IO Unit := do
   requireTest (!failed.isOk) "unproved auxiliary restoration"
   let cancelled ← IO.ofExcept (Target.Phase.allocate .forte [0] 1 false false [Target.Phase.zero])
   requireTest cancelled.wire.isNone "unnecessary auxiliary"
+  let optional := fun cap init restored => Target.Phase.allocate .forte [0,2,3] cap init restored
+    [Target.Phase.zero, Target.Phase.pi (1/4)] true
+  let spare ← IO.ofExcept (optional 4 true true)
+  requireTest (spare.wire == some 1) "optional correction must use a free address"
+  requireTest (!(optional 4 false true).isOk && !(optional 4 true false).isOk)
+    "optional wire needs zero initialization and restoration"
+  requireTest (!(Target.Phase.allocate .forte [0,1,2] 3 true true [Target.Phase.pi (1/4)] true).isOk)
+    "optional correction must respect capacity"
+  requireTest (!(Target.Phase.allocate .forte [0] 2 true true [Target.Phase.zero] true).isOk)
+    "zero phase must not reserve a wire"
+  requireTest (!(Target.Phase.allocate .forte [0] 2 true true [Target.Phase.pi (1/4)] true).isOk)
+    "a required wire is not an optional candidate"
   testPath #[0.25,0.25,0.25] (none, false)
   testPath #[0.75,0.75,0.25] (none, false)
   testPath #[0.75,0.25,0.75,0.25] (some false, false)

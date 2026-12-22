@@ -53,6 +53,7 @@ private structure Request where
   capacity : Option Nat := none
   entries : Option (List (List Nat)) := none
   initialZero : Option Bool := none
+  phaseSpare : Option Bool := none
   graph : Option Routing.Graph := none
   alternate : Option Bool := none
   hints : Option (Array (List Routing.Hint)) := none
@@ -94,11 +95,13 @@ private def kernel (input : String) : LLVQM.Result String := do
     let some revision := r.revision | throw "missing revision"
     let s : Target.Check.Proposal := {
       placement, graph, hints, device, revision
+      phaseSpare := r.phaseSpare.getD false
       bindings := r.bindings
       passes := if r.action == "native" then [] else r.passes.getD p.defaultPasses
       alternate := r.alternate.getD false
       initialZero := r.initialZero.getD false }
     if r.action == "projectivePipeline" then
+      if s.phaseSpare then throw "projective output cannot allocate a phase wire"
       return (← Target.Projective.rebuild p s).json.compress
     return (← Target.Check.rebuild p s).json.compress
   | "route" =>
@@ -116,7 +119,8 @@ private def kernel (input : String) : LLVQM.Result String := do
   | "phasePlan" =>
     let some capacity := r.capacity | throw "missing capacity"
     let some device := r.device | throw "missing device"
-    return (← Target.Phase.preview p r.bindings device capacity
+    let q ← p.optimize (r.passes.getD [])
+    return (← Target.Phase.preview q r.bindings device capacity
       (r.initialZero.getD false) r.placement).compress
   | "place" =>
     let some labels := r.placement | throw "missing placement"

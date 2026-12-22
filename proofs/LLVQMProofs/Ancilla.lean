@@ -165,34 +165,69 @@ private theorem firstFree_sound {labels : List ℕ} {start size q : ℕ}
       cases h
       exact ⟨by omega, by simpa using unused⟩
 
-/-- Selection of an extra wire has a witness in the actual list, never in
-a search bound. The same address is used for every segment. -/
+private theorem no_obstruction {device : Family} {n : ℕ} {xs : List Angle} {ys : List Bool}
+    (h : xs.mapM (obstructed device n) = .ok ys) (absent : true ∉ ys) :
+    ∀ a ∈ xs, obstructed device n a = .ok false := by
+  induction xs generalizing ys with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.mapM_cons] at h
+    cases hx : obstructed device n x with
+    | error e => rw [hx] at h; contradiction
+    | ok b =>
+      cases hs : xs.mapM (obstructed device n) with
+      | error e => rw [hx, hs] at h; contradiction
+      | ok bs =>
+        rw [hx, hs] at h
+        cases h
+        simp at absent
+        exact List.forall_mem_cons.mpr ⟨by simpa [absent.1] using hx, ih hs absent.2⟩
+
+private theorem reserve_sound {labels : List ℕ} {cap q : ℕ} {init restored : Bool}
+    {reason : String} {plan : Allocation}
+    (ok : reserve labels cap init restored reason = .ok plan) (chosen : plan.wire = some q) :
+    q < cap ∧ q ∉ labels ∧ init = true ∧ restored = true := by
+  unfold reserve at ok
+  cases init <;> cases restored <;> try contradiction
+  simp at ok
+  cases hw : free labels cap with
+  | none => rw [hw] at ok; contradiction
+  | some w =>
+    rw [hw] at ok
+    cases ok
+    cases chosen
+    have found : q < cap ∧ q ∉ labels := by
+      simpa using firstFree_sound (start := 0) (size := cap) hw
+    exact ⟨found.1, found.2, rfl, rfl⟩
+
+/-- A mandatory wire has a determinant witness. An optional wire needs
+a nonzero debt and every segment must pass the determinant test. -/
+def Justified (device : Family) (n : ℕ) (xs : List Angle) (spare : Bool) : Prop :=
+  if spare then
+    (∃ a ∈ xs, a ≠ zero) ∧ ∀ a ∈ xs, obstructed device n a = .ok false
+  else ∃ a ∈ xs, obstructed device n a = .ok true
+
 theorem allocation_sound {device : Family} {labels : List ℕ} {cap q : ℕ}
-    {init restored : Bool} {xs : List Angle} {plan : Allocation}
-    (ok : allocate device labels cap init restored xs = .ok plan) (chosen : plan.wire = some q) :
+    {init restored spare : Bool} {xs : List Angle} {plan : Allocation}
+    (ok : allocate device labels cap init restored xs spare = .ok plan) (chosen : plan.wire = some q) :
     q < cap ∧ q ∉ labels ∧ init = true ∧ restored = true ∧
-      ∃ a ∈ xs, obstructed device labels.length a = .ok true := by
+      Justified device labels.length xs spare := by
   unfold allocate at ok
   cases hn : xs.mapM (obstructed device labels.length) with
   | error e => rw [hn] at ok; contradiction
   | ok needs =>
     simp only [hn, bind, Except.bind] at ok
     by_cases h : true ∈ needs
-    · cases init <;> cases restored <;>
-        simp [h, throw] at ok
-      cases hw : free labels cap with
-      | none => rw [hw] at ok; contradiction
-      | some w =>
-        rw [hw] at ok
-        cases ok
-        cases chosen
-        have found : q < cap ∧ q ∉ labels := by
-          simpa using firstFree_sound (start := 0) (size := cap) (labels := labels) hw
-        exact ⟨found.1, found.2, rfl, rfl, need_source hn h⟩
-    · simp [h] at ok
-      cases ok
-      contradiction
-
+    · cases spare <;> simp [h, throw] at ok
+      obtain ⟨lt,free,init,restored⟩ := reserve_sound ok chosen
+      exact ⟨lt,free,init,restored,need_source hn h⟩
+    · cases spare <;> simp [h, throw] at ok
+      · cases ok; contradiction
+      · split at ok
+        · rename_i nonzero
+          obtain ⟨lt,free,init,restored⟩ := reserve_sound ok chosen
+          exact ⟨lt,free,init,restored,by simpa using nonzero,no_obstruction hn h⟩
+        · contradiction
 
 /-- Upper bound on the order of the determinant of a native program on n
 wires. A proposed correction violating this bound is impossible for any

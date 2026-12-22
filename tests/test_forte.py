@@ -81,6 +81,16 @@ class Forte(unittest.TestCase):
             expected = np.concatenate([state[:2], reference(ir) @ state[2:]])
             np.testing.assert_allclose(control, np.kron(np.eye(2), J) @ expected, atol=1e-12)
 
+    def test_optional_wire_exact_operator(self):
+        # Compare every column, including its phase and the restored spare in the middle.
+        labels = [0, 2, 3]
+        ir = flow(3, [block([op("h", 1), op("cx", 0, 1), op("barrier", 0),
+                             op("cx", 2, 1)])], 0)
+        for spare in (False, True):
+            result = lower(ir, "forte", labels=labels, phase_spare=spare)
+            self.assertEqual(result["allocation"]["wire"], 1 if spare else None)
+            assert_embedded(pulses(result["terminal"], 4), reference(ir), labels)
+
     def test_data_only(self):
         for name, n, u in [("forte", 3, op("cx", 0, 1)),
                            ("forte", 3, op("u3", 0, angles=["pi/2", "0", "0"])),

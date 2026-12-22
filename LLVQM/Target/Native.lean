@@ -209,11 +209,11 @@ def stats (traces : Array Trace) : CorrectionStats := Id.run do
           corrected := result.corrected + (if s.extra.isEmpty then 0 else 1) }
   return result
 
-def translate (backend : Backend) (graph : Routing.Graph) (initialZero : Bool) (p : Program) :
-    Result Output := do
+def translate (backend : Backend) (graph : Routing.Graph) (initialZero : Bool) (p : Program)
+    (spare : Bool := false) : Result Output := do
   let capacity := graph.capacity
   let debts ← amounts backend.family p.flow
-  let plan ← allocate backend.family p.placement capacity initialZero true debts
+  let plan ← allocate backend.family p.placement capacity initialZero true debts spare
   unless plan.wire.all (fun q => q < capacity && !p.placement.contains q &&
       p.flow.blocks.all (fun b => b.ops.all fun op => !op.wires.contains q)) do
     throw "phase wire overlaps data or exceeds device capacity"
@@ -239,11 +239,11 @@ def Candidate.json (r : Candidate) : Lean.Json :=
 from an external search. None of the proposed operations are trusted. -/
 def compile (p : Checked) (bindings : Bindings) (b : Backend) (device revision : String)
     (labels : List Nat) (g : Routing.Graph) (initialZero : Bool)
-    (hints : Array (List Routing.Hint)) : Result Candidate := do
+    (hints : Array (List Routing.Hint)) (spare : Bool := false) : Result Candidate := do
   unless (← family device) = b.family do throw "inconsistent native backend"
   let expanded ← OpenQASM.kingston p bindings false
   let routed ← Routing.route expanded device revision labels g hints
-  let native ← translate b g initialZero routed.program
+  let native ← translate b g initialZero routed.program spare
   return ⟨expanded,routed,native⟩
 
 end LLVQM.Target.Native

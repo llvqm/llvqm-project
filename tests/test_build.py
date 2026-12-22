@@ -70,6 +70,17 @@ class Batch(unittest.TestCase):
             self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
             # The v0.1.1 schema already includes phase evidence.
             self.assertEqual(llvqm.recheck_build(dict(current, schema="llvqm.build/1"))["rechecked"], 1)
+            # Earlier exact builds had no optional proposal bit and ranked by wires first.
+            from llvqm.core import digest
+            previous = deepcopy(current)
+            report = previous["devices"]["forte"]["search"]
+            report["order"] = ["ancillas", "path_two_qubit_max", "path_depth_bound", "id"]
+            row, = report["candidates"]
+            del row["plan"]["phaseSpare"]
+            evidence = row["evidence"]
+            evidence["fields"]["proposal"] = digest(row["plan"])
+            evidence["sha256"] = digest(evidence["fields"])
+            self.assertEqual(llvqm.recheck_build(previous)["rechecked"], 1)
             del current["globalPhase"]
             with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
                 llvqm.recheck_build(current)
@@ -277,10 +288,42 @@ class Batch(unittest.TestCase):
             with self.assertRaisesRegex(llvqm.Error, "stale artifact"):
                 llvqm.recheck_build(saved)
 
+    def test_exact_phase_cost_and_replay(self):
+        ops = [op("h", q) for q in range(5)] + [op("cp", 0, 1, angles=["pi/4"])]
+        ops += [op("measure", q, slot=q) for q in range(5)]
+        case = flow(5, [block(ops, list(range(5)))], 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(case, targets="forte", output_dir=tmp)
+            self.assertEqual(result["status"], 0, result["diagnostics"])
+            search = result["devices"]["forte"]["search"]
+            self.assertEqual(search["tried"], 6)
+            base, spare = search["candidates"][:2]
+            self.assertEqual(dict(base["plan"], phaseSpare=True), spare["plan"])
+            self.assertEqual([x["metrics"]["two_qubit"] for x in (base, spare)], [54, 2])
+            self.assertEqual([x["allocation"]["wire"] for x in (base, spare)], [None, 5])
+            self.assertEqual([x["verdict"] for x in (base, spare)], ["checked"]*2)
+            winner = search["candidates"][search["selected"]]
+            self.assertTrue(winner["plan"]["phaseSpare"])
+            self.assertEqual(winner["metrics"]["two_qubit"], 2)
+            self.assertEqual(winner["equivalence"]["effective"], "exact")
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+            for field in ("order", "proposal", "allocation"):
+                tampered = deepcopy(result)
+                report = tampered["devices"]["forte"]["search"]
+                selected = report["candidates"][report["selected"]]
+                if field == "order":
+                    report["order"].reverse()
+                elif field == "proposal":
+                    selected["plan"]["phaseSpare"] = False
+                else:
+                    selected["allocation"]["wire"] = 0
+                with self.subTest(field=field), self.assertRaises(llvqm.Error):
+                    llvqm.recheck_build(tampered)
+
     def test_phase_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)
-            result = llvqm.build(case, targets="kingston", budget=2, output_dir=tmp)
+            result = llvqm.build(case, targets="kingston", budget=1, output_dir=tmp)
             self.assertEqual((result["status"], result["files"], result["directory"]), (3, [], None))
             diag, = result["diagnostics"]
             self.assertEqual(diag["code"], "phase-limit")
@@ -414,6 +457,17 @@ def tof : Circuit (Bool × Bool) := do
 
 
 class IBM(unittest.TestCase):
+    def test_phase_limit_is_per_candidate(self):
+        case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(case, targets="kingston", budget=2, output_dir=tmp)
+            search = result["devices"]["kingston"]["search"]
+            base, spare = search["candidates"]
+            self.assertEqual(base["diagnostic"]["code"], "phase-limit")
+            self.assertEqual((search["selected"], spare["allocation"]["wire"]), (1, 8))
+            self.assertEqual(spare["phase"]["gates"], 1)
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
     def test_two_devices(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = llvqm.build(EX/"bell.llq", targets=["forte", "kingston"],

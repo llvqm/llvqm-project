@@ -6,7 +6,7 @@ Check `bin/llvqm --version` after `lake build` and `llvqm.__version__` in Python
 
 - The standalone IR still uses `llvqm.ir/1`. Validate existing data with `bin/llvqm verify input.llqir`. A legacy line-oriented LLQ program must be rewritten as a Lean DSL file with `llq 1` and an entry point. See [the first example](../examples/choose.llq).
 - Keep `verify` for source or data validation and `check-isa` for a supplied physical circuit. `export --target ibm-kingston-composer-v1` remains the logical Composer route. For physical placement, constraints and per-file checks, use `build --target kingston`, `forte`, `h2` or `all`.
-- Preserve the existing `u3` scalar phase in imported or hand-written gates. See [phase corrections](Phase.md). Bind all free parameters before a device build. The compiler uses at most one initially zero auxiliary wire when its determinant test establishes necessity. Failure to find a short route alone cannot authorize this allocation.
+- Preserve the existing `u3` scalar phase in imported or hand-written gates. See [phase corrections](Phase.md). Bind all free parameters before a device build. The compiler can use one initially zero auxiliary wire for exact phase correction. If both strategies are available, `--objective` ranks them by cost and ties favor fewer wires. Use `--budget 1` to keep the baseline that allocates a wire only for a determinant obstruction.
 - For older Lean or Python integrations, migrate to the [typed linking example](../examples/Linked.lean) or the [public build API](Build.md). A successful simulator run alone gives no verdict on physical files.
 
 ## From build to diagnosis

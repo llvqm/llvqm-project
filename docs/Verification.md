@@ -108,7 +108,10 @@ The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends 
 
 ## From input to physical program
 
-Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`. A [clean auxiliary wire](Phase.md) requires a necessity witness and returns to zero.
+Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`.
+
+For [exact phase correction](Phase.md), `Phase.allocation_sound` establishes a free, in-range address and the initialization and restoration conditions. The baseline must exhibit a determinant obstruction to allocate the wire. An optional proposal must exhibit a nonzero debt and pass the determinant test in every segment.
+[`Native.corrections_agree`](../proofs/LLVQMProofs/Native.lean) proves that both successful corrections implement the same operator on the initialized subspace, including its scalar, and the auxiliary wire returns to zero. Python ranks the checked candidates. The theorem applies to either choice and makes no claim of cost optimality.
 
 The explicitly selected [standalone pipeline](../proofs/LLVQMProofs/Standalone.lean)
 binds the residual to the emitted program. `Projective.rebuild_segments`

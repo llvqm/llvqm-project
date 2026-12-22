@@ -8,7 +8,7 @@ from .metrics import Compilation, metrics
 from .native import contract, lower, theorem_for
 from .profiles import DEVICES, profile
 from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
-                     options, proposals, rank, search)
+                     options, proposals, rank, ranking_order, search)
 
 
 BUILD_SCHEMA = "llvqm.build/2"
@@ -105,7 +105,7 @@ def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
     optimized, history = trace(ir, plan["passes"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                    optimized=optimized, global_phase=global_phase)
+                    optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False))
     rebuilt["trace"] = history
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
@@ -307,8 +307,12 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
         raise Error("stale or inconsistent hardware profile")
     compare(global_phase, report["globalPhase"])
     options(report["objective"], report["budget"], report["seed"])
-    plans = list(proposals(ir, data, report["budget"], report["seed"]))
     trials = report["candidates"]
+    # Older manifests ranked by wire count before comparing physical costs.
+    legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
+    compare(ranking_order(report["objective"], legacy=legacy), report["order"])
+    plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
+                           global_phase=global_phase, legacy=legacy))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
     for row in trials:
@@ -319,7 +323,7 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
         compare(contract(global_phase, row["theorem"], residual, row["phase"]), eq)
         compare(digest(eq), row["evidence"]["fields"]["equivalence"])
         compare(digest(row["evidence"]["fields"]), row["evidence"]["sha256"])
-    ordered = rank(trials, report["objective"], global_phase=global_phase)
+    ordered = rank(trials, report["objective"], global_phase=global_phase, legacy=legacy)
     compare(report["tried"], len(plans))
     compare(report["eligible"], len(ordered))
     compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])

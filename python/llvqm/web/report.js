@@ -54,6 +54,7 @@
   const flag = value => value ? tr("Yes", "はい") : tr("No", "いいえ");
   const values = {
     "two-qubit": "最悪経路の2量子ビットゲート数", depth: "深さ", total: "2量子ビットゲート総数",
+    "optional phase wire for cost comparison": "コスト比較のために補助量子ビットを使用",
     "data-only phase": "データ量子ビットだけで補正",
     "standalone measured output with global phase witness": "単独実行の終端測定用に全体位相を記録",
     "determinant excludes a data-only phase correction": "行列式の制約により補助量子ビットが必要",

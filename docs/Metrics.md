@@ -47,8 +47,12 @@ sampling thread nor timing data participates in candidate selection.
 
 The default budget is six proposals per device, with seed zero. The
 upper bound is 64. The first proposal always uses the default pass
-pipeline, source wire order and primary decomposition. Later proposals
-vary the order of cancellation and rotation passes, native decompositions,
+pipeline, source wire order and primary decomposition. With exact phase,
+the search pairs each eligible plan with a second proposal using a clean
+phase wire. Both count toward the budget. A budget of one keeps the
+baseline, and a budget of two can compare both strategies on that layout.
+When no optional wire is eligible, the next slot goes to another plan.
+Later plans vary the order of cancellation and rotation passes, native decompositions,
 connected layouts and whether to retain terminal SWAPs. For sparse coupling graphs the placer
 attempts a connected embedding of the interactions. It follows chains
 from an endpoint and backtracks at dead ends, trying at most
@@ -88,15 +92,20 @@ optimization and [the staged file](Artifacts.md).
 Ranking requires the theorem for the requested [operator contract](Phase.md).
 An explicit projective run checks the residual for the entire standalone
 artifact with a separate [pipeline proof](../proofs/LLVQMProofs/Standalone.lean).
-The ranking excludes any trial missing a check. Whenever an eligible
-candidate uses no phase wire, it takes precedence over candidates using
-one. The remaining keys, in order, are
+The ranking excludes any trial missing a check. The objective determines
+the cost keys, in priority order.
 
 | Objective | First | Second | Third |
 | --- | --- | --- | --- |
-| `two-qubit` (default) | Worst-path two-qubit gates | Depth bound | Proposal number |
-| `depth` | Depth bound | Worst-path two-qubit gates | Proposal number |
-| `total` | Graph-wide two-qubit gates | Worst-path two-qubit gates | Depth bound, then proposal number |
+| `two-qubit` (default) | Worst-path two-qubit gates | Depth bound | — |
+| `depth` | Depth bound | Worst-path two-qubit gates | — |
+| `total` | Graph-wide two-qubit gates | Worst-path two-qubit gates | Depth bound |
+
+Ties favor fewer phase wires, then the earlier proposal. Each new plan
+records `phaseSpare` and the report records the full ranking order.
+`verify-build` reconstructs these decisions and rechecks the winning
+artifact. Earlier manifests without `phaseSpare` retain their original
+proposal sequence and wire-first ranking during verification.
 
 Metrics refer to the checked physical graph. They count CZ on Kingston,
 ZZ on Forte and two-operand QIR gate calls on H2, before any vendor
