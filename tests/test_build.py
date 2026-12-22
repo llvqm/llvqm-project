@@ -412,6 +412,19 @@ class Native(unittest.TestCase):
             with patch.object(module, "__version__", "0.0.1-stub", create=True):
                 with self.assertRaises(UnknownCapability):
                     llvqm.recheck_build(valid)
+            from llvqm import qir
+            run = qir.llvm_run
+
+            def other_version(args, *a, **kw):
+                if args[-1] == "--version" and Path(args[0]).name.startswith("llvm-dis"):
+                    return "LLVM version 99.1.2"
+                return run(args, *a, **kw)
+
+            with patch.object(qir, "llvm_run", side_effect=other_version):
+                with self.assertRaisesRegex(UnknownCapability, "llvm-dis version differs") as err:
+                    llvqm.recheck_build(valid)
+                self.assertIn(metadata["llvm-dis"], str(err.exception))
+                self.assertIn("99.1.2", str(err.exception))
             metadata["llvm-dis"] = "unknown"
             with self.assertRaises(llvqm.Error):
                 llvqm.recheck_build(valid)

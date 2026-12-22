@@ -327,6 +327,9 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
     rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase)
     codec = CODECS[name]
     path = folder/_artifact_name(name, global_phase)
+    if codec.tools:
+        # A changed receipt is a manifest error even if the installed tools differ.
+        compare(winner["evidence"]["fields"]["tools"], digest(item["artifact"]["tools"]))
     info = recheck(rebuilt["program"], codec, path, item["artifact"])
     compare(dict(proof="checked", constraints="checked", **info["checks"]), winner["checks"])
     compare(evidence(ir, bindings, data, plan, rebuilt, Verified(path, **info), global_phase), winner["evidence"])

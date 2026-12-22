@@ -67,8 +67,10 @@ The imported validator must match the distribution and version named by
 the frozen H2 profile. A missing or mismatched validator leaves H2
 unverified. The receipt's `tools` field in `devices.h2.artifact` records
 `quantinuum-qircheck`, `llvm-as`, `opt` and `llvm-dis` versions. They
-are bound to the winning candidate and compared on recheck. Keep the
-matching toolchain for reproducing that receipt.
+are bound to the winning candidate. A different installed LLVM version
+leaves the artifact unverified (exit 3) and reports both versions before
+decoding. Changed bytes or a receipt inconsistent with the winning
+candidate still fail verification (exit 1).
 A well-formed module can still fail the last check, for example when its
 true and false targets are exchanged. The reader intentionally rejects
 other QIR dialects and extra definitions, even if LLVM accepts them.
