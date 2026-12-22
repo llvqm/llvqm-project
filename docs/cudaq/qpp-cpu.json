@@ -1,8 +1,8 @@
 {
   "target": "qpp-cpu",
   "llvqm": "0.1.1",
-  "system": "Darwin",
-  "machine": "arm64",
+  "system": "Linux",
+  "machine": "x86_64",
   "tolerance": 1e-10,
   "shots": 1024,
   "cases": [
@@ -87,10 +87,10 @@
       "name": "qft",
       "maximumError": 1.1516640789849256e-16,
       "samples": {
-        "00": 242,
-        "01": 267,
-        "10": 241,
-        "11": 274
+        "00": 238,
+        "01": 273,
+        "10": 257,
+        "11": 256
       },
       "public": {
         "00": "00",
@@ -104,10 +104,10 @@
       "name": "wrong-sign",
       "maximumError": 1.1516640789849256e-16,
       "samples": {
-        "00": 266,
-        "01": 245,
-        "10": 256,
-        "11": 257
+        "00": 284,
+        "01": 219,
+        "10": 261,
+        "11": 260
       },
       "public": {
         "00": "00",
@@ -122,10 +122,10 @@
       "name": "missing-swap",
       "maximumError": 1.1516640789849256e-16,
       "samples": {
-        "00": 248,
-        "01": 266,
-        "10": 259,
-        "11": 251
+        "00": 269,
+        "01": 265,
+        "10": 243,
+        "11": 247
       },
       "public": {
         "00": "00",
@@ -184,14 +184,14 @@
       "name": "vocabulary",
       "maximumError": 3.510833468576701e-16,
       "samples": {
-        "000": 14,
-        "111": 24,
-        "010": 361,
-        "001": 19,
-        "110": 343,
-        "100": 121,
-        "011": 19,
-        "101": 123
+        "000": 18,
+        "111": 16,
+        "010": 351,
+        "001": 16,
+        "110": 377,
+        "100": 107,
+        "011": 37,
+        "101": 102
       },
       "public": {
         "000": "-",
@@ -206,7 +206,7 @@
       "sourceSHA256": "f7fe4517507ec58fc88f96f251c669d7a2d60e1c5369c3d12d11a1e31192720f"
     }
   ],
-  "compiler": "nvq++ Version  (https://github.com/NVIDIA/cuda-quantum 1750574c92c613ff76c52fdbaa9289d864a3d640)",
+  "compiler": "nvq++ Version 0.17.0 (https://github.com/NVIDIA/cuda-quantum )",
   "precision": "fp64",
   "gpu": false,
   "coherentSHA256": "8050631d2ab15573f7eb82c810f47b0e6b6bf0d113830f83cf7a3f06c1233e47",
