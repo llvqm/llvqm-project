@@ -1,0 +1,5 @@
+llq 1
+import LLVQM.Interference
+
+-- One typed selector stays live while the host reads successive inputs.
+def qjit := LLVQM.Interference.host

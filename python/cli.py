@@ -60,6 +60,33 @@ def _bindings(parser):
     parser.add_argument("--bind", type=_binding, action="append", default=[], metavar="NAME=ANGLE")
 
 
+def qjit_command(argv):
+    from llvqm import FamilySession
+    from llvqm.artifacts import strict_json
+    p = argparse.ArgumentParser(prog="llvqm qjit", allow_abbrev=False, description=(
+        "Load one trusted .llq host. Read classical JSON requests, one per line, "
+        "and write one LLVM ORC execution record per request."))
+    p.add_argument("input", type=Path, help="trusted Lean source defining qjit")
+    p.add_argument("-I", "--include", action="append", default=[], help="built Lean modules")
+    p.add_argument("--request", action="append", help="JSON request, repeat or omit to read stdin")
+    p.add_argument("--max-qubits", type=_natural, default=20)
+    draws = p.add_mutually_exclusive_group()
+    draws.add_argument("--samples", type=_path_samples)
+    draws.add_argument("--seed", type=_natural)
+    a = p.parse_args(argv)
+    status = 0
+    with FamilySession(a.input, paths=a.include, max_qubits=a.max_qubits) as session:
+        for line in a.request if a.request is not None else sys.stdin:
+            try:
+                request = strict_json(line.encode())
+                record = session.run(request, samples=a.samples, seed=a.seed)
+            except (ValueError, LookupError) as exc:
+                status = 1
+                record = {"error": str(exc)}
+            print(json.dumps(record, allow_nan=False), flush=True)
+    return status
+
+
 def report_command(argv):
     from llvqm.artifacts import strict_json
     from llvqm.report import write_report
@@ -307,6 +334,7 @@ Circuit tools
   opt           Optimize a circuit and optionally save a trace
   replay        Reapply a saved optimization trace
   run           Simulate or use the local LLVM JIT
+  qjit          Keep a typed .llq family open for JSON requests and ORC execution
   export        Write Lean source, QIR, OpenQASM, QPY, IR or CUDA-Q C++
 
 Try from the source root
@@ -316,6 +344,8 @@ Try from the source root
 
 Device checks use offline profiles. See docs/Build.md for dependencies and exit codes.""")
         return 0
+    if sys.argv[1:2] == ["qjit"]:
+        return qjit_command(sys.argv[2:])
     if sys.argv[1:2] == ["report"]:
         return report_command(sys.argv[2:])
     if sys.argv[1:2] == ["reduce"]:

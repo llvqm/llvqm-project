@@ -147,6 +147,10 @@ such as Forte still requires positive width. Execution limits, including
 is serialized to data-only `.llqir`. Source and selection expressions must
 both be trusted.
 
+For selection after startup, use [a live qJIT family](QJIT.md).
+The same host accepts one JSON request per line, checks each selected
+instance, invokes LLVM ORC and applies its typed decoder.
+
 ### Check the operator before reading it out
 
 [phase-family.llq](../examples/phase-family.llq) prepares a Boolean vector

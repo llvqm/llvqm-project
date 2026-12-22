@@ -1,4 +1,4 @@
-import LLVQM.PhaseFamily
+import LLVQM.Interference
 import LLVQM.Readout
 import LLVQM.Optimize
 import Lean.Elab.BuiltinCommand

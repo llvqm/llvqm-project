@@ -16,6 +16,15 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
 
+## Runtime specialization
+
+[Open family specialization](QJIT.md#what-the-record-establishes) checks
+the producer reference on each concrete request. The Lean audit covers
+specialization, exact stage inclusion, the interference experiment and
+relative phase. [Native tests](../tests/test_qjit.py) switch providers
+on a live host, count LLVM calls and compare decoded bits against the
+checked flow.
+
 ## Standalone terminal readout
 
 The [boundary check](../LLVQM/Target/Projective.lean) admits one static

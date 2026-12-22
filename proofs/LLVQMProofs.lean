@@ -14,6 +14,7 @@ import LLVQMProofs.FiniteField
 import LLVQMProofs.StageOperators
 import LLVQMProofs.Naturality
 import LLVQMProofs.PhaseRoutes
+import LLVQMProofs.Interference
 import LLVQMProofs.Projective
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization

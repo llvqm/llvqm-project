@@ -102,7 +102,7 @@ def _source_sites(ir, source, filename, sites):
     return result
 
 
-def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None):
+def lean_source(source, filename, paths):
     first, _, rest = source.partition("\n")
     if first.strip() != "llq 1":
         hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
@@ -121,6 +121,12 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     env.pop("LLVQM_OVERRIDE", None)
     env.pop("LLVQM_SOURCE_MAP", None)
     env.pop("LLVQM_FAMILY_INFO", None)
+    env.pop("LLVQM_OUTPUT", None)
+    return body, env
+
+
+def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None):
+    body, env = lean_source(source, filename, paths)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
         entry_line = body.count("\n") + 2

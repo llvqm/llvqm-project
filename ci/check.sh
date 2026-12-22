@@ -28,14 +28,14 @@ case "$suite" in
     ;;
 esac
 case "$suite" in
-  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_cudaq test_package test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking test_build.Batch test_debug.Steps test_debug.Differential test_debug.Reduction test_report.Reports ;;
+  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_qjit.Contracts test_cudaq test_package test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking test_build.Batch test_debug.Steps test_debug.Differential test_debug.Reduction test_report.Reports ;;
 esac
 case "$suite" in
   all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing test_kingston test_kingston_codec test_forte test_search.IBM test_build.IBM test_report.IBM ;;
 esac
 case "$suite" in
   all|native)
-    "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files test_search.H2 test_build.Native test_debug.NativeSteps test_debug.NativeComparison test_debug.NativeReduction test_report.Native
+    "$LLVQM_PYTHON" -m unittest -v test_flow.Native test_qjit.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files test_search.H2 test_build.Native test_debug.NativeSteps test_debug.NativeComparison test_debug.NativeReduction test_report.Native
     lake env lean --run tests/Native.lean
     lake env lean --run examples/Linked.lean
     ;;

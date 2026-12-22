@@ -1,4 +1,5 @@
 """QIR for the finite LLVQM control-flow graph. Only regenerated IR reaches ORC."""
+import hashlib
 import json
 import os
 import re
@@ -555,7 +556,7 @@ def _terminal_readout(ir):
         index = b["one"]
 
 
-def execute_batches(ir, batches, max_qubits, *, observe=False):
+def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None):
     if ir["qubits"] > min(24, max_qubits):
         raise LocalLimit(f"qJIT capacity exceeded: {ir['qubits']} qubits "
                     f"(--max-qubits {max_qubits}, hard limit 24)")
@@ -583,6 +584,11 @@ def execute_batches(ir, batches, max_qubits, *, observe=False):
         llvm_run([llvm("llvm-as"), module, "-o", bitcode])
         command = [llvm("lli"), "--jit-kind=orc", "--entry-function=llvqm_batch",
                    f"--dlopen={lib}", bitcode]
+        if emission is not None:
+            # Capture the actual verified source and the bytes handed to lli.
+            emission.update(engine="llvm-orc", entry="llvqm_batch", qir=qir,
+                            qirSha256=hashlib.sha256(qir.encode()).hexdigest(),
+                            bitcodeSha256=hashlib.sha256(bitcode.read_bytes()).hexdigest())
         resources = f'{ir["qubits"]} {slots(ir)}'
         for shots in batches:
             stdin = f"{resources} {len(shots)}\n" + "".join(
