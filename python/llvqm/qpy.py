@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import io
+import json
+import os
+from pathlib import Path
 import struct
+import subprocess
+import sys
 from .core import Error, binary64_angle
 
 
@@ -38,10 +43,59 @@ def _check_header(data):
 
 
 def decode(data, private, public):
+    try:
+        _check_header(data)
+    except (struct.error, OverflowError, EOFError) as exc:
+        raise Error(f"invalid QPY file: {exc}") from exc
+    if sys.platform == "linux":
+        return _isolated(data, private, public)
+    return _decode(data, private, public)
+
+
+def _isolated(data, private, public):
+    """Keep Qiskit's eager and lazy nested allocations inside the same worker."""
+    root = str(Path(__file__).resolve().parents[1])
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
+               MKL_NUM_THREADS="1", RAYON_NUM_THREADS="1")
+    env["PYTHONPATH"] = os.pathsep.join([root, *filter(None, sys.path)])
+    proc = subprocess.run([sys.executable, "-P", "-m", "llvqm.qpy", private, public],
+                          env=env, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode:
+        raise Error("QPY reader exceeded its memory limit or stopped unexpectedly")
+    try:
+        result = json.loads(proc.stdout)
+    except (ValueError, UnicodeError) as exc:
+        raise Error("invalid response from QPY reader") from exc
+    if "error" in result:
+        raise Error(result["error"])
+    return result["text"], result["registers"]
+
+
+def _limit_memory():
+    import resource
+    # Do not raise a tighter inherited limit. Limit only the worker, before
+    # importing Qiskit, and keep the limit through conversion of nested gates.
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    cap = 1024 ** 3
+    if soft == resource.RLIM_INFINITY or soft > cap:
+        resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+
+
+def _worker():
+    if sys.platform == "linux":
+        _limit_memory()
+    try:
+        text, registers = _decode(sys.stdin.buffer.read(), *sys.argv[1:])
+        result = dict(text=text, registers=registers)
+    except (Error, ValueError, TypeError, IndexError, KeyError, RecursionError) as exc:
+        result = dict(error=str(exc))
+    json.dump(result, sys.stdout, allow_nan=False)
+
+
+def _decode(data, private, public):
     from qiskit import qpy
     from qiskit.exceptions import QiskitError
     try:
-        _check_header(data)
         circuits = qpy.load(io.BytesIO(data))
         # Qiskit also materializes nested instructions lazily while iterating.
         return _convert(circuits, private, public)
@@ -129,3 +183,7 @@ def _convert(circuits, private, public):
 
     visit(circuit, {b: f"q[{i}]" for i,b in enumerate(circuit.qubits)}, bits)
     return "\n".join(lines), registers
+
+
+if __name__ == "__main__":
+    _worker()

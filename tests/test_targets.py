@@ -150,9 +150,33 @@ class Targets(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(l.Error):
                 read(source, "qasm")
         payload = l.export(flow(1, [block([op("x", 0)])], 0), "qpy")
+        from llvqm.qpy import _decode
         with patch("llvqm.qpy._convert", side_effect=CircuitError("invalid if_else width")):
             with self.assertRaisesRegex(l.Error, "invalid QPY"):
-                read(payload, "qpy")
+                _decode(payload, "private", "public")
+
+    def test_qpy_worker(self):
+        from unittest.mock import patch
+        from llvqm.qpy import _decode, _isolated, _limit_memory
+        import resource
+
+        ir = feedback_chain(2)
+        payload = l.export(ir, "qpy")
+        self.assertEqual(_isolated(payload, "llvqm_internal", "llvqm_out"),
+                         _decode(payload, "llvqm_internal", "llvqm_out"))
+        with patch("llvqm.qpy.subprocess.run") as run:
+            run.return_value.returncode = -9
+            with self.assertRaisesRegex(l.Error, "QPY reader.*memory"):
+                _isolated(payload, "private", "public")
+        unlimited = resource.RLIM_INFINITY
+        with patch.object(resource, "getrlimit", return_value=(unlimited, unlimited)), \
+                patch.object(resource, "setrlimit") as limit:
+            _limit_memory()
+            limit.assert_called_once_with(resource.RLIMIT_AS, (1024**3, unlimited))
+        with patch.object(resource, "getrlimit", return_value=(512*1024**2, unlimited)), \
+                patch.object(resource, "setrlimit") as limit:
+            _limit_memory()
+            limit.assert_not_called()
 
     def test_multi_bit_conditions(self):
         prefix = "OPENQASM 3.0; bit[2] c; c[0] = measure $0; c[1] = measure $1;\n"
