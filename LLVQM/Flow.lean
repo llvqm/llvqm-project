@@ -178,20 +178,29 @@ private def checkBlock (c : Flow) (model : IR.Program) (location : Nat → Nat �
 
 /-- Check closed parameters now and repeat after substitution. A free
     parameter cannot be used by a numerical or device realization. -/
-def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none) :
+def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none)
+    (location : Nat → Nat → String := fun i j => s!"block {i}, instruction {j}") :
     Result Unit := do
   let some k ← c.coefficients.stage? | return ()
-  for b in c.blocks do
-    for op in b.ops do
+  for b in c.blocks, bi in [:c.blocks.size] do
+    for op in b.ops, oi in [:b.ops.length] do
       if !op.angles.isEmpty then
         let call ← op.asCall c.params
         for a in call.args, i in [:call.args.length] do
           if env.isNone && a.any (fun t => c.params.contains t.symbol) then continue
           let (rad, pi) ← IR.coefficients (env.getD []) a
-          unless rad == 0 && IR.inStage k (IR.turnsFor call.gate i pi) do
-            throw s!"{op.name} argument {i}: unsupported angle in dyadic stage {k}"
+          let turns := IR.turnsFor call.gate i pi
+          unless rad == 0 && IR.inStage k turns do
+            let angle := op.angles[i]?.getD "?"
+            let reason := if rad != 0 then
+                s!"a nonzero rational radian term ({rad}) is outside every dyadic stage"
+              else if turns.den == 2 ^ turns.den.log2 then
+                s!"{turns} turns requires dyadic stage {turns.den.log2} or higher"
+              else
+                s!"{turns} turns is outside every dyadic stage"
+            throw s!"{location bi oi}: {op.name} argument {i} ({angle}): unsupported angle in dyadic stage {k}. {reason}"
 
-private def Flow.checkHeader (c : Flow) : Result Unit := do
+private def Flow.checkHeader (c : Flow) (location : Nat → Nat → String) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
   if c.blocks.isEmpty then throw "missing entry block"
   if c.qubits > maxWidth || c.width > maxWidth then
@@ -200,12 +209,12 @@ private def Flow.checkHeader (c : Flow) : Result Unit := do
     throw "duplicate or invalid parameter"
   unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do
     throw "invalid output register"
-  c.checkStage
+  c.checkStage none location
 
 /-- Visit blocks from the entry downwards and instructions in source order.
 The successful folds are also witnesses for the individual gate checks. -/
 def Flow.checkWith (c : Flow) (location : Nat → Nat → String) : Result Unit := do
-  c.checkHeader
+  c.checkHeader location
   let model ← c.coefficients.model
   let n := c.blocks.size
   let incoming := (Array.replicate n none).set! (n-1) (some {})

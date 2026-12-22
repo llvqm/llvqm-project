@@ -89,8 +89,12 @@ def body : Circuit Bool := do
             standard["coefficients"] = flow(0, [block([])], 0)["coefficients"]
             for sample in [.25, .75]:
                 self.assertEqual(l.run(ir, [sample]), l.run(standard, [sample]))
-        with self.assertRaisesRegex(l.Error, "unsupported angle"):
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: rz argument 0 \(pi/4\).*1/16 turns.*stage 4"):
             l.compile_source(source(3, "rz", "pi/4"))
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: p argument 0 \(0.3\).*radian.*outside every"):
+            l.compile_source(source(3, "p", "0.3"), "body with { coefficients := .dyadic 3 }")
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: p argument 0 \(pi/3\).*1/6 turns.*outside every"):
+            l.compile_source(source(3, "p", "pi/3"))
         with self.assertRaisesRegex(l.Error, "stage k"):
             l.compile_source(source(2, "p", "pi/4"))
         ir = l.compile_source(source(4, "rz", "pi/4"))
@@ -120,7 +124,8 @@ def body : Circuit Unit := do
         for action in ("bind", "lower", "expand", "run"):
             with self.subTest(action=action):
                 l.kernel(ir, action, bindings=[["theta", "pi/2"]])
-                with self.assertRaisesRegex(l.Error, "unsupported angle"):
+                angle = "pi/4" if action == "bind" else "theta"
+                with self.assertRaisesRegex(l.Error, rf"block 0, instruction 0: rz argument 0 \({angle}\).*1/16 turns.*stage 4"):
                     l.kernel(ir, action, bindings=[["theta", "pi/4"]])
         with self.assertRaisesRegex(l.Error, "unbound angle"):
             l.kernel(ir, "lower")
@@ -304,7 +309,7 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         for request in ("request 2 #v[false]", "request 1 #v[2]", "request (-1) #v[]"):
             with self.subTest(request=request), self.assertRaises(l.Error):
                 l.load(path, f"loadV1.measured ({request})")
-        with self.assertRaisesRegex(l.Error, "readout width mismatch"):
+        with self.assertRaisesRegex(l.Error, "--entry: error: readout width mismatch"):
             l.load(path, "loadV1.measured (request 1 #v[true]) with outputConfig 2")
         from llvqm.forte import terminal
         from llvqm.profiles import profile
