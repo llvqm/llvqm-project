@@ -207,6 +207,16 @@ private def testFamily : IO Unit := do
     "family allocation and public order"
   let out : Vector Bool 2 ← IO.ofExcept (p.complete [true, false])
   requireTest (out == #v[true, false] && !(p.complete [false]).isOk) "family decoder"
+  let stated := {e with
+    reference := fun _ => some fun _ => p.program.flow.blocks
+    coherentReference := fun _ => some fun _ => #[{ops := [⟨"x",[2],[],0⟩]}]}
+  requireTest ((stated.prepare req).isOk && (stated.coherent req).compile.isOk)
+    "both family references must propagate"
+  let mismatch := {stated with
+    reference := fun _ => some fun _ => #[]
+    coherentReference := fun _ => some fun _ => #[]}
+  requireTest (!(mismatch.prepare req).isOk && !(mismatch.coherent req).compile.isOk)
+    "a different declared program must reject compilation"
   let bad := {e with workspace := fun _ => 0}
   requireTest (!(bad.prepare req).isOk) "family workspace mismatch"
   let small := {e with admitRequest := fun r =>

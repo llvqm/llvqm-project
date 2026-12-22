@@ -16,13 +16,18 @@ universe u
 
 class SourceEntry (α : Type u) where
   lower : α → Config → Result (Checked × Array (List Site))
+  familyInfo : α → Option Lean.Json := fun _ => none
 
-instance {α} [Readout α] : SourceEntry (Circuit α) := ⟨fun c cfg => compileWithSites c cfg⟩
+instance {α} [Readout α] : SourceEntry (Circuit α) where
+  lower c cfg := compileWithSites c cfg
 instance {m} : SourceEntry (QJIT.EntryV1 m) where
   lower e cfg := do
     if e.coherent && (cfg.registers.getD []).any (·.width != 0) then
       throw "coherent entries have no public bits. Omit registers or use .measured for readout"
     e.compileWithSites cfg
+  familyInfo e := some <| Lean.Json.mkObj [
+    ("entry", if e.coherent then "coherent" else "measured"),
+    ("status", if e.reference.isSome then "reference-checked" else "unproved")]
 
 instance {sig : QJIT.Signature} : SourceEntry (QJIT.FamilyV1 sig) where
   lower _ _ := .error "expected a Circuit or EntryV1. For a FamilyV1 use family.measured request or family.coherent request"
@@ -30,6 +35,9 @@ instance {sig : QJIT.Signature} : SourceEntry (QJIT.FamilyV1 sig) where
 def emitEntry {α : Type u} [SourceEntry α] (c : α) (config : Config := {}) : IO Unit := do
   let (p, sites) ← IO.ofExcept (SourceEntry.lower c config)
   saveEntry (.ok p)
+  if let some dst ← IO.getEnv "LLVQM_FAMILY_INFO" then
+    if let some info := SourceEntry.familyInfo c then
+      IO.FS.writeFile dst info.compress
   if let some dst ← IO.getEnv "LLVQM_SOURCE_MAP" then
     IO.FS.writeFile dst (Lean.toJson sites).compress
 

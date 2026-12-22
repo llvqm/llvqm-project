@@ -105,6 +105,8 @@
   ["LLVQM.IR.FiniteStage.Model.laws", "fe8aec9bfc73a2c35dd15f4a938a6eb5e4ecc6b48c123ac17079892395fec887"],
   ["LLVQM.IR.FiniteStage.rule", "6a798aa0e38adeb3d3b216cc7a06ae2a3acb5c1babcecac58eabb70402cb9664"],
   ["LLVQM.QJIT.EntryV1.compile_spec", "e9f4de918e65079c76f77c507a0dca325668f9ba323fad97fc046dcc6232fb81"],
+  ["LLVQM.QJIT.FamilyV1.measured_spec", "320b2ba2d96c26768396900b5b7f5e8b3f0baf5f249df6aa37bb418e6b7f0a38"],
+  ["LLVQM.QJIT.FamilyV1.coherent_spec", "715e0c05f3b954d3365687739f301911d73e741ce994b58255e7b5e2b0c34bb7"],
   ["LLVQM.PhaseFamily.one_wire", "9e168d38620d3b008093d98b083a704c1d2cb03b1f081f8c99ddf4d2e853c31b"],
   ["LLVQM.PhaseFamily.stage_one_wire", "7c79a281410cc18319170e4834cac682f74bd32ec510a5a576e458784ea255d0"],
   ["LLVQM.PhaseFamily.\u03b6_norm", "4e9de7fe1e98b6f6ac9ad9ae24b52b58cfd2914ef0d32d1d030a26fb8bf55802"],

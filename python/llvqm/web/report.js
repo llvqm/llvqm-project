@@ -138,6 +138,13 @@
       span(n + tr(n === 1 ? " qubit" : " qubits", " 量子ビット")),
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
+    if (input.family) {
+      const checked = input.family.status === "reference-checked";
+      const kind = input.family.entry === "coherent" ? tr("Coherent", "コヒーレント") : tr("Measured", "測定付き");
+      const label = checked ? tr("Family matches reference graph", "回路族は参照グラフと一致") :
+        tr("Unproved family · no reference graph", "回路族は未証明 · 参照グラフなし");
+      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (checked ? "ok" : "unknown"))));
+    }
     const notes = data.diagnostics.filter(d => !d.device).map(item => {
       const status = item.severity === "unverified" ? 3 : 1;
       const stage = item.code.startsWith("simulation") ? tr("Simulation", "シミュレーション") :

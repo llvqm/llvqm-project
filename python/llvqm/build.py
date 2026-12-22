@@ -34,6 +34,19 @@ def aggregate(states):
     return 1 if 1 in states else 3 if 3 in states else 0
 
 
+def family_info(src):
+    """This records source translation validation, independently of device checks."""
+    if "family" not in src and "familyHash" not in src:
+        return None
+    info = src.get("family")
+    if (not isinstance(info, dict) or set(info) != {"entry", "status"}
+            or info["entry"] not in ("coherent", "measured")
+            or info["status"] not in ("unproved", "reference-checked")
+            or src.get("familyHash") != digest([src["hash"], info])):
+        raise Error("inconsistent family reference status")
+    return info
+
+
 def _input(source, entry, fmt, paths):
     if isinstance(source, dict):
         if entry is not None or fmt is not None:
@@ -48,9 +61,14 @@ def _input(source, entry, fmt, paths):
     paths = list(paths)
     for directory in paths:
         arguments.extend(["-I", str(directory)])
-    ir = load(source, entry, fmt, paths, locations=sites)
-    return dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
-                locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
+    family = {}
+    ir = load(source, entry, fmt, paths, locations=sites, family=family)
+    src = dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
+               locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
+    if family:
+        src.update(family=family, familyHash=digest([src["hash"], family]))
+        family_info(src)
+    return src
 
 
 def _optimize(ir, timings):
@@ -361,6 +379,7 @@ def recheck_build(result, directory=None):
         theorem_for(global_phase)
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
+        family_info(result["input"])
         optimization, _ = _optimize(ir, None)
         # llvqm.build/1 predates explanatory source ranges. Keep all original
         # replay fields mandatory, and recheck the new ranges whenever present.

@@ -100,7 +100,7 @@ def _source_sites(ir, source, filename, sites):
     return result
 
 
-def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None):
+def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None):
     first, _, rest = source.partition("\n")
     if first.strip() != "llq 1":
         hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
@@ -118,6 +118,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     env["LEAN_PATH"] = os.pathsep.join(search)
     env.pop("LLVQM_OVERRIDE", None)
     env.pop("LLVQM_SOURCE_MAP", None)
+    env.pop("LLVQM_FAMILY_INFO", None)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
         entry_line = body.count("\n") + 2
@@ -125,6 +126,10 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     with tempfile.TemporaryDirectory() as d:
         target = Path(d) / "circuit.json"
         env["LLVQM_OUTPUT"] = str(target)
+        family_path = Path(d) / "family.json"
+        if family is not None:
+            family.clear()
+            env["LLVQM_FAMILY_INFO"] = str(family_path)
         map_path = Path(d) / "sites.json"
         if locations is not None:
             env["LLVQM_SOURCE_MAP"] = str(map_path)
@@ -146,6 +151,8 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
         ir = kernel(json.loads(target.read_text()))
+        if family is not None and family_path.is_file():
+            family.update(json.loads(family_path.read_text()))
         if locations is not None:
             locations.clear()
             if map_path.is_file():
@@ -337,14 +344,16 @@ def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
     yield from run_samples(ir, samples(), bindings=bindings, jit=jit, max_qubits=max_qubits)
 
 
-def load(path, entry=None, fmt=None, paths=(), *, locations=None):
+def load(path, entry=None, fmt=None, paths=(), *, locations=None, family=None):
     import sys
+    if family is not None:
+        family.clear()
     if locations is not None:
         locations.clear()
     fmt = fmt or ("llq" if str(path) == "-" else Path(path).suffix[1:])
     data = sys.stdin.buffer.read() if str(path) == "-" else Path(path).read_bytes()
     if fmt == "llq":
-        return compile_source(data.decode(), entry, path, paths, locations=locations)
+        return compile_source(data.decode(), entry, path, paths, locations=locations, family=family)
     if entry is not None:
         raise Error("--entry requires Lean DSL input")
     if fmt in ("llqir", "json", "ir"):

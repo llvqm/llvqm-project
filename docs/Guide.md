@@ -115,7 +115,27 @@ Lean callers use `(loadV1.measured r).compile cfg` to obtain a checked program,
 or `loadV1.prepare r cfg` for typed decoding. For reuse, select
 `loadV1.coherent (request 2 #v[true,false])` with zero public bits. This
 entry omits the readout and rejects internal measurements, resets and
-classical branches. Quantum controls remain ordinary gates.
+classical branches. Quantum controls remain ordinary gates. If the body
+uses workspace, the producer must show that for **every** input on the
+data wires it returns all initially zero workspace wires to |0⟩, with no
+remaining entanglement, before reuse. Without that guarantee the operator
+acts on the data and workspace together. Checking the allocation and
+absence of measurements does not establish this property.
+
+A proof-carrying producer supplies a generator, a reference graph for each
+supported request and a theorem about that graph. Set `FamilyV1.reference`
+for measured instances and `FamilyV1.coherentReference` for the body alone.
+Each returns `some (fun _ => blocks)` or `none`. The compiler compares the
+full declared graph against each successful specialization. A mismatch
+rejects the request, including a difference in readout order. See the
+[phase generator](../LLVQM/PhaseFamily.lean) for both forms.
+
+A source build records `input.family.status` in its manifest and HTML report.
+`unproved` means the entry had no reference. `reference-checked` means that
+the graphs agreed for this request. A semantic theorem about the reference
+is a separate obligation. Neither label changes the device verdict.
+Rechecking a manifest checks consistency with the recorded IR and does
+not rerun trusted Lean source. A plain `.llqir` carries no producer claim.
 
 Length and type mismatches fail during Lean elaboration. The empty request
 `request 0 #v[]` produces zero wires and an empty result. A physical format

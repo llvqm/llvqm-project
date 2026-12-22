@@ -37,6 +37,27 @@ theorem QJIT.EntryV1.compile_spec {m : ℕ} (e : QJIT.EntryV1 m) (cfg : Config)
   · cases h
     exact ⟨shape, by simpa using width⟩
 
+namespace QJIT.FamilyV1
+
+universe u v w
+variable {sig : Signature.{u,v,w}}
+
+/-- The declaration belongs to the producer, so callers need no entry override. -/
+theorem measured_spec (e : FamilyV1 sig) (r : Request sig) (cfg : Config)
+    (ref : Unit → Array Block) (declared : e.reference r = some ref)
+    (p : Checked) (ok : (e.measured r).compile cfg = .ok p) :
+    p.flow = (e.measured r).specification cfg (ref ()) ∧
+      p.flow.width = sig.width r.T r.n r.args :=
+  EntryV1.compile_spec (e.measured r) cfg ref declared p ok
+
+theorem coherent_spec (e : FamilyV1 sig) (r : Request sig) (cfg : Config)
+    (ref : Unit → Array Block) (declared : e.coherentReference r = some ref)
+    (p : Checked) (ok : (e.coherent r).compile cfg = .ok p) :
+    p.flow = (e.coherent r).specification cfg (ref ()) ∧ p.flow.width = 0 :=
+  EntryV1.compile_spec (e.coherent r) cfg ref declared p ok
+
+end QJIT.FamilyV1
+
 namespace PhaseFamily
 open IR IR.FiniteStage Matrix Quantum
 
@@ -209,7 +230,7 @@ theorem specialization (n : ℕ) (bits : Vector Bool n) (cfg : Config)
       ∀ s : Dynamic.Segments ℂ n,
         body.foldl (Dynamic.segment (standard θ) p.flow.params) s =
           ((embed 3 ζ)^n • s.1, s.2) := by
-  obtain ⟨flow,width⟩ := QJIT.EntryV1.compile_spec (measured n bits) cfg
+  obtain ⟨flow,width⟩ := generator.measured_spec (request n bits) cfg
     (fun _ => #[{
       ops := preparation bits ++ gates n ++ measurements n
       output := (List.range n).map Int.ofNat }]) rfl p ok
@@ -222,8 +243,11 @@ theorem coherent_specialization (n : ℕ) (cfg : Config) (p : Checked)
       ∃ ops, p.flow.blocks = #[{ops := ops}] ∧
         (ops.foldl (Dynamic.segment (n:=n) (standard θ) p.flow.params) (1,[])).1 =
           (embed 3 ζ)^n • (1 : Operator ℂ n) := by
-  obtain ⟨flow,width⟩ := QJIT.EntryV1.compile_spec (coherent n) cfg
-    (fun _ => #[{ops := gates n}]) rfl p ok
+  obtain ⟨flow,width⟩ := generator.coherent_spec (request n (Vector.replicate n false)) cfg
+    (fun _ => #[{ops := preparation (Vector.replicate n false) ++ gates n}]) rfl p ok
+  have empty : preparation (Vector.replicate n false) = [] := by
+    simp [preparation, Vector.get]
+  simp only [empty, List.nil_append] at flow
   refine ⟨?_,width,gates n,?_,?_⟩
   · rw [flow]; rfl
   · rw [flow]; rfl

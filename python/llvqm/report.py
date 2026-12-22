@@ -10,7 +10,7 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices
+from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices, family_info
 from .core import Error, digest
 from .debug import Debugger
 
@@ -90,6 +90,8 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
             raise Error("missing report input")
         return data
     data["input"] = dict(name=src["name"], hash=src["hash"], locations=src.get("locations", []))
+    if family := family_info(src):
+        data["input"]["family"] = family
     data["input"]["qubits"] = src["ir"]["qubits"]
     data["input"]["blocks"] = src["ir"]["blocks"]
     data["input"]["registers"] = src["ir"]["registers"]

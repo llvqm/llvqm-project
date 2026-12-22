@@ -74,7 +74,13 @@ open Lean Elab Term in
 elab "llvqmSite%" : term => do
   let some pos := (← getRef).getPos? | return toExpr ("", 0, 0)
   let p := (← getFileMap).toPosition pos
-  return toExpr ((← getFileName), p.line, p.column+1)
+  -- A bundled generator is part of the audited declaration body. Keep
+  -- its coordinates stable across checkout roots, including CI workers.
+  let file ← getFileName
+  let mod ← getMainModule
+  let relative := mod.toString.replace "." "/" ++ ".lean"
+  let file := if (`LLVQM).isPrefixOf mod && file.endsWith ("/" ++ relative) then relative else file
+  return toExpr (file, p.line, p.column+1)
 
 /-- Measurement holds a typed continuation. It is evaluated in the compiler
     for each outcome, never in a backend. -/
