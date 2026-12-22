@@ -179,11 +179,11 @@ From the source checkout, first install the [toolchain](../README.md#compile-for
 
 ```sh
 python3.12 ci/package.py
-archive="$PWD/dist/llvqm-0.1.1.tar.gz"
+archive="$PWD/dist/llvqm-0.1.2.tar.gz"
 python3.12 ci/package.py --check "$archive"
 dest="$(mktemp -d)"
 tar -xzf "$archive" -C "$dest"
-cd "$dest/llvqm-0.1.1"
+cd "$dest/llvqm-0.1.2"
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt \
   -r python/requirements-h2.txt -r python/requirements-metrics.txt
@@ -202,11 +202,11 @@ On x86_64 Ubuntu 24.04 install the [build dependencies](../README.md#compile-for
 and GNU binutils. From a clean checkout with a matching source archive, run
 
 ```sh
-archive="$PWD/dist/llvqm-0.1.1.tar.gz"
+archive="$PWD/dist/llvqm-0.1.2.tar.gz"
 commit="$(git rev-parse HEAD)"
 out="$(mktemp -d)"
 .venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --output "$out" --adapters
-.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.1-linux-x86_64.tar.gz"
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.2-linux-x86_64.tar.gz"
 ```
 
 The [recipe](../ci/linux_bundle.py) compares the source with the checkout,
@@ -222,7 +222,8 @@ The build unpacks the bundle into a new location. It tests a symlinked CLI,
 three portable circuits and the Python API without Lean or Lake on PATH.
 It also uses Lean to regenerate all four examples from the relocated modules.
 `--adapters` adds Bell JIT execution, an HTML report and readback of the three
-device files. CI uses this option. The separate `--check` command compares
+device files. It also switches between R3 and Rinf in a running qJIT host
+using the relocated modules. CI uses this option. The separate `--check` command compares
 the archive, file modes, architecture, inventory and source hashes without
 executing the binary. Verify the whole archive against an independent
 release record as well. Native toolchain output can vary between builds.
@@ -238,4 +239,4 @@ Each changed archive needs a fresh review. The recipe and CI do not publish anyt
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
 - **Formal guarantees.** The proofs apply to the definitions in Lean. They do not establish end-to-end correctness for external parsers, file conversion, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
-- **Distribution.** [v0.1.0](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0) supplies a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc, Python 3.12 and the additional requirements for Lean source, JIT execution and device adapters. The source distribution requires building the executable.
+- **Distribution.** [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) supply a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc, Python 3.12 and the additional requirements for Lean source, JIT execution and device adapters. The source distribution requires building the executable.

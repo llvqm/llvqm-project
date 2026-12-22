@@ -1,0 +1,7 @@
+{
+  "version": "0.1.2",
+  "archive": "462f59958d36247693e049385900542171cbcf56b34d964fb38e292d3d1d47c6",
+  "agent": "Codex",
+  "decision": "approve",
+  "reason": "I verified both archive hashes, matched the source to the recorded commit and checked all 149 Linux files, including the embedded inventory, x86_64 ELF, startup instructions and notices. The retained smoke results cover relocation, four reproducible examples, JIT, three device readbacks and qJIT model switching."
+}

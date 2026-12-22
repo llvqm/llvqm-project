@@ -12,6 +12,26 @@ Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candid
 
 Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. A pass gives no quantitative evidence about developer performance relative to LLVM.
 
+## Recheck v0.1.2
+
+Use a checkout containing the [source record](../docs/releases/v0.1.2-candidate.json)
+and [Linux record](../docs/releases/v0.1.2-linux-x86_64-candidate.json).
+Follow [the technical checks](#reproduce-the-technical-checks) below with
+the exact source archive. Keep the verification directory from that run.
+Place both archives under `dist/` and replace `candidate-ID` with its name.
+
+```sh
+LLVQM_ROOT="$SUITE_ROOT" "$python" evaluation/decision.py \
+  dist/llvqm-0.1.2.tar.gz dist/checks/candidate-ID
+"$python" evaluation/linux_decision.py \
+  dist/llvqm-0.1.2-linux-x86_64.tar.gz dist/llvqm-0.1.2.tar.gz
+```
+
+The [source assessment](../docs/releases/v0.1.2.md) and
+[Linux assessment](../docs/releases/v0.1.2-linux-x86_64/README.md)
+identify the reviewed bytes. The Linux check reads the retained smoke
+test results and can run on a different architecture.
+
 ## Recheck v0.1.1
 
 Use a checkout with the [v0.1.1 assessment](../docs/releases/v0.1.1.md)
