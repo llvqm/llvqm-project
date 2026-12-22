@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 from .core import KERNEL, Error, compile_source, instruction, invoke, kernel, load
-from .qiskit_io import angle, read
+from .qiskit_io import angle, parse_qasm, read
 
 
 def _inspect(target, rows):
@@ -42,7 +42,6 @@ def check_input(path, target, entry=None, fmt=None, paths=()):
 
 
 def check_physical(source, target):
-    import openqasm3
     from openqasm3 import ast as a
 
     def wire(node):
@@ -55,6 +54,7 @@ def check_physical(source, target):
     lines = source.split("\n")
 
     sizes = {}
+    unsupported = []
 
     def address(expr, line):
         if isinstance(expr, a.Identifier):
@@ -95,13 +95,23 @@ def check_physical(source, target):
                 continue
             if isinstance(s, a.BranchingStatement):
                 cond = s.condition
-                if isinstance(cond, a.BinaryExpression) and cond.op.name in ("==", "!="):
-                    if not isinstance(cond.rhs, (a.BooleanLiteral, a.IntegerLiteral)) or cond.rhs.value not in (0, 1):
-                        raise Error(f"line {line}: expected a one-bit comparison")
+                comparison = isinstance(cond, a.BinaryExpression) and cond.op.name in ("==", "!=")
+                if comparison:
                     cond = cond.lhs
                 if isinstance(cond, a.UnaryExpression) and cond.op.name == "!":
                     cond = cond.expression
-                if address(cond, line) not in known:
+                size = sizes.get(cond.name, 0) if isinstance(cond, a.Identifier) else 0
+                if size > 1 and comparison and isinstance(s.condition.rhs, a.IntegerLiteral):
+                    if s.condition.rhs.value.bit_length() > size:
+                        raise Error(f"line {line}: comparison value exceeds register width")
+                    if sum(name == cond.name for name, _ in known) != size:
+                        raise Error(f"line {line}: uninitialized condition bit")
+                    unsupported.append(dict(line=line, instruction="if_else", severity="unverified",
+                                            message="multi-bit register comparison is unverified"))
+                elif comparison and (not isinstance(s.condition.rhs, (a.BooleanLiteral, a.IntegerLiteral))
+                                     or s.condition.rhs.value not in (0, 1)):
+                    raise Error(f"line {line}: expected a one-bit comparison")
+                elif address(cond, line) not in known:
                     raise Error(f"line {line}: uninitialized condition bit")
                 rows.append(dict(line=line, op=instruction("if_else"), depth=depth))
                 left = visit(s.if_block, known.copy(), depth+1)
@@ -109,6 +119,8 @@ def check_physical(source, target):
                 known = left & right
                 continue
             if isinstance(s, a.QuantumMeasurementStatement):
+                if not isinstance(s.measure, a.QuantumMeasurement):
+                    raise Error(f"line {line}: expected a measure expression")
                 if s.target is not None:
                     known.add(address(s.target, line))
                 op = instruction("measure", wire(s.measure.qubit))
@@ -125,10 +137,7 @@ def check_physical(source, target):
             rows.append(dict(line=line, op=op, depth=depth))
         return known
 
-    try:
-        statements = openqasm3.parse(source).statements
-    except openqasm3.parser.QASM3ParsingError as e:
-        raise Error(f"invalid OpenQASM: {e}") from e
+    statements = parse_qasm(source).statements
     if any(isinstance(s, a.QubitDeclaration) for s in statements):
         kernel(read(source.encode(), "qasm"))
         return _unplaced(target)
@@ -144,4 +153,8 @@ def check_physical(source, target):
         from .kingston import decode_rows
         return _inspect(target, decode_rows(source.encode()))
     visit(statements, set())
-    return _inspect(target, rows)
+    report = _inspect(target, rows)
+    report["findings"].extend(unsupported)
+    if unsupported and report["status"] == 0:
+        report.update(status=3, verdict="unverified")
+    return report

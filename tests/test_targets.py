@@ -100,6 +100,32 @@ class Targets(unittest.TestCase):
             check_physical('OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[1] llvqm_out;\n'
                            'pragma foo\nllvqm_out[0] = 1;', TARGET)
 
+    def test_invalid_qasm_and_lazy_qpy_errors(self):
+        from qiskit.circuit.exceptions import CircuitError
+        from unittest.mock import patch
+        for source in (b"", b"// comment", b"OPENQASM 3.0;",
+                       b"OPENQASM 3.0; qubit q; bit c; c = foo q;"):
+            with self.subTest(source=source), self.assertRaises(l.Error):
+                read(source, "qasm")
+        payload = l.export(flow(1, [block([op("x", 0)])], 0), "qpy")
+        with patch("llvqm.qpy._convert", side_effect=CircuitError("invalid if_else width")):
+            with self.assertRaisesRegex(l.Error, "invalid QPY"):
+                read(payload, "qpy")
+
+    def test_multi_bit_conditions(self):
+        prefix = "OPENQASM 3.0; bit[2] c; c[0] = measure $0; c[1] = measure $1;\n"
+        for n in (1, 2):
+            src = prefix + f"if (c == {n}) {{ x $2; }}"
+            report = check_physical(src, TARGET)
+            self.assertEqual(report["status"], 3)
+            self.assertTrue(any(f["line"] == 2 and "multi-bit" in f["message"]
+                                for f in report["findings"]))
+            self.assertEqual(check_physical(src + " rzz(-pi/4) $1, $2;", TARGET)["status"], 1)
+        prefix = "OPENQASM 3.0; qubit[2] q; bit[2] c; bit[2] d; c = measure q;\n"
+        for stmt in ("if (c == 2) { x q[0]; }", "if (c == 1) { x q[0]; }", "d = c;"):
+            with self.assertRaisesRegex(l.Error, "line 2: expected a one-bit comparison"):
+                read((prefix + stmt).encode(), "qasm")
+
     def test_qpy_registers_and_header(self):
         from qiskit import qpy
         from qiskit_aer import AerSimulator

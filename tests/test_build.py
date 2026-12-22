@@ -172,6 +172,8 @@ class Batch(unittest.TestCase):
                 result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp, global_phase="projective")
                 self.assertEqual((result["status"], result["files"], result["directory"]), (1, [], None))
                 self.assertEqual(result["diagnostics"][0]["code"], "projective-scope")
+                self.assertEqual(result["diagnostics"][0]["severity"], "error")
+                self.assertEqual(result["devices"]["forte"]["verdict"], "error")
             with self.assertRaisesRegex(llvqm.Error, "global phase"):
                 llvqm.build(frozen, targets="forte", global_phase="auto", output_dir=tmp)
             self.assertFalse(list(Path(tmp).iterdir()))

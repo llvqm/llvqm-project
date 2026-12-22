@@ -39,15 +39,20 @@ def _check_header(data):
 
 def decode(data, private, public):
     from qiskit import qpy
-    from qiskit.circuit.classical import expr
-    from qiskit.circuit import Clbit, ControlledGate
-    from qiskit.circuit.library import get_standard_gate_name_mapping
     from qiskit.exceptions import QiskitError
     try:
         _check_header(data)
         circuits = qpy.load(io.BytesIO(data))
+        # Qiskit also materializes nested instructions lazily while iterating.
+        return _convert(circuits, private, public)
     except (QiskitError, struct.error, OverflowError, EOFError) as exc:
         raise Error(f"invalid QPY file: {exc}") from exc
+
+
+def _convert(circuits, private, public):
+    from qiskit.circuit.classical import expr
+    from qiskit.circuit import Clbit, ControlledGate
+    from qiskit.circuit.library import get_standard_gate_name_mapping
     if len(circuits) != 1 or circuits[0].parameters:
         raise Error("expected one bound QPY circuit")
     circuit = circuits[0]

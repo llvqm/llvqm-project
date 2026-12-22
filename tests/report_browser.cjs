@@ -105,6 +105,13 @@ async function more(browser, locale, folder) {
   await fits();
   await page.locator("#language").press("Enter");
   assert.equal(await page.locator(".choice[aria-pressed=true]").innerText(), "Bell: 01 | XX: 10");
+  await load("identity", ja ? "合格" : "Checked", 0);
+  await page.locator(".operation").first().press("Enter");
+  assert.match(await page.locator(".source-point").innerText(), /id q0/);
+  await load("simulation-only-error", ja ? "未確認" : "Unverified", 3);
+  assert.match(await summary.innerText(), /1 \/ 1/);
+  await load("validator", ja ? "未確認" : "Unverified", 3);
+  assert.match(await page.locator(".findings .issue").innerText(), /python\/requirements-h2\.txt/);
   await load("failed", ja ? "失敗" : "Failed", 1);
   assert.match(await summary.innerText(), /0 \/ 1/);
   await load("simulation", ja ? "一部成功" : "Partial success", 1);
@@ -115,6 +122,7 @@ async function more(browser, locale, folder) {
   const issue = page.locator(".findings .issue");
   if (ja) {
     assert.match(await issue.innerText(), /openqasm3 を読み込めません/);
+    assert.match(await issue.innerText(), /python\/requirements\.txt/);
     assert.doesNotMatch(await issue.innerText(), /No module named/);
     await issue.locator("summary").click();
   }

@@ -137,6 +137,19 @@ class Reports(unittest.TestCase):
             with self.assertRaisesRegex(llvqm.Error, "inconsistent"):
                 llvqm.render_report(data)
 
+    def test_malformed_report_containers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = llvqm.build(flow(1, [block([])], 0), targets="forte", budget=1, output_dir=tmp)
+            src = Path(tmp)/"build.json"
+            dst = Path(tmp)/"report.html"
+            for changes in (dict(input=None), dict(devices=[])):
+                src.write_text(json.dumps(dict(data, **changes)))
+                result = launch("report", src, "-o", dst)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("llvqm: expected a build result", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse(dst.exists())
+
     def test_untrusted_text_and_destination(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = llvqm.build(flow(1, [block([op("x", 0)])], 0), targets="forte", budget=1, output_dir=tmp)

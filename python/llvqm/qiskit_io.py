@@ -257,8 +257,19 @@ def angle(node, lines=()):
     return render(value(node,{},lines)[0])
 
 
-def read(data, fmt):
+def parse_qasm(text):
     import openqasm3
+    try:
+        tree = openqasm3.parse(text)
+    except (openqasm3.parser.QASM3ParsingError, AttributeError) as exc:
+        # openqasm3 1.0.2 cannot compute a span for an empty token stream.
+        raise Error("invalid or empty OpenQASM source") from exc
+    if not tree.statements:
+        raise Error("expected at least one OpenQASM statement")
+    return tree
+
+
+def read(data, fmt):
     from openqasm3 import ast as a
     registers = None
     originals = {}
@@ -278,10 +289,7 @@ def read(data, fmt):
                 raise Error("invalid parameter metadata")
     from .qasm_static import Expander, integer
     exp = Expander(text,fmt=="qpy")
-    try:
-        tree = openqasm3.parse(text)
-    except openqasm3.parser.QASM3ParsingError as e:
-        raise Error("invalid OpenQASM source") from e
+    tree = parse_qasm(text)
     if tree.version not in (None,"3","3.0","3.1"):
         raise Error("expected OpenQASM 3")
     nodes = tree.statements
@@ -348,10 +356,16 @@ def read(data, fmt):
             raise Error(f"invalid address {reg}[{idx}]")
         return [table[reg][idx]]
 
+    def single_bit(expr, env):
+        addresses = refs(expr, cs, env)
+        if len(addresses) != 1:
+            raise Error(f"line {expr.span.start_line}: expected a one-bit comparison or assignment")
+        return addresses[0]
+
     def read_bit(expr, values, env=None):
         if isinstance(expr, (a.BooleanLiteral, a.IntegerLiteral)) and expr.value in (0,1):
             return -2 if expr.value else -1
-        addr, = refs(expr, cs, env)
+        addr = single_bit(expr, env)
         if addr not in values:
             raise Error(f"read before write: {addr}")
         return values[addr]
@@ -384,6 +398,8 @@ def read(data, fmt):
             if isinstance(s,tuple):
                 s,env = s
             if isinstance(s, a.QuantumMeasurementStatement):
+                if not isinstance(s.measure, a.QuantumMeasurement):
+                    raise Error(f"line {s.span.start_line}: expected a measure expression")
                 wires = refs(s.measure.qubit, qs, env)
                 exp.spend(len(wires))
                 keys = refs(s.target, cs, env) if s.target else [None]*len(wires)
@@ -393,14 +409,14 @@ def read(data, fmt):
                         values[key] = fresh
                     fresh += 1
             elif isinstance(s, a.ClassicalAssignment) and s.op.name == "=":
-                key, = refs(s.lvalue, cs, env)
+                key = single_bit(s.lvalue, env)
                 values[key] = read_bit(s.rvalue, values, env)
             elif isinstance(s, a.BranchingStatement):
                 expr = s.condition
                 invert = False
                 if isinstance(expr, a.BinaryExpression) and expr.op.name in ("==","!="):
                     if getattr(expr.rhs, "value", None) not in (0,1):
-                        raise Error("expected a one-bit comparison")
+                        raise Error(f"line {expr.span.start_line}: expected a one-bit comparison")
                     invert = (expr.op.name == "==") != bool(expr.rhs.value)
                     expr = expr.lhs
                 if isinstance(expr, a.UnaryExpression) and expr.op.name == "!":

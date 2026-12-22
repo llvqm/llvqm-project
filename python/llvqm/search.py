@@ -232,7 +232,7 @@ def diagnostic(exc, stage):
         tip = "Check the pinned device profile, adapters and toolchain."
     elif stage == "readback":
         tip = "Inspect the decoded field and the tool versions before using this file."
-    severity = "unverified" if unknown else "error" if code == "bindings" else "violation"
+    severity = "unverified" if unknown else "error" if code in ("bindings", "projective-scope") else "violation"
     return Diagnostic(code, reason, tip, severity).json()
 
 
