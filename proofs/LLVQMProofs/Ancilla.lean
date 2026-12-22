@@ -33,8 +33,11 @@ theorem zero_column (device : Family) (θ : String → ℝ) (a : Angle) (b : Boo
       if b then 0 else cis (angleValue θ (IR.normalize a)) := by
   have z : angleValue θ (IR.normalize zero) = 0 := by
     simp [zero, Angle.closed, normalize_eval]
+  by_cases h : a = zero
+  · subst a
+    cases b <;> simp [pulses, product, Matrix.one_apply, z, cis]
   cases device <;> cases b <;>
-    simp [pulses, product, pulseMatrix, z, gpi, twoByTwo, normalize_scaleAngle,
+    simp [pulses, h, product, pulseMatrix, z, gpi, twoByTwo, normalize_scaleAngle,
       Quantum.Gates.rz, Quantum.Gates.phases, Matrix.mul_apply, Matrix.diagonal_apply,
       Rat.smul_def, cis]
 
