@@ -285,6 +285,19 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaises(l.Error):
             l.load(EX / "choose.llq", "choose 3")
 
+    def test_entry_diagnostics(self):
+        path = EX / "family.llq"
+        with self.assertRaisesRegex(l.Error, r"--entry: error: .*FamilyV1.*measured.*coherent") as caught:
+            l.load(path, "loadV1")
+        self.assertNotIn("emitEntry", str(caught.exception))
+        with self.assertRaisesRegex(l.Error, r"--entry: error: coherent entries have no public bits.*registers"):
+            l.load(path, "loadV1.coherent (request 2 #v[true,false]) with outputConfig 2")
+        source = "llq 1\ndef plain : Circuit Unit := pure ()\n#circuit plain\n"
+        for override in (None, "plain"):
+            with self.assertRaisesRegex(l.Error, "plain.llq:3:.*#circuit.*#run.*with") as caught:
+                l.compile_source(source, override, filename="plain.llq")
+            self.assertNotIn("#llvqm_entry", str(caught.exception))
+
     def test_family_v1(self):
         path = EX / "family.llq"
         source = path.read_bytes()

@@ -12,13 +12,22 @@ def saveEntry (value : Result Checked) : IO Unit := do
   else
     IO.println checked.render
 
-class SourceEntry (α : Type) where
+universe u
+
+class SourceEntry (α : Type u) where
   lower : α → Config → Result (Checked × Array (List Site))
 
 instance {α} [Readout α] : SourceEntry (Circuit α) := ⟨fun c cfg => compileWithSites c cfg⟩
-instance {m} : SourceEntry (QJIT.EntryV1 m) := ⟨fun e cfg => e.compileWithSites cfg⟩
+instance {m} : SourceEntry (QJIT.EntryV1 m) where
+  lower e cfg := do
+    if e.coherent && (cfg.registers.getD []).any (·.width != 0) then
+      throw "coherent entries have no public bits. Omit registers or use .measured for readout"
+    e.compileWithSites cfg
 
-def emitEntry {α} [SourceEntry α] (c : α) (config : Config := {}) : IO Unit := do
+instance {sig : QJIT.Signature} : SourceEntry (QJIT.FamilyV1 sig) where
+  lower _ _ := .error "expected a Circuit or EntryV1. For a FamilyV1 use family.measured request or family.coherent request"
+
+def emitEntry {α : Type u} [SourceEntry α] (c : α) (config : Config := {}) : IO Unit := do
   let (p, sites) ← IO.ofExcept (SourceEntry.lower c config)
   saveEntry (.ok p)
   if let some dst ← IO.getEnv "LLVQM_SOURCE_MAP" then
@@ -37,6 +46,10 @@ open Lean Elab Command in
 elab "#circuit " value:term " with " cfg:term : command => do
   if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
     elabCommand (← `(#eval LLVQM.emitEntry $value $cfg))
+
+open Lean Elab Command in
+elab "#circuit " value:term : command =>
+  throwErrorAt value "#circuit needs a configuration. Use #run <entry> or #circuit <entry> with <config>"
 
 syntax "#llvqm_entry " term (" with " term)? : command
 macro_rules
