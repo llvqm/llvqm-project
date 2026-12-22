@@ -8,6 +8,25 @@ open LLVQM
 private def localModule (name : Lean.Name) : Bool :=
   (`LLVQM).isPrefixOf name || (`LLVQMProofs).isPrefixOf name
 
+/-- Only the toolchain and the Git dependencies in the proof lockfile
+    may supply modules outside the two replayed namespace roots. -/
+private def checkModuleOrigins (env : Lean.Environment) : IO Unit := do
+  let manifest ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "lake-manifest.json"))
+  let packages ← IO.ofExcept (manifest.getObjValAs? (Array Lean.Json) "packages")
+  let lib ← Lean.getLibDir (← Lean.findSysroot)
+  let mut roots := #[(← IO.FS.realPath lib).toString ++ "/"]
+  for pkg in packages do
+    if (← IO.ofExcept (pkg.getObjValAs? String "type")) == "git" then
+      let name ← IO.ofExcept (pkg.getObjValAs? String "name")
+      let dir := System.FilePath.mk ".lake/packages" / name / ".lake/build/lib/lean"
+      if ← dir.isDir then
+        roots := roots.push ((← IO.FS.realPath dir).toString ++ "/")
+  for name in env.header.moduleNames do
+    unless localModule name do
+      let path ← IO.FS.realPath (← Lean.findOLean name)
+      unless roots.any (fun root => path.toString.startsWith root) do
+        throw <| IO.userError s!"module {name} is outside the replay roots and trusted packages: {path}"
+
 /-- The same kernel replay operation as leanchecker, run once over the
 project's declarations. The starting environment contains only dependencies. -/
 private def replayProject (env : Lean.Environment) (targets : List Lean.Name) : IO Lean.Kernel.Environment := do
@@ -76,6 +95,7 @@ private def statementHashes (env : Lean.Kernel.Environment) (targets : List Name
   IO.ofExcept (Json.parse output)
 
 run_cmd do
+  checkModuleOrigins (← Lean.getEnv)
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
   let rules := cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++

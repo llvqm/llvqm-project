@@ -132,6 +132,24 @@ class Integration(unittest.TestCase):
             self.assertEqual(costs, dict(kingston=(505, 90), forte=(231, 30), h2=(0, 8))
                              if mode == "exact" else dict(kingston=(0, 20), forte=(0, 8), h2=(0, 8)))
 
+    def test_audit_rejects_unregistered_local_library(self):
+        proofs = ROOT/"proofs"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            marker = folder/"ExtraLibrary.lean"
+            marker.write_text("def extraLibraryValue : Nat := 1\n")
+            toolchain = (ROOT/"lean-toolchain").read_text().strip()
+            subprocess.run(["lean", "-o", "ExtraLibrary.olean", marker.name], cwd=folder,
+                           env=dict(os.environ, ELAN_TOOLCHAIN=toolchain), check=True)
+            source = "import ExtraLibrary\n" + (proofs/"Audit.lean").read_text()
+            env = dict(os.environ, LLVQM_AUDIT_OUTPUT=str(folder/"audit.json"),
+                       LEAN_PATH=os.pathsep.join([tmp, os.environ.get("LEAN_PATH", "")]))
+            check = subprocess.run(["lake", "env", "lean", "--stdin"], cwd=proofs, env=env,
+                                   input=source, capture_output=True, text=True)
+            self.assertNotEqual(check.returncode, 0)
+            self.assertIn("ExtraLibrary is outside the replay roots", check.stdout + check.stderr)
+            self.assertFalse((folder/"audit.json").exists())
+
     def test_audit_registry(self):
         self.assertEqual(self.audit["schema"], "llvqm.audit/1")
         self.assertEqual(self.audit["pipeline"], search.THEOREM)
