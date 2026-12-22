@@ -57,7 +57,10 @@ An exponential with a rational number of turns belongs to the selected
 phase domain when its reduced denominator divides 2ᵏ. The phase gate
 `p(pi/4)` uses 1/8 turn. A rotation `rz(pi/4)` uses ±1/16 turn, so it
 needs at least A₄. The validator checks the half angles used by rotations
-and the residual phase in `u3`. Bindings are checked again before
+and the residual phase in `u3`. For `u3(θ,φ,λ)` it checks θ/2, φ, λ
+and the combined scalar angle −(θ+φ+λ)/2. This admits
+`u3(pi/2,pi/4,7*pi/4)` in A₃, while `u3(pi/2,pi/4,0)` needs A₄.
+Bindings are checked again before
 simulation or target lowering. Nonzero rational radians and odd factors in
 the reduced denominator of a turn are outside this domain.
 

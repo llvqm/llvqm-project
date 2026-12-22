@@ -1,4 +1,4 @@
-import LLVQM.PhaseFamily
+import LLVQM.Target.Verify
 import LLVQM.Target.Check
 
 /-! Standalone terminal readout only. This rule belongs at the final
@@ -24,13 +24,46 @@ def eligible (g : Flow) : Result Slice :=
       s.output.any (· >= 0) = true then .ok s
   else .error "projective export requires a single static block with public terminal measurement and no reset"
 
-/-- Only remove a complete tensor on all wires following an X preparation.
-    Check the size first so a sparse, wide input never builds a large pattern. -/
+/-- Only fixed single-qubit gates are candidates. The certificate checks
+    the full 2 × 2 product, including both off-diagonal entries. -/
+def fixed (u : Op) : Bool :=
+  u.angles.isEmpty && ["id","x","y","z","h","s","sdg","t","tdg","sx"].contains u.name
+
+def certify (n a : Nat) (ops : List Op) : Option Nat :=
+  if a < n ∧ ops.all fixed = true then
+    match Exact.evalOne a ops with
+    | .ok m => (List.range 8).find? fun k =>
+        Exact.equal m (Exact.ident.scale (Exact.phase 0 ((k : Rat)/4)))
+    | .error _ => none
+  else none
+
+/-- Search longest first, stopping at the first fence or change of support.
+    The window bounds the work per instruction independently of flow width. -/
+def window (a : Nat) (ops : List Op) :=
+  ((ops.take 12).takeWhile fun x => x.wires == [a] && fixed x).length
+
+def search (n a : Nat) (ops : List Op) : Nat → Option (Nat × Nat)
+  | 0 => none
+  | d + 1 =>
+    match certify n a (ops.take (d+1)) with
+    | some k => some (d+1,k)
+    | none => search n a ops d
+
+def shortenAux (n : Nat) : Nat → List Op → List Op × Nat
+  | 0, xs => (xs,0)
+  | _+1, [] => ([],0)
+  | fuel+1, x :: xs =>
+    let a := x.wires.headD 0
+    match search n a (x :: xs) (window a (x :: xs)) with
+    | some (size,k) =>
+      let r := shortenAux n fuel ((x :: xs).drop size)
+      (r.1,k+r.2)
+    | none =>
+      let r := shortenAux n fuel xs
+      (x :: r.1,r.2)
+
 def shorten (n : Nat) (body : List Op) : List Op × Nat :=
-  let pre := body.take (body.length - 9*n)
-  if 9*n ≤ body.length ∧ pre.all (fun u => u.name == "x" || u.name == "barrier") = true ∧
-      body = pre ++ PhaseFamily.gates n then (pre,n)
-  else (body,0)
+  shortenAux n body.length body
 
 structure Reduction where
   source : Slice
@@ -54,6 +87,7 @@ def preview (p : Checked) (bindings : IR.Bindings) : Result Lean.Json := do
   let r ← reduce p
   let e ← OpenQASM.kingston r.reduced bindings false
   return Lean.Json.mkObj [("mode", Lean.toJson "projective"),
-    ("zeta8Exponent", Lean.toJson r.exponent), ("expanded", Lean.toJson e.flow)]
+    ("zeta8Exponent", Lean.toJson r.exponent),
+    ("shortened", Lean.toJson (decide (r.retained.length < r.source.body.length))), ("expanded", Lean.toJson e.flow)]
 
 end LLVQM.Target.Projective

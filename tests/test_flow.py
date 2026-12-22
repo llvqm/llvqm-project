@@ -69,6 +69,28 @@ class Core(unittest.TestCase):
         self.assertEqual(l.optimize(ir, ["h"])["blocks"], direct["blocks"])
         self.assertEqual(l.optimize(ir, ["x"]), ir)
 
+    def test_u3_stage_checks_the_combined_scalar(self):
+        src = """llq 1
+def turn (a b c : String) : Circuit Bool := do
+  let q ← qubit
+  applyGate .u3 [q] [a, b, c]
+  measure q
+#circuit turn "pi/2" "pi/4" "7*pi/4" with { coefficients := .dyadic 3 }"""
+        ir = l.compile_source(src)
+        self.assertEqual(ir, roundtrip(ir, "llqir"))
+        self.assertEqual(l.run(ir, [.25])["bits"], [True])
+        symbolic = l.compile_source(src, 'turn "pi/2" "pi/4" "l" with '
+                                    '{ params := ["l"], coefficients := .dyadic 3 }')
+        self.assertEqual(l.kernel(ir, "lower"), l.kernel(symbolic, "lower", bindings=[["l", "7*pi/4"]]))
+        for value, reason in [("0", "combined scalar"), ("pi/8", "argument 2"), ("1/4", "radian")]:
+            with self.subTest(angle=value):
+                with self.assertRaisesRegex(l.Error, reason):
+                    l.kernel(symbolic, "lower", bindings=[["l", value]])
+                with self.assertRaisesRegex(l.Error, reason):
+                    l.compile_source(src.replace("7*pi/4", value))
+        self.assertEqual(l.compile_source(src.replace("7*pi/4", "0").replace("dyadic 3", "dyadic 4"))
+                         ["coefficients"]["name"], "llvqm.dyadic/4")
+
     def test_finite_stages(self):
         def source(k, gate, angle):
             return f"""llq 1
@@ -396,8 +418,11 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
             self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+10*n)
             del ir["blocks"][0]["ops"][1]
             incomplete = l.kernel(ir, "projectivePreview")
-            self.assertEqual(incomplete["zeta8Exponent"], 0)
-            self.assertEqual(incomplete["expanded"], l.kernel(ir, "expand"))
+            # A damaged first word cannot erase the valid words on other wires.
+            self.assertEqual(incomplete["zeta8Exponent"], n-1)
+            expected = deepcopy(ir)
+            del expected["blocks"][0]["ops"][9:-n]
+            self.assertEqual(incomplete["expanded"], l.kernel(expected, "expand"))
         control = l.load(path, "controlled 4")
         observed = l.kernel(control, "projectivePreview")
         self.assertEqual(observed["zeta8Exponent"], 0)
@@ -410,6 +435,23 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
                    flow(1, [block([m], [-1])], 1)):
             with self.assertRaisesRegex(l.Error, "public terminal measurement"):
                 l.kernel(ir, "projectivePreview")
+
+    def test_projective_scalar_subwords(self):
+        def preview(ops):
+            ir = flow(3, [block(ops + [op("measure", 0)], [0])], 1)
+            p = l.kernel(ir, "projectivePreview")
+            return p["zeta8Exponent"], p["expanded"]["blocks"][0]["ops"][:-1]
+
+        # Spectator, reversed support, different preparation, and a non-family word.
+        sh = [op("s", 2), op("h", 2)]*3
+        zx = [op("z", 0), op("x", 0)]*2
+        prefix, suffix = [op("h", 1)], [op("h", 0)]
+        self.assertEqual(preview(prefix + sh + zx + suffix), (5, prefix+suffix))
+        self.assertEqual(preview([op("sdg", 0), op("s", 0)]), (0, []))
+        fenced = zx[:2]+[op("barrier", 0)]+zx[2:]
+        self.assertEqual(preview(fenced), (0, fenced))
+        split = zx[:2]+[op("z", 1), op("x", 1)]
+        self.assertEqual(preview(split), (0, split))
 
     def test_phase_family(self):
         path = EX / "phase-family.llq"

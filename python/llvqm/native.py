@@ -194,7 +194,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
             hints = propose(expanded, labels, topology, retain=retain, reverse=reverse,
                             lookahead=lookahead)
     except RouteError as exc:
-        shortened = global_phase == "projective" and preview["zeta8Exponent"] != 0
+        shortened = global_phase == "projective" and preview["shortened"]
         raise _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened) from exc
     try:
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
@@ -222,7 +222,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     if global_phase == "projective":
         exponent = result["equivalence"]["residual"]["zeta8Exponent"]
         if (preview.get("mode") != global_phase or exponent != preview.get("zeta8Exponent")
-                or exponent not in (0, ir["qubits"]) or aux is not None):
+                or aux is not None):
             raise Error("projective input or phase allocation differs from preview")
     physical = program["flow"]
     if check_control(physical, data) != view:

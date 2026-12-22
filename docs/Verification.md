@@ -20,9 +20,11 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 
 The [boundary check](../LLVQM/Target/Projective.lean) admits one static
 return block, a coherent body with optional barriers, and a nonempty
-measurement suffix with at least one public result. Its only shortening
-rule matches the complete phase family on all wires, optionally after X
-preparation and barriers. The exact optimizer never invokes this rule.
+measurement suffix with at least one public result. For each candidate
+single-wire word, `certify_sound` proves that the exact local product
+lifts to the recorded scalar on the entire register. `shorten_sound`
+composes these certificates, including changes of wire and retained
+instructions. The exact optimizer never invokes this rule.
 
 [Projective](../proofs/LLVQMProofs/Projective.lean) records a scalar u with
 u* u = 1 and U = uV. `Rel.transport` preserves both equations under an

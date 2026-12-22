@@ -149,20 +149,127 @@ theorem eligible_sound {f : Flow} {s : Slice} (ok : eligible f = .ok s) :
     assumption
   · contradiction
 
+private theorem fixed_action (n a : ℕ) (θ : String → ℝ) (ps : List String)
+    {u : Op} {v : Exact.Small} (ws : u.wires = [a]) (hf : fixed u = true)
+    (ok : Exact.readOne u = .ok v) : action n θ ps u = Exact.action n u := by
+  have h : ∃ g : Gate, g.parameters = 0 ∧ u.asCall ps = .ok ⟨g,[],[a]⟩ ∧
+      Exact.readOne u = Exact.basis g Target.Phase.zero := by
+    rcases u with ⟨name,wires,args,slot⟩
+    simp only at ws
+    subst wires
+    simp [fixed] at hf
+    rcases hf with ⟨rfl,rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl⟩
+    · exact ⟨.id,rfl,rfl,rfl⟩
+    · exact ⟨.x,rfl,rfl,rfl⟩
+    · exact ⟨.y,rfl,rfl,rfl⟩
+    · exact ⟨.z,rfl,rfl,rfl⟩
+    · exact ⟨.h,rfl,rfl,rfl⟩
+    · exact ⟨.s,rfl,rfl,rfl⟩
+    · exact ⟨.sdg,rfl,rfl,rfl⟩
+    · exact ⟨.t,rfl,rfl,rfl⟩
+    · exact ⟨.tdg,rfl,rfl,rfl⟩
+    · exact ⟨.sx,rfl,rfl,rfl⟩
+  obtain ⟨g,hg,hc,hr⟩ := h
+  have ht (r : ℚ) : IR.Exact.turn (standard θ) (piAngle r) =
+      IR.Exact.turn (standard Exact.θ) (piAngle r) := by
+    ext i j
+    cases i <;> simp [IR.Exact.turn, IR.Exact.phases, IR.Exact.spin, standard, standardPhase, diagonal_apply]
+  rw [action, hc, Exact.one_action n a ws ok]
+  rw [hr] at ok
+  rw [← Exact.basis_eval n a (g:=g) (args:=[]) ok]
+  cases g <;> simp only [Gate.parameters, reduceCtorEq] at hg
+  all_goals simp only [IR.Exact.denote, IR.Exact.gate, ht]
+  all_goals rfl
+
+private theorem fixed_matrix (n a : ℕ) (θ : String → ℝ) (ps : List String)
+    {xs : List Op} {v : Exact.Small} (hf : xs.all fixed = true)
+    (ok : Exact.evalOne a xs = .ok v) : matrix n θ ps xs = Exact.matrix n xs := by
+  induction xs generalizing v with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [Exact.evalOne] at ok
+    obtain ⟨p,hp,rest⟩ := Exact.bind_ok ok
+    obtain ⟨q,hq,_⟩ := Exact.bind_ok rest
+    simp only [List.all_cons, Bool.and_eq_true] at hf
+    unfold Exact.localOne at hp
+    split at hp
+    · rename_i ws
+      rw [matrix, Exact.matrix, ih hf.2 hq, fixed_action n a θ ps ws hf.1 hp]
+    · contradiction
+
+theorem scalar_eval (k : ℕ) : Exact.eval (Exact.phase 0 ((k : ℚ)/4)) = scalar k := by
+  rw [Exact.eval_phase, scalar, ← t_phase Exact.θ, ← (standardPhase Exact.θ).nsmul,
+    ← Nat.cast_smul_eq_nsmul ℚ]
+  have a : (k : ℚ) • (piAngle (1/4) + piAngle (1/4)) = piAngle (k/2) := by
+    simp [piAngle, Prod.mk_add_mk]
+    ring
+  rw [a]
+  change Target.Phase.cis _ = IR.Exact.spin (standard Exact.θ) _
+  rw [Exact.spin_pi]
+  congr 1
+  simp [Exact.arg]
+  ring
+
+theorem certify_sound (n a : ℕ) (θ : String → ℝ) (ps : List String)
+    (xs : List Op) {k : ℕ} (ok : certify n a xs = some k) :
+    matrix n θ ps xs = scalar k • (1 : Operator ℂ n) := by
+  unfold certify at ok
+  split at ok
+  case isFalse => contradiction
+  rename_i h
+  split at ok
+  case h_2 => contradiction
+  rename_i m hm
+  have hfind := List.find?_some ok
+  have e := Exact.equal_sound hfind
+  rw [fixed_matrix n a θ ps h.2 hm, Exact.one_eval n a xs hm, e, Exact.eval_scale,
+    Exact.eval_ident, scalar_eval, Exact.wire_scale ⟨a,h.1⟩, IR.Exact.wire_one]
+
+theorem search_sound (n a : ℕ) (xs : List Op) (width : ℕ) {d k : ℕ}
+    (ok : search n a xs width = some (d,k)) : certify n a (xs.take d) = some k := by
+  induction width with
+  | zero => contradiction
+  | succ i ih =>
+    rw [search] at ok
+    split at ok
+    · cases ok
+      assumption
+    · exact ih ok
+
+private theorem shortenAux_sound (n : ℕ) (θ : String → ℝ) (ps : List String)
+    (fuel : ℕ) (xs : List Op) (ok : xs.all coherent = true) :
+    (shortenAux n fuel xs).1.all coherent = true ∧
+    matrix n θ ps xs = scalar (shortenAux n fuel xs).2 • matrix n θ ps (shortenAux n fuel xs).1 := by
+  induction fuel generalizing xs with
+  | zero => simp [shortenAux, ok, scalar]
+  | succ fuel ih =>
+    cases xs with
+    | nil => simp [shortenAux, scalar]
+    | cons x xs =>
+      rw [shortenAux]
+      dsimp only
+      split
+      · rename_i d k h
+        have hcert := certify_sound n _ θ ps _ (search_sound _ _ _ _ h)
+        have hrest := ih ((x::xs).drop d) (List.all_eq_true.mpr fun y hy =>
+          List.all_eq_true.mp ok y (List.mem_of_mem_drop hy))
+        refine ⟨hrest.1, ?_⟩
+        dsimp only
+        conv => lhs; rw [← List.take_append_drop d (x::xs), matrix_append, hcert, hrest.2]
+        rw [Matrix.mul_smul, Matrix.mul_one, smul_smul]
+        simp only [scalar, pow_add]
+      · simp only [List.all_cons, Bool.and_eq_true] at ok
+        obtain ⟨h1,h2⟩ := ih xs ok.2
+        refine ⟨by simp [ok.1, h1], ?_⟩
+        dsimp only
+        rw [matrix, matrix, h2, Matrix.smul_mul]
+
 theorem shorten_sound (n : ℕ) (θ : String → ℝ) (ps : List String) (xs : List Op)
     (ok : xs.all coherent = true) :
     (shorten n xs).1.all coherent = true ∧
     Rel (scalar (shorten n xs).2) (matrix n θ ps xs) (matrix n θ ps (shorten n xs).1) := by
-  unfold shorten
-  dsimp only
-  split
-  · rename_i h
-    refine ⟨?_, scalar_norm _, ?_⟩
-    · exact List.all_eq_true.mpr fun x hx =>
-        List.all_eq_true.mp ok x (List.mem_of_mem_take hx)
-    · conv => lhs; rw [h.2.2]
-      rw [matrix_append, gates_matrix, Matrix.smul_mul, Matrix.one_mul]
-  · exact ⟨ok,scalar_norm _,by simp [scalar]⟩
+  obtain ⟨h,r⟩ := shortenAux_sound n θ ps xs.length xs ok
+  exact ⟨h, scalar_norm _, r⟩
 
 theorem body_acts (θ : String → ℝ) (ps : List String) (xs : List Op)
     (h : xs.all coherent = true) : Acts θ ps xs (matrix n θ ps xs) := by

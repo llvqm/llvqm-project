@@ -242,6 +242,18 @@ def single : Circuit Bool := do
             with self.assertRaises(llvqm.Error):
                 llvqm.recheck_build(result)
 
+    def test_projective_subword_build(self):
+        # The residual exponent is independent of the number of logical wires.
+        gates = [op("h", 0)] + [op("z", 1), op("x", 1)]*2
+        ir = flow(2, [block(gates+[op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp,
+                                 global_phase="projective")
+            self.assertEqual(result["status"], 0)
+            candidate = result["devices"]["forte"]["transformation"]
+            self.assertEqual(candidate["equivalence"]["residual"]["zeta8Exponent"], 4)
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
     def test_projective_scope(self):
         from llvqm.native import lower
         measured = op("measure", 0)

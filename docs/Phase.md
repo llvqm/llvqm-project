@@ -126,13 +126,19 @@ bit must come from a measurement. Reset, feedback and operations after
 a measurement are rejected. Device constraints still apply. An exact
 build that exceeds a limit never switches modes.
 
-The [boundary rule](../proofs/LLVQMProofs/Projective.lean) matches all
-9N gates of C_N in wire order, following optional X preparation and
-barriers. It removes the matched body and records the exponent N. Other
-bodies remain in place with exponent zero, including a controlled C₄
-or a sequence missing a T. The rule sees the checked operations, so a
-circuit name grants no permission to simplify it. Neither optimization
-nor linking invokes this rule.
+The [boundary rule](../proofs/LLVQMProofs/Projective.lean) examines
+contiguous words of up to 12 fixed gates on one wire, longest first.
+It multiplies their exact 2 × 2 matrices and removes a word only when
+all four entries agree with ζ₈ᵏ I for some 0 ≤ k < 8. It adds each k
+to the residual exponent. The checks use no numerical tolerance.
+Allowed gates are `id`, `x`, `y`, `z`, `h`, `s`, `sdg`, `t`, `tdg` and `sx`.
+A change of wire, a barrier, a control or a parameter ends the word.
+
+For example, each complete wire of C_N contributes one even with other
+preparations, spectator wires or a different wire order. Four alternating
+Z and X gates contribute four. A partial word stays in place unless its
+own product passes the same check. The sign on a controlled C₄ remains
+observable. Neither optimization nor linking invokes this rule.
 
 The [standalone theorem](../proofs/LLVQMProofs/Standalone.lean)
 `LLVQM.Target.Projective.rebuild_sound` establishes

@@ -176,6 +176,16 @@ private def checkBlock (c : Flow) (model : IR.Program) (location : Nat → Nat �
     incoming := arrive (arrive incoming b.one available) b.zero available
   return ⟨i,incoming,checked.written⟩
 
+private def checkStagePhase (k : Nat) (rad turns : Rat) (description : String) : Result Unit := do
+  unless rad == 0 && IR.inStage k turns do
+    let reason := if rad != 0 then
+        s!"a nonzero rational radian term ({rad}) is outside every dyadic stage"
+      else if turns.den == 2 ^ turns.den.log2 then
+        s!"{turns} turns requires dyadic stage {turns.den.log2} or higher"
+      else
+        s!"{turns} turns is outside every dyadic stage"
+    throw s!"{description}: unsupported angle in dyadic stage {k}. {reason}"
+
 /-- Check closed parameters now and repeat after substitution. A free
     parameter cannot be used by a numerical or device realization. -/
 def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none)
@@ -189,16 +199,14 @@ def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := 
         for a in call.args, i in [:call.args.length] do
           if env.isNone && a.any (fun t => c.params.contains t.symbol) then continue
           let (rad, pi) ← IR.coefficients (env.getD []) a
-          let turns := IR.turnsFor call.gate i pi
-          unless rad == 0 && IR.inStage k turns do
-            let angle := op.angles[i]?.getD "?"
-            let reason := if rad != 0 then
-                s!"a nonzero rational radian term ({rad}) is outside every dyadic stage"
-              else if turns.den == 2 ^ turns.den.log2 then
-                s!"{turns} turns requires dyadic stage {turns.den.log2} or higher"
-              else
-                s!"{turns} turns is outside every dyadic stage"
-            throw s!"{location bi oi}: {op.name} argument {i} ({angle}): unsupported angle in dyadic stage {k}. {reason}"
+          let angle := op.angles[i]?.getD "?"
+          checkStagePhase k rad (IR.turnsFor call.gate i pi)
+            s!"{location bi oi}: {op.name} argument {i} ({angle})"
+        if call.gate == .u3 then
+          let sum := call.args.flatten
+          unless env.isNone && sum.any (fun t => c.params.contains t.symbol) do
+            let (rad, pi) ← IR.coefficients (env.getD []) sum
+            checkStagePhase k (-rad / 2) (-pi / 4) s!"{location bi oi}: u3 combined scalar"
 
 private def Flow.checkHeader (c : Flow) (location : Nat → Nat → String) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
