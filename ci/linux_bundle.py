@@ -204,6 +204,14 @@ def smoke(archive, work, adapters):
         require(result["status"] == 0 and result["rechecked"] == 3 and (root/"bell.html").is_file(),
                 "incomplete adapter smoke test")
         log.append("Bell JIT, report and three device readbacks passed")
+        stream = run("bin/llvqm", "qjit", "examples/runtime-family.llq", "--samples", ".25",
+                     "--request", '{"model":"R3"}', "--request", '{"model":"Rinf"}',
+                     "--request", '{"model":"R3"}', env=env)
+        rows = [json.loads(line) for line in stream.splitlines()]
+        require([(r["model"], r["stage"], r["decoded"]) for r in rows] ==
+                [("R3", 3, [False]), ("Rinf", 4, [True]), ("R3", 3, [False])]
+                and all(r["orc"]["bitcodeSha256"] for r in rows), "relocated qJIT stream differs")
+        log.append("Relocated qJIT passed R3, Rinf, R3 with stages 3, 4, 3 and bits 0, 1, 0")
     return log
 
 

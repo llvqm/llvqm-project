@@ -55,6 +55,20 @@ For the Python API, use `PYTHONPATH=python .venv/bin/python` from the
 extracted root. Read the [guide](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Guide.md)
 and [build reference](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Build.md).
 
+## Switch models in a running host
+
+With the pinned Lean and LLVM tools above, run the trusted example once
+and send three requests through the same host.
+
+```sh
+bin/llvqm qjit examples/runtime-family.llq --samples .25 \
+  --request '{"model":"R3"}' --request '{"model":"Rinf"}' --request '{"model":"R3"}'
+```
+
+The three JSON lines have stages 3, 4 and 3. Their `decoded` fields are
+`[false]`, `[true]` and `[false]`. See the [qJIT guide](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/QJIT.md)
+for the coefficient models and the Python session API.
+
 ## Distribution
 
 Built for Linux x86_64 with Lean @LEAN@. The launcher
