@@ -1,0 +1,23 @@
+{
+  "archive": "462f59958d36247693e049385900542171cbcf56b34d964fb38e292d3d1d47c6",
+  "commit": "d58f261b5cfae8f8a79fa46488d6af8437676c6c",
+  "files": 149,
+  "gates": {
+    "agent": "pass",
+    "files": "pass",
+    "identity": "pass",
+    "smoke": "pass"
+  },
+  "reasons": [],
+  "review": {
+    "agent": "Codex",
+    "archive": "462f59958d36247693e049385900542171cbcf56b34d964fb38e292d3d1d47c6",
+    "decision": "approve",
+    "reason": "I verified both archive hashes, matched the source to the recorded commit and checked all 149 Linux files, including the embedded inventory, x86_64 ELF, startup instructions and notices. The retained smoke results cover relocation, four reproducible examples, JIT, three device readbacks and qJIT model switching.",
+    "version": "0.1.2"
+  },
+  "schema": "llvqm.linux-assessment/1",
+  "source": "1ab29168b828bf071285a129a99d52d98dcde5234f6d6c9a3ef9a8bc432f0dca",
+  "verdict": "pass",
+  "version": "0.1.2"
+}

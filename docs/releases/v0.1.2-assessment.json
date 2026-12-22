@@ -1,0 +1,32 @@
+{
+  "archive": "1ab29168b828bf071285a129a99d52d98dcde5234f6d6c9a3ef9a8bc432f0dca",
+  "audited": 242,
+  "commit": "d58f261b5cfae8f8a79fa46488d6af8437676c6c",
+  "evidence": "9ad55483338c1310a01ded1a98bba4e1df2c6063cbf38ccfe49e434e4faaad4a",
+  "gates": {
+    "agent": "pass",
+    "ci": "pass",
+    "files": "pass",
+    "identity": "pass",
+    "proofs": "pass"
+  },
+  "reasons": [],
+  "rechecked": 6,
+  "review": {
+    "agent": "Codex",
+    "archive": "1ab29168b828bf071285a129a99d52d98dcde5234f6d6c9a3ef9a8bc432f0dca",
+    "decision": "approve",
+    "reason": "I matched all 228 source files to the recorded commit and extracted tree, checked both CI snapshots and confirmed 303 passing tests, 242 replayed declarations and 1,679 pinned definitions. The Bell and Order results matched JIT execution, both HTML reports reproduced exactly, and all six device files matched their verification receipts.",
+    "version": "0.1.2"
+  },
+  "schema": "llvqm.assessment/2",
+  "source": "42874badd01a2a62ce99686ba79bede6b1ba59d2ee001fffcfc36b0cf2078d94",
+  "tests": {
+    "integration": 12,
+    "interop": 79,
+    "native": 53,
+    "python": 159
+  },
+  "verdict": "pass",
+  "version": "0.1.2"
+}
