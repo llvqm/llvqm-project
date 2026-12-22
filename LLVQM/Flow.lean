@@ -103,10 +103,16 @@ def Coefficients.model (c : Coefficients) : Result IR.Program := do
 
 private def maxWidth := 100000
 
+-- Ordinary gates have at most three operands. Keep their small-list check
+-- reducible by the kernel, and use a set for register-wide barriers.
+private def distinctWires (wires : List Nat) : Bool :=
+  if wires.length ≤ 3 then decide wires.Nodup
+  else (Std.HashSet.ofList wires).size == wires.length
+
 private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := do
   if let some q := op.wires.find? (· >= c.qubits) then
     throw s!"{op.name}: operand {q} out of range for {c.qubits} qubits"
-  unless (Std.HashSet.ofList op.wires).size == op.wires.length do
+  unless distinctWires op.wires do
     throw s!"{op.name}: repeated operand in {op.wires}"
   if op.name != "measure" && op.slot != 0 then throw "unexpected result slot"
   match op.name with
