@@ -1,4 +1,5 @@
 """QIR for the finite LLVQM control-flow graph. Only regenerated IR reaches ORC."""
+import hashlib
 import json
 import os
 import re
@@ -520,7 +521,7 @@ def verify_generated(ir, text):
 
 
 # Keep the exported QIR unchanged. Only the local ORC session has a batch
-# driver, which calls the verified entry point with fresh state for each shot.
+# driver. The runtime can sample a verified terminal suffix in one batch.
 _DRIVER = """
 declare i32 @llvqm_run(ptr)
 define i32 @llvqm_batch() {
@@ -537,7 +538,25 @@ def _instrument(text):
     return re.sub(r"^b(\d+):$", enter, text, flags=re.M) + "\ndeclare void @llvqm_enter(i64)\n"
 
 
-def execute_batches(ir, batches, max_qubits, *, observe=False):
+def _terminal_readout(ir):
+    """Only an unconditional path with a final sequence of measurements can share state."""
+    index = len(ir["blocks"]) - 1
+    measured = False
+    while True:
+        b = ir["blocks"][index]
+        for op in b["ops"]:
+            if op["name"] == "measure":
+                measured = True
+            elif op["name"] == "reset" or (measured and op["name"] != "barrier"):
+                return False
+        if b["test"] == -1:
+            return True
+        if b["test"] != -2 or not 0 <= b["one"] < index:
+            return False
+        index = b["one"]
+
+
+def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None):
     if ir["qubits"] > min(24, max_qubits):
         raise LocalLimit(f"qJIT capacity exceeded: {ir['qubits']} qubits "
                     f"(--max-qubits {max_qubits}, hard limit 24)")
@@ -554,6 +573,8 @@ def execute_batches(ir, batches, max_qubits, *, observe=False):
         code = (ROOT / "native/runtime.c").read_text()
         if observe:
             code = "#define LLVQM_OBSERVE 1\n" + code
+        elif _terminal_readout(ir):
+            code = "#define LLVQM_TERMINAL 1\n" + code
         for n in {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}:
             params = ", ".join(f"Handle a{j}" for j in range(n))
             code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
@@ -563,6 +584,11 @@ def execute_batches(ir, batches, max_qubits, *, observe=False):
         llvm_run([llvm("llvm-as"), module, "-o", bitcode])
         command = [llvm("lli"), "--jit-kind=orc", "--entry-function=llvqm_batch",
                    f"--dlopen={lib}", bitcode]
+        if emission is not None:
+            # Capture the actual verified source and the bytes handed to lli.
+            emission.update(engine="llvm-orc", entry="llvqm_batch", qir=qir,
+                            qirSha256=hashlib.sha256(qir.encode()).hexdigest(),
+                            bitcodeSha256=hashlib.sha256(bitcode.read_bytes()).hexdigest())
         resources = f'{ir["qubits"]} {slots(ir)}'
         for shots in batches:
             stdin = f"{resources} {len(shots)}\n" + "".join(

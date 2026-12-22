@@ -12,13 +12,16 @@ LLVQM/IR/Postfix.lean
 LLVQM/IR/Rules.lean
 LLVQM/IR/Theory.lean
 LLVQM/ISA.lean
+LLVQM/Interference.lean
 LLVQM/Number.lean
 LLVQM/Numeric.lean
 LLVQM/Optimize.lean
 LLVQM/PhaseFamily.lean
 LLVQM/Placement.lean
 LLVQM/QJIT.lean
+LLVQM/Readout.lean
 LLVQM/Routing.lean
+LLVQM/RuntimeFamily.lean
 LLVQM/Simulator.lean
 LLVQM/Target.lean
 LLVQM/Target/Check.lean
@@ -61,6 +64,7 @@ docs/Guide.md
 docs/Metrics.md
 docs/Native.md
 docs/Phase.md
+docs/QJIT.md
 docs/Reports.md
 docs/UX.md
 docs/Verification.md
@@ -78,6 +82,7 @@ examples/phase-cost.llq
 examples/phase-family.llq
 examples/physical.qasm
 examples/rotations.llq
+examples/runtime-family.llq
 examples/wide.llq
 lake-manifest.json
 lakefile.toml
@@ -105,9 +110,11 @@ proofs/LLVQMProofs/FieldImports.lean
 proofs/LLVQMProofs/FiniteField.lean
 proofs/LLVQMProofs/FiniteStage.lean
 proofs/LLVQMProofs/FlowSemantics.lean
+proofs/LLVQMProofs/Fold.lean
 proofs/LLVQMProofs/Forte.lean
 proofs/LLVQMProofs/Gates.lean
 proofs/LLVQMProofs/H2.lean
+proofs/LLVQMProofs/Interference.lean
 proofs/LLVQMProofs/Kingston/Angles.lean
 proofs/LLVQMProofs/Kingston/Decompose.lean
 proofs/LLVQMProofs/Kingston/Flow.lean
@@ -139,6 +146,7 @@ proofs/LLVQMProofs/Quantum/Gates.lean
 proofs/LLVQMProofs/Quantum/Measurement.lean
 proofs/LLVQMProofs/Routing.lean
 proofs/LLVQMProofs/Rules.lean
+proofs/LLVQMProofs/RuntimeFamily.lean
 proofs/LLVQMProofs/Semantics.lean
 proofs/LLVQMProofs/StageOperators.lean
 proofs/LLVQMProofs/Standalone.lean
@@ -146,6 +154,7 @@ proofs/LLVQMProofs/Symbolic.lean
 proofs/LLVQMProofs/Toffoli.lean
 proofs/LLVQMProofs/Transport.lean
 proofs/LLVQMProofs/Verify.lean
+proofs/definitions.json
 proofs/lake-manifest.json
 proofs/lakefile.toml
 proofs/lean-toolchain
@@ -171,6 +180,7 @@ python/llvqm/profiles.py
 python/llvqm/qasm_static.py
 python/llvqm/qir.py
 python/llvqm/qiskit_io.py
+python/llvqm/qjit.py
 python/llvqm/qpy.py
 python/llvqm/reduce.py
 python/llvqm/report.py
@@ -208,6 +218,7 @@ tests/test_package.py
 tests/test_phase.py
 tests/test_placement.py
 tests/test_profiles.py
+tests/test_qjit.py
 tests/test_release.py
 tests/test_report.py
 tests/test_routing.py

@@ -14,6 +14,10 @@ static size_t size, width, slots, draws, available, measured, written, outputs;
 static Z *state;
 static size_t *order;
 static unsigned char *results, *bits;
+/* In a verified terminal batch the QIR calls record their actual wire,
+   slot and output mappings. The state remains at the first measurement. */
+static bool terminal;
+static size_t *wire_masks, *projections;
 static const char *boolean(bool x) {return x ? "true" : "false";}
 
 #ifdef LLVQM_OBSERVE
@@ -37,7 +41,7 @@ static size_t slot(Handle r) {
 }
 void __quantum__rt__initialize(Handle unused) {
     (void)unused;
-    if (scanf("%zu", &available) != 1) fail("missing draw count");
+    if (!terminal && scanf("%zu", &available) != 1) fail("missing draw count");
     draws = measured = written = outputs = 0;
     memset(state, 0, size * sizeof(Z));
     memset(results, 0, slots);
@@ -133,9 +137,9 @@ static bool measure(Handle q, Handle r, bool reset) {
 }
 void G(mz)(Handle q,Handle r) {
     size_t i = slot(r);
-    bool b = measure(q,r,false);
-    results[i] = 1+b;
     if (measured >= slots) fail("too many measurements");
+    if (terminal) wire_masks[measured] = mask(q);
+    else results[i] = 1 + measure(q,r,false);
     order[measured++] = i;
 }
 void G(reset)(Handle q) {if(measure(q,NULL,true)) G(x)(q);}
@@ -155,6 +159,10 @@ void __quantum__rt__array_record_output(int64_t n,Handle label) {
     outputs = (size_t)n;
     bits = malloc(outputs + 1);
     if (!bits) fail("allocation failed");
+    if (terminal) {
+        projections = calloc(outputs + 1, sizeof(size_t));
+        if (!projections) fail("allocation failed");
+    }
 }
 void __quantum__rt__bool_record_output(bool value,Handle label) {
     (void)label;
@@ -162,16 +170,14 @@ void __quantum__rt__bool_record_output(bool value,Handle label) {
     bits[written++] = value;
 }
 void __quantum__rt__result_record_output(Handle r,Handle label) {
-    __quantum__rt__bool_record_output(__quantum__rt__read_result(r),label);
+    if (terminal) {
+        if (written >= outputs) fail("too many output bits");
+        projections[written++] = slot(r) + 1;
+    } else __quantum__rt__bool_record_output(__quantum__rt__read_result(r),label);
 }
 /* Write only completed shots. Each measurement slot is unique in checked IR. */
-static void finish(void) {
+static void write_result(void) {
     if (!bits || written != outputs) fail("incomplete output");
-    /* Discard draws for untaken branches before reading the next shot. */
-    for (size_t i = draws; i < available; ++i) {
-        double unused;
-        if (scanf("%lf", &unused) != 1) fail("missing draw");
-    }
 #ifdef LLVQM_OBSERVE
     printf("],");
 #else
@@ -185,8 +191,96 @@ static void finish(void) {
     printf("],\"draws\":%zu,\"bits\":[", draws);
     for (size_t i = 0; i < outputs; ++i) printf("%s%s", i ? "," : "", boolean(bits[i]));
     puts("]}");
-    free(bits);
-    bits = NULL;
+}
+
+static void discard_unused(void) {
+    for (size_t i = draws; i < available; ++i) {
+        double unused;
+        if (scanf("%lf", &unused) != 1) fail("missing draw");
+    }
+}
+
+/* A group is the set of shots sharing an outcome prefix. Its support
+   is disjoint from every other group. Visit basis indices in their original
+   order and renormalize at each draw, exactly as in scalar measure(). */
+typedef struct { uint32_t index, group; } Active;
+typedef struct { double weight, scale; uint32_t next; } Branch;
+typedef union { double sample; unsigned char value; } Draw;
+
+static void sample_terminal(size_t shots) {
+    if (shots > UINT32_MAX || (measured && shots > SIZE_MAX / measured))
+        fail("terminal batch too large");
+    Draw *data = calloc(measured ? shots * measured : 1, sizeof(Draw));
+    uint32_t *groups = calloc(shots, sizeof(uint32_t));
+    Branch *branches = calloc(2 * shots, sizeof(Branch));
+    if (!data || !groups || !branches) fail("allocation failed");
+    draws = measured;
+    for (size_t s = 0; s < shots; ++s) {
+        if (scanf("%zu", &available) != 1) fail("missing draw count");
+        if (available < measured) fail("invalid draw");
+        for (size_t d = 0; d < measured; ++d) {
+            double u;
+            if (scanf("%lf", &u) != 1 || !(u >= 0 && u < 1)) fail("invalid draw");
+            data[s * measured + d].sample = u;
+        }
+        discard_unused();
+    }
+
+    size_t active = 0;
+    if (measured)
+        for (size_t j = 0; j < size; ++j) active += state[j] != 0;
+    Active *basis = malloc((active + 1) * sizeof(Active));
+    if (!basis) fail("allocation failed");
+    if (active)
+        for (size_t j = 0, i = 0; j < size; ++j)
+            if (state[j] != 0) basis[i++] = (Active){(uint32_t)j, 0};
+    size_t count = 1;
+    for (size_t d = 0; d < measured; ++d) {
+        size_t bit = wire_masks[d];
+        memset(branches, 0, 2 * count * sizeof(Branch));
+        for (size_t i = 0; i < active; ++i) {
+            size_t j = basis[i].index;
+            branches[2 * (size_t)basis[i].group + !!(j & bit)].weight += creal(state[j]*conj(state[j]));
+        }
+        count = 0;
+        for (size_t s = 0; s < shots; ++s) {
+            Branch *pair = branches + 2 * (size_t)groups[s];
+            Draw *draw = &data[s * measured + d];
+            bool one = draw->sample * (pair[0].weight + pair[1].weight) < pair[1].weight;
+            Branch *child = &pair[one];
+            if (!(child->weight > 0)) fail("zero state");
+            if (!child->next) {
+                child->next = (uint32_t)++count;
+                child->scale = 1 / sqrt(child->weight);
+            }
+            groups[s] = child->next - 1;
+            draw->value = 1 + one;
+        }
+        size_t keep = 0;
+        for (size_t i = 0; i < active; ++i) {
+            size_t j = basis[i].index;
+            Branch child = branches[2 * (size_t)basis[i].group + !!(j & bit)];
+            if (!child.next) continue;
+            state[j] *= child.scale;
+            basis[keep++] = (Active){(uint32_t)j, child.next - 1};
+        }
+        active = keep;
+    }
+    for (size_t s = 0; s < shots; ++s) {
+        for (size_t d = 0; d < measured; ++d)
+            results[order[d]] = data[s * measured + d].value;
+        for (size_t j = 0; j < outputs; ++j)
+            if (projections[j]) {
+                unsigned value = results[projections[j] - 1];
+                if (!value) fail("uninitialized read");
+                bits[j] = value == 2;
+            }
+        write_result();
+    }
+    free(basis);
+    free(branches);
+    free(groups);
+    free(data);
 }
 
 int32_t llvqm_run(int64_t (*shot)(void)) {
@@ -198,9 +292,24 @@ int32_t llvqm_run(int64_t (*shot)(void)) {
     results = malloc(slots + 1);
     order = malloc((slots + 1) * sizeof(size_t));
     if (!state || !results || !order) fail("allocation failed");
-    for (size_t i = 0; i < shots; ++i) {
+#ifdef LLVQM_TERMINAL
+    terminal = shots > 1;
+#endif
+    if (terminal) {
+        wire_masks = malloc((slots + 1) * sizeof(size_t));
+        if (!wire_masks) fail("allocation failed");
         if (shot() != 0) fail("shot failed");
-        finish();
+        sample_terminal(shots);
+        free(projections);
+        free(wire_masks);
+        free(bits);
+        bits = NULL;
+    } else for (size_t i = 0; i < shots; ++i) {
+        if (shot() != 0) fail("shot failed");
+        discard_unused();
+        write_result();
+        free(bits);
+        bits = NULL;
     }
     free(order);
     free(results);

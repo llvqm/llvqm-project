@@ -9,15 +9,15 @@ noncomputable section
 namespace LLVQM.Target.Projective
 open IR Matrix LLVQM.Dynamic
 open Routing.Transport (Frame Matches marks)
-variable {n m : ℕ} {p : Checked} {s : Check.Proposal} {o : Output}
+variable {n m : ℕ} {p : Checked} {s : Check.Proposal} {o : Output} {keep : ℕ}
 
-theorem rebuilt (ok : rebuild p s = .ok o) :
+theorem rebuilt (ok : rebuild p s keep = .ok o) :
     Check.checkSource p s.bindings = .ok () ∧
     (∃ a, eligible p.flow = .ok a) ∧
     p.optimize s.passes = .ok o.result.optimized ∧
     parseAngle [] o.angle.render = .ok o.angle ∧
     ∃ f r, Phase.family s.device = .ok f ∧
-      reduce o.result.optimized = .ok r ∧ r.exponent = o.exponent ∧
+      reduce o.result.optimized keep = .ok r ∧ r.exponent = o.exponent ∧
       OpenQASM.kingston r.reduced s.bindings false = .ok o.result.candidate.expanded ∧
       Routing.route o.result.candidate.expanded s.device s.revision s.placement s.graph s.hints =
         .ok o.result.candidate.routed ∧
@@ -49,7 +49,7 @@ theorem rebuilt (ok : rebuild p s = .ok o) :
   exact ⟨source,⟨a,ha⟩,hq,hz,f,r,hf,hr,rfl,he,hd,ho,transport,hv⟩
 
 theorem rebuild_segments {R : Type} [CommRing R] [StarRing R]
-    (ok : rebuild p s = .ok o) (d : IR.Scalars R) (law : PassLaws d s.passes)
+    (ok : rebuild p s keep = .ok o) (d : IR.Scalars R) (law : PassLaws d s.passes)
     (i : ℕ) (state : Segments R p.flow.qubits) :
     (o.result.optimized.flow.blocks[i]?.getD {}).ops.foldl
         (Dynamic.segment d o.result.optimized.flow.params) state =
@@ -123,7 +123,7 @@ theorem program_json (o : Output) :
 /-- The optimization and expansion stages both preserve the exact
     operator. Only the explicit boundary reduction contributes ζ₈ᵏ. -/
 theorem logical {q e : Checked} {r : Reduction}
-    (opt : p.optimize s.passes = .ok q) (reduceOk : reduce q = .ok r)
+    (opt : p.optimize s.passes = .ok q) (reduceOk : reduce q keep = .ok r)
     (expanded : OpenQASM.kingston r.reduced s.bindings false = .ok e) :
     ∃ env, environment {params := p.flow.params} s.bindings = .ok env ∧
       Rel (scalar r.exponent)
@@ -170,7 +170,7 @@ theorem matched_readout {xs : List (Path n)} {ys : List (Path m)}
 
 def Output.witness (o : Output) := scalar o.exponent * phase o.angle
 
-theorem rebuild_sound (ok : rebuild p s = .ok o) :
+theorem rebuild_sound (ok : rebuild p s keep = .ok o) :
     (∃ a, eligible p.flow = .ok a) ∧
     p.optimize s.passes = .ok o.result.optimized ∧
     parseAngle [] o.angle.render = .ok o.angle ∧

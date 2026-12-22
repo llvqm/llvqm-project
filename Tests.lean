@@ -63,6 +63,13 @@ private def syndrome (rounds : Nat) : Circuit (Vector Bool (2 * rounds)) := do
     reset b
   return Vector.ofFn fun i => values.getD i.val false
 
+private def ignored (n : Nat) : Circuit Bool := do
+  let qs ← (Vector.range n).mapM fun _ => qubit
+  let last ← qubit
+  for q in qs do
+    let _ ← measure q
+  measure last
+
 private def projected : Circuit (Vector Bool 4) := do
   let a ← qubit
   let b ← qubit
@@ -207,6 +214,16 @@ private def testFamily : IO Unit := do
     "family allocation and public order"
   let out : Vector Bool 2 ← IO.ofExcept (p.complete [true, false])
   requireTest (out == #v[true, false] && !(p.complete [false]).isOk) "family decoder"
+  let stated := {e with
+    reference := fun _ => some fun _ => p.program.flow.blocks
+    coherentReference := fun _ => some fun _ => #[{ops := [⟨"x",[2],[],0⟩]}]}
+  requireTest ((stated.prepare req).isOk && (stated.coherent req).compile.isOk)
+    "both family references must propagate"
+  let mismatch := {stated with
+    reference := fun _ => some fun _ => #[]
+    coherentReference := fun _ => some fun _ => #[]}
+  requireTest (!(mismatch.prepare req).isOk && !(mismatch.coherent req).compile.isOk)
+    "a different declared program must reject compilation"
   let bad := {e with workspace := fun _ => 0}
   requireTest (!(bad.prepare req).isOk) "family workspace mismatch"
   let small := {e with admitRequest := fun r =>
@@ -274,12 +291,15 @@ def main : IO Unit := do
         "control and target order"
   let w ← IO.ofExcept (compile (wide 32))
   requireTest (w.flow.blocks.size == 1 && w.flow.blocks[0]!.ops.length == 32) "terminal enumeration"
-  let batch ← IO.ofExcept (compile (collected 17) { maxBranches := 0 })
-  requireTest (batch.flow.blocks.size == 1 && batch.flow.blocks[0]!.output == (List.range 17).map Int.ofNat)
+  let batch ← IO.ofExcept (compile (collected 64) { maxBranches := 0 })
+  requireTest (batch.flow.blocks.size == 1 && batch.flow.blocks[0]!.output == (List.range 64).map Int.ofNat)
     "bound measurements became conditionals"
-  let rounds ← IO.ofExcept (compile (syndrome 9) { maxBranches := 0 })
-  requireTest (rounds.flow.blocks.size == 1 && rounds.flow.blocks[0]!.ops.length == 36 &&
-    rounds.flow.blocks[0]!.output == (List.range 18).map Int.ofNat) "repeated readout and reset"
+  let dropped ← IO.ofExcept (compile (ignored 64) { maxBranches := 0 })
+  requireTest (dropped.flow.blocks.size == 1 && dropped.flow.blocks[0]!.ops.length == 65 &&
+    dropped.flow.blocks[0]!.output == [64]) "discarded measurements changed draw order"
+  let rounds ← IO.ofExcept (compile (syndrome 32) { maxBranches := 0 })
+  requireTest (rounds.flow.blocks.size == 1 && rounds.flow.blocks[0]!.ops.length == 128 &&
+    rounds.flow.blocks[0]!.output == (List.range 64).map Int.ofNat) "repeated readout and reset"
   let p ← IO.ofExcept (compile projected { maxBranches := 0 })
   requireTest (p.flow.blocks.size == 1 && p.flow.blocks[0]!.output == [1,-2,0,1]) "readout layout"
   let draw := fun i : Nat => if i == 0 then 0.25 else 0.75

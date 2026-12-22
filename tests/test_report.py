@@ -33,6 +33,28 @@ def check_artifact(test, view, saved):
 
 
 class Reports(unittest.TestCase):
+    def test_family_reference_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for path, entry, kind, status in [
+                    ("family.llq", None, "measured", "unproved"),
+                    ("phase-family.llq", "measured 1 #v[true]", "measured", "reference-checked"),
+                    ("phase-family.llq", "coherent 1", "coherent", "reference-checked")]:
+                with self.subTest(entry=entry):
+                    saved = llvqm.build(EX/path, entry=entry, targets="forte", budget=1, output_dir=folder)
+                    expected = dict(entry=kind, status=status)
+                    self.assertEqual(saved["input"]["family"], expected)
+                    self.assertNotIn("family", saved["input"]["ir"])
+                    self.assertEqual(model(llvqm.render_report(saved))["input"]["family"], expected)
+                    self.assertEqual(llvqm.recheck_build(saved)["status"], saved["status"])
+                    saved["input"]["family"]["status"] = (
+                        "reference-checked" if status == "unproved" else "unproved")
+                    with self.assertRaisesRegex(llvqm.Error, "family reference status"):
+                        llvqm.recheck_build(saved)
+                    with self.assertRaisesRegex(llvqm.Error, "family reference status"):
+                        llvqm.render_report(saved)
+            plain = llvqm.build(EX/"bell.llq", targets="forte", budget=1, output_dir=folder)
+            self.assertNotIn("family", plain["input"])
+
     def test_success_and_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -187,7 +209,8 @@ class Reports(unittest.TestCase):
             del old["input"]["locations"]
             self.assertEqual(llvqm.recheck_build(old)["files"], ["forte.json"])
             self.assertEqual(report_data(old)["input"]["locations"], [])
-            old["optimization"]["trace"][1]["changes"][0]["start"] += 1
+            step = next(r for r in old["optimization"]["trace"] if r["pass"] == "merge-rz")
+            step["changes"][0]["start"] += 1
             report["optimization"]["rewrites"][0]["originals"][0]["instruction"] += 1
             for doc in [old, report]:
                 with self.assertRaises(llvqm.Error):

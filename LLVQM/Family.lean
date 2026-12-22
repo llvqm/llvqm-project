@@ -10,6 +10,11 @@ structure FamilyV1 (sig : Signature.{u,v,w}) where
   family : Family sig
   workspace : Request sig → Nat
   admitRequest : Request sig → Result Unit := fun _ => .ok ()
+  /-- Optional specification including readout and public slot order.
+      Keep construction lazy so a rejected request never builds its graph. -/
+  reference : Request sig → Option (Unit → Array Block) := fun _ => none
+  /-- A separate graph for the body without the signature's readout. -/
+  coherentReference : Request sig → Option (Unit → Array Block) := fun _ => none
 
 /-- The width is the number of public bits, independent of the allocation. -/
 structure EntryV1 (width : Nat) where
@@ -23,9 +28,11 @@ variable {sig : Signature.{u,v,w}}
 
 def FamilyV1.measured (e : FamilyV1 sig) (r : Request sig) :
     EntryV1 (sig.width r.T r.n r.args) :=
-  ⟨fun _ => e.family.specialize r, r.n + e.workspace r, e.admitRequest r, false, none⟩
+  ⟨fun _ => e.family.specialize r, r.n + e.workspace r, e.admitRequest r, false, e.reference r⟩
 
-/-- Do not bind a terminal measurement and then discard its result. -/
+/-- Omit terminal readout. To use the body as an operator on the data
+    alone, the producer must prove it restores initially zero workspace to
+    zero for every data input. A graph comparison alone does not imply this. -/
 def FamilyV1.coherent (e : FamilyV1 sig) (r : Request sig) : EntryV1 0 where
   circuit _ := do
     let qs ← (Vector.range r.n).mapM fun _ => qubit
@@ -34,6 +41,7 @@ def FamilyV1.coherent (e : FamilyV1 sig) (r : Request sig) : EntryV1 0 where
   allocation := r.n + e.workspace r
   admissible := e.admitRequest r
   coherent := true
+  reference := e.coherentReference r
 
 /-- A proof-carrying producer can specify the ordered gates, observations,
     branches and result mapping independently of the DSL compiler. -/

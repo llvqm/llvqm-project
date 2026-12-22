@@ -3,6 +3,7 @@ from fractions import Fraction
 import json
 import math
 import re
+import warnings
 
 from .artifacts import Codec, radians
 from .core import Error, instruction, width
@@ -41,12 +42,21 @@ def readout(program):
                        if b["test"] == -1])
 
 
-def logical_bits(program, raw):
-    """Map measured bits in ascending classical index order onto one public exit."""
+def logical_bits(program, raw, *, order=None):
+    """Map ascending classical bits or an explicitly identified Qiskit counts key."""
+    if order == "qiskit":
+        return qiskit_bits(program, raw)
+    if order not in (None, "classical"):
+        raise Error("expected Kingston bit order 'classical' or 'qiskit'")
     ir = program["flow"]
     layout = readout(program)
     if not isinstance(raw, str) or len(raw) != len(layout["slots"]) or set(raw) - set("01"):
-        raise Error("invalid Kingston measurement string in classical index order")
+        raise Error("invalid Kingston measurement string in classical index order. "
+                    "Use qiskit_bits(program, key) for a counts key")
+    if order is None and len(raw) > 1:
+        warnings.warn("Kingston input assumed to be in ascending classical order. "
+                      "Pass order='classical' explicitly or use qiskit_bits(program, key) for Qiskit.",
+                      UserWarning, stacklevel=2)
     memory = [raw[j] for j in layout["slots"]]
     i = len(ir["blocks"])-1
     for _ in ir["blocks"]:
@@ -67,7 +77,7 @@ def qiskit_bits(program, key):
             or any(set(word) - set("01") for word in parts)):
         raise Error("invalid Kingston Qiskit counts key")
     raw = "".join(parts)[::-1]
-    return logical_bits(program, raw if name == OUT else raw[:count])
+    return logical_bits(program, raw if name == OUT else raw[:count], order="classical")
 
 
 def write(program):

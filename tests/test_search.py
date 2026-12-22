@@ -129,6 +129,29 @@ class Ranking(unittest.TestCase):
             result = lower(ir, data, labels=plans[1]["placement"], alternate=True)
             self.assertEqual(metrics(result["program"]["flow"])["two_qubit"], n - 1)
 
+    def test_steane_cz_budget(self):
+        # Use the three interaction streams in #165. Count actual native
+        # gates after the Lean kernel reconstructs the submitted layout.
+        code = [(2, 4), (2, 5), (0, 2), (0, 4), (0, 6), (1, 2),
+                (1, 5), (1, 6), (3, 4), (3, 5), (3, 6)]
+        cross = [(i, i+7) for i in range(7)]
+        bell = code + [(u+7, v+7) for u, v in code] + cross
+        memory = code + [(v, u) for u, v in cross]
+        data = profile("kingston")
+        for n, interactions, limit in [(7, code, 32), (14, memory, 57), (14, bell, 119)]:
+            with self.subTest(gates=len(interactions)):
+                ir = flow(n, [block([op("cx", *pair) for pair in interactions])], 0)
+                plans = list(search.proposals(ir, data, search.DEFAULT_BUDGET, 0))
+                self.assertTrue(plans[1]["lookahead"])
+                self.assertEqual(plans[:2], list(search.proposals(ir, data, 2, 0)))
+                p = plans[1]
+                result = lower(ir, data, labels=p["placement"], passes=p["passes"],
+                               alternate=p["alternate"], retain=p["retain"], reverse=p["reverse"],
+                               lookahead=p["lookahead"])
+                ops = result["program"]["flow"]["blocks"][0]["ops"]
+                self.assertLessEqual(sum(o["name"] == "cz" for o in ops), limit)
+                self.assertGreaterEqual(sum(o["name"] == "cz" for o in ops), len(interactions))
+
     def test_embedding_backtracks(self):
         # Following the lowest-valued edge from 0 reaches the dead end 1.
         edges = [[0, 1], [0, 2], [2, 3], [3, 4]]

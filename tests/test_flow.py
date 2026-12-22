@@ -50,7 +50,8 @@ class Core(unittest.TestCase):
         self.assertEqual(l.replay(ir, history), direct)
         self.assertNotIn("h", history[0]["pass"])
         for name, feature in (("h", "hadamard"), ("ch", "hadamard"), ("merge-rz", "phase"),
-                              ("cy", "phase"), ("t", "phase")):
+                              ("cy", "phase"), ("t", "phase"), ("fold-phase", "cyclotomic"),
+                              ("fold-rotations", "cyclotomic")):
             with self.assertRaisesRegex(l.Error, f"pass {name}.*{feature}"):
                 l.optimize(ir, ["x", name])
         with tempfile.TemporaryDirectory() as tmp:
@@ -68,6 +69,28 @@ class Core(unittest.TestCase):
         ir["coefficients"]["features"] = ["hadamard"]
         self.assertEqual(l.optimize(ir, ["h"])["blocks"], direct["blocks"])
         self.assertEqual(l.optimize(ir, ["x"]), ir)
+
+    def test_u3_stage_checks_the_combined_scalar(self):
+        src = """llq 1
+def turn (a b c : String) : Circuit Bool := do
+  let q ← qubit
+  applyGate .u3 [q] [a, b, c]
+  measure q
+#circuit turn "pi/2" "pi/4" "7*pi/4" with { coefficients := .dyadic 3 }"""
+        ir = l.compile_source(src)
+        self.assertEqual(ir, roundtrip(ir, "llqir"))
+        self.assertEqual(l.run(ir, [.25])["bits"], [True])
+        symbolic = l.compile_source(src, 'turn "pi/2" "pi/4" "l" with '
+                                    '{ params := ["l"], coefficients := .dyadic 3 }')
+        self.assertEqual(l.kernel(ir, "lower"), l.kernel(symbolic, "lower", bindings=[["l", "7*pi/4"]]))
+        for value, reason in [("0", "combined scalar"), ("pi/8", "argument 2"), ("1/4", "radian")]:
+            with self.subTest(angle=value):
+                with self.assertRaisesRegex(l.Error, reason):
+                    l.kernel(symbolic, "lower", bindings=[["l", value]])
+                with self.assertRaisesRegex(l.Error, reason):
+                    l.compile_source(src.replace("7*pi/4", value))
+        self.assertEqual(l.compile_source(src.replace("7*pi/4", "0").replace("dyadic 3", "dyadic 4"))
+                         ["coefficients"]["name"], "llvqm.dyadic/4")
 
     def test_finite_stages(self):
         def source(k, gate, angle):
@@ -199,6 +222,55 @@ def body : Circuit Unit := do
                 self.assertEqual(actual["bits"], expected["bits"])
                 self.assertEqual([b for _, b in actual["measurements"]], [True, False, True])
 
+    def test_recorded_measurement_loops(self):
+        source = """llq 1
+
+def rounds (n m : Nat) : Circuit (Vector Bool m) := do
+  let q ← qubit
+  let _ ← measure q
+  let mut bits : Array Bool := #[]
+  for _ in [:n] do
+    gate .x q
+    bits := bits.push (← measure q)
+    reset q
+    bits := bits.push (← measure q)
+  return Vector.ofFn fun i => bits.getD i.val true
+
+def bound : Circuit Bool := do
+  let bs ← rounds 1 2
+  return bs[0] && !bs[1]
+
+def adaptive : Circuit (Vector Bool 2) := do
+  let q ← qubit
+  gate .h q
+  let mut bits : Array Bool := #[]
+  for _ in [:2] do
+    if bits.getD 0 false then gate .x q
+    bits := bits.push (← measure q)
+  return Vector.ofFn fun i => bits.getD i.val false
+
+def inverted : Circuit (Vector Bool 1) := do
+  let q ← qubit
+  let mut bits : Array Bool := #[]
+  for _ in [:1] do
+    bits := bits.push (!(← measure q))
+  return Vector.ofFn fun i => bits.getD i.val false
+"""
+        sites = {}
+        ir = l.compile_source(source, "rounds 32 65", locations=sites)
+        b, = ir["blocks"]
+        self.assertEqual(b["output"], [*range(1, 65), -2])
+        self.assertEqual([sites[0, k]["line"] for k in range(5)], [5, 8, 9, 10, 11])
+        shot = l.run(ir, [.25]*97)
+        self.assertEqual(word(shot), "10"*32 + "1")
+        self.assertEqual(shot["draws"], 97)
+        self.assertEqual(word(l.run(l.compile_source(source, "bound"), [.25]*4)), "1")
+        self.assertEqual(word(l.run(l.compile_source(source, "inverted"), [.25])), "1")
+        feedback = l.compile_source(source, "adaptive")
+        self.assertTrue(any(b["test"] >= 0 for b in feedback["blocks"]))
+        self.assertEqual(word(l.run(feedback, [.25]*2)), "10")
+        self.assertEqual(word(l.run(feedback, [.75]*2)), "00")
+
     def test_measurement_sharing(self):
         source = """llq 1
 def pair : Circuit (Bool × Bool) := do
@@ -285,6 +357,44 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaises(l.Error):
             l.load(EX / "choose.llq", "choose 3")
 
+    def test_entry_diagnostics(self):
+        path = EX / "family.llq"
+        with self.assertRaisesRegex(l.Error, r"--entry: error: .*FamilyV1.*measured.*coherent") as caught:
+            l.load(path, "loadV1")
+        self.assertNotIn("emitEntry", str(caught.exception))
+        with self.assertRaisesRegex(l.Error, r"--entry: error: coherent entries have no public bits.*registers"):
+            l.load(path, "loadV1.coherent (request 2 #v[true,false]) with outputConfig 2")
+        source = "llq 1\ndef plain : Circuit Unit := pure ()\n#circuit plain\n"
+        for override in (None, "plain"):
+            with self.assertRaisesRegex(l.Error, "plain.llq:3:.*#circuit.*#run.*with") as caught:
+                l.compile_source(source, override, filename="plain.llq")
+            self.assertNotIn("#llvqm_entry", str(caught.exception))
+
+    def test_family_metadata_follows_the_emitted_entry(self):
+        from llvqm.core import invoke, lean_source
+
+        family = "#run LLVQM.PhaseFamily.measured 1 #v[true]\n"
+        plain = "#run (pure false : Circuit Bool)\n"
+        info = {}
+        with self.assertRaisesRegex(l.Error, "multiple entry points"):
+            l.compile_source("llq 1\n" + family + plain, family=info)
+        self.assertEqual(info, {})
+
+        # Reuse the metadata destination across two successful emissions.
+        # The second program must not inherit the first program's reference.
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp)/"family.json"
+            for name, entry in [("family", family), ("plain", plain)]:
+                source, env = lean_source("llq 1\n" + entry, "input.llq", ())
+                target = Path(tmp)/(name + ".llqir")
+                env.update(LLVQM_OUTPUT=str(target), LLVQM_FAMILY_INFO=str(meta))
+                invoke(["lean", "--stdin"], source, env)
+                self.assertTrue(target.is_file())
+                if name == "family":
+                    self.assertEqual(json.loads(meta.read_text()),
+                                     dict(entry="measured", status="reference-checked"))
+            self.assertFalse(meta.exists())
+
     def test_family_v1(self):
         path = EX / "family.llq"
         source = path.read_bytes()
@@ -331,11 +441,14 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
                              ["x"] + ["measure"]*n)
             self.assertEqual(reduced["blocks"][0]["output"], list(reversed(range(n))))
             self.assertEqual(l.run(reduced, [.25]*n)["bits"], payload[::-1])
-            self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+10*n)
+            self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+7*n)
             del ir["blocks"][0]["ops"][1]
             incomplete = l.kernel(ir, "projectivePreview")
-            self.assertEqual(incomplete["zeta8Exponent"], 0)
-            self.assertEqual(incomplete["expanded"], l.kernel(ir, "expand"))
+            # A damaged first word cannot erase the valid words on other wires.
+            self.assertEqual(incomplete["zeta8Exponent"], n-1)
+            expected = deepcopy(ir)
+            del expected["blocks"][0]["ops"][9:-n]
+            self.assertEqual(incomplete["expanded"], l.kernel(expected, "expand"))
         control = l.load(path, "controlled 4")
         observed = l.kernel(control, "projectivePreview")
         self.assertEqual(observed["zeta8Exponent"], 0)
@@ -348,6 +461,23 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
                    flow(1, [block([m], [-1])], 1)):
             with self.assertRaisesRegex(l.Error, "public terminal measurement"):
                 l.kernel(ir, "projectivePreview")
+
+    def test_projective_scalar_subwords(self):
+        def preview(ops):
+            ir = flow(3, [block(ops + [op("measure", 0)], [0])], 1)
+            p = l.kernel(ir, "projectivePreview")
+            return p["zeta8Exponent"], p["expanded"]["blocks"][0]["ops"][:-1]
+
+        # Spectator, reversed support, different preparation, and a non-family word.
+        sh = [op("s", 2), op("h", 2)]*3
+        zx = [op("z", 0), op("x", 0)]*2
+        prefix, suffix = [op("h", 1)], [op("h", 0)]
+        self.assertEqual(preview(prefix + sh + zx + suffix), (5, prefix+suffix))
+        self.assertEqual(preview([op("sdg", 0), op("s", 0)]), (0, []))
+        fenced = zx[:2]+[op("barrier", 0)]+zx[2:]
+        self.assertEqual(preview(fenced), (0, fenced))
+        split = zx[:2]+[op("z", 1), op("x", 1)]
+        self.assertEqual(preview(split), (0, split))
 
     def test_phase_family(self):
         path = EX / "phase-family.llq"
@@ -581,8 +711,69 @@ def wrong : Circuit Bool := do
             self.assertEqual(result, l.optimize(ir, pipeline))
             self.assertEqual(l.replay(ir, rows), result)
 
+    def test_exact_phase_folding(self):
+        source = """llq 1
+def merges : Circuit Bool := do
+  let q ← qubit
+  gate .h q
+  applyGate .rz [q] ["pi/4"]
+  applyGate .rz [q] ["pi/4"]
+  gate .t q
+  gate .t q
+  gate .sdg q
+  gate .h q
+  measure q
+#circuit merges with {coefficients := .dyadic 4}"""
+        ir = l.compile_source(source)
+        result, records = l.trace(ir)
+        self.assertEqual(result["coefficients"], ir["coefficients"])
+        self.assertEqual(result["blocks"][0]["ops"], [op("h", 0), op("rz", 0, angles=["pi/2"]),
+                                                       op("h", 0), op("measure", 0)])
+        self.assertEqual(result, l.optimize(ir))
+        self.assertEqual(l.replay(ir, records), result)
+        self.assertEqual([r["pass"] for r in records if r["changes"]], ["fold-phase", "fold-rotations"])
+        damaged = deepcopy(records)
+        damaged[0]["after"] = "0"*64
+        with self.assertRaises(l.Error):
+            l.replay(ir, damaged)
+        p = lambda angle: op("p", 0, angles=[angle])
+        for left, right, output in [
+                ("t", "t", "s"), ("tdg", "tdg", "sdg"), ("s", "s", "z"),
+                ("s", "tdg", "t"), ("sdg", "t", "tdg"), ("z", "s", "sdg")]:
+            data = flow(1, [block([op(left, 0), op(right, 0)])], 0)
+            self.assertEqual(l.optimize(data, ["fold-phase"])["blocks"][0]["ops"], [op(output, 0)])
+        ops = [p("theta+pi/8"), p("-theta+pi/8"), op("s", 0), op("h", 0),
+               p("pi/8"), p("pi/8+2*pi"), op("rz", 0, angles=["pi/2"])]
+        measure = op("measure", 0)
+        ir = flow(1, [block([op("h", 0)]+ops+[measure], [0])], 1, params=["theta"])
+        expected = [op("h", 0), p("3*pi/4"), ops[3], op("t", 0), ops[6], measure]
+        self.assertEqual(l.optimize(ir)["blocks"][0]["ops"], expected)
+        for sample in (.25, .75):
+            self.assertEqual(l.run(l.optimize(ir), [sample], bindings=[["theta", "pi/2"]])["bits"],
+                             l.run(ir, [sample], bindings=[["theta", "pi/2"]])["bits"])
+
+    def test_exact_rotation_periods_and_fences(self):
+        ops, kept = [op("id", 0)], []
+        for gate in ("p", "rx", "ry", "rz", "cp", "crx", "cry", "crz", "gphase"):
+            wires = [] if gate == "gphase" else [1, 0] if gate.startswith("c") else [0]
+            rotation = lambda a: op(gate, *wires, angles=[a])
+            period = 2 if gate in ("p", "cp", "gphase") else 4
+            ops.extend(map(rotation, ("0", f"{period}*pi", f"-{period*11}*pi",
+                                      "pi/4", "-pi/4", "theta+1/3", "-theta+-1/3")))
+            if period == 4:
+                kept.append(rotation("2*pi"))
+                ops.append(kept[-1])
+        test = flow(2, [block(ops)], 0, params=["theta"])
+        self.assertEqual(l.optimize(test)["blocks"][0]["ops"], kept)
+        a, b = op("cp", 0, 1, angles=["pi/4"]), op("cp", 1, 0, angles=["-pi/4"])
+        fence = [a, b, op("t", 1), op("barrier", 1), op("t", 1), op("reset", 1),
+                 op("tdg", 1), op("measure", 1), op("tdg", 1), op("s", 0)]
+        ir = flow(2, [block(fence, [0])], 1)
+        self.assertEqual(l.optimize(ir), ir)
+        self.assertEqual(l.optimize(test, []), test)
+
     def test_inverse_pairs(self):
-        from llvqm.core import PASSES
+        from llvqm.core import CANCELLATIONS, PASSES
         left = [op(g, 0) for g in ("h", "y", "z", "s", "t", "sdg", "tdg")]
         right = [op(g, 0) for g in ("h", "y", "z", "sdg", "tdg", "s", "t")]
         for g in ("cy", "cz", "ch", "swap", "cswap"):
@@ -592,7 +783,7 @@ def wrong : Circuit Bool := do
         left.append(op("swap", 1, 0))
         right.append(op("swap", 0, 1))
         cases = [flow(3, [block([a,b])], 0) for a, b in zip(left, right)]
-        self.assertEqual({row["registered"] for row in mine(cases)}, set(PASSES[3:-1]))
+        self.assertEqual({row["registered"] for row in mine(cases)}, set(CANCELLATIONS[3:]))
         ir = flow(3, [block(left + right[::-1])], 0)
         result, records = l.trace(ir, PASSES)
         self.assertEqual(l.optimize(ir), flow(3, [block([])], 0))
@@ -604,10 +795,11 @@ def wrong : Circuit Bool := do
                 op("cy", 0, 1), op("cy", 1, 0), op("cswap", 1, 0, 2), op("cswap", 0, 1, 2),
                 op("s", 0), op("s", 0), op("t", 1), op("barrier", 1), op("tdg", 1)]
         ir = flow(3, [block(keep)], 0)
-        self.assertEqual(l.optimize(ir), ir)
+        self.assertEqual(l.optimize(ir, CANCELLATIONS), ir)
+        self.assertEqual(l.optimize(ir)["blocks"][0]["ops"], keep[:8]+[op("z", 0)]+keep[10:])
 
     def test_zero_and_exposed_pairs(self):
-        from llvqm.core import PASSES
+        from llvqm.core import CANCELLATIONS, PASSES
         def rz(a, wire=0):
             return op("rz", wire, angles=[a])
         x = op("x", 2)
@@ -615,11 +807,14 @@ def wrong : Circuit Bool := do
                rz("-theta"), op("sdg", 0), rz("theta+-theta"), rz("0", 1), rz("2*pi", 2)]
         ir = flow(3, [block(ops)], 0, params=["theta"])
         timings = []
-        result, records = l.trace(ir, PASSES, timings=timings)
+        # Exercise the original cancellation/rotation fixpoint independently.
+        old = [*CANCELLATIONS, "merge-rz"]
+        result, records = l.trace(ir, old, timings=timings)
+        self.assertEqual(result, l.trace(ir, PASSES)[0])
         self.assertEqual(result["blocks"][0]["ops"], [ops[-1]])
         self.assertEqual(result, l.optimize(ir))
         self.assertEqual(l.replay(ir, records), result)
-        self.assertEqual([t["passes"] for t in timings], [list(PASSES[:-1]), ["merge-rz"]]*3)
+        self.assertEqual([t["passes"] for t in timings], [list(CANCELLATIONS), ["merge-rz"]]*3)
         self.assertEqual(l.optimize(ir, ["merge-rz"])["blocks"][0]["ops"],
                          [ops[i] for i in [0, 1, 2, 5, 6, 7, 10]])
 
@@ -876,6 +1071,52 @@ class Native(unittest.TestCase):
         jit = list(run_shots(ir, 200, seed=12, jit=True))
         self.assertEqual([s["measurements"] for s in lean], [s["measurements"] for s in jit])
         self.assertEqual([word(s) for s in lean], [word(s) for s in jit])
+
+    def test_jit_terminal_sampling(self):
+        from unittest.mock import patch
+        from llvqm.core import run_samples
+        from llvqm.qir import _terminal_readout, llvm_run
+
+        # Dense input, two unconditional blocks, repeated measurement, a
+        # discarded result and a reordered projection with duplicate slots.
+        ir = flow(4, [
+            block([op("barrier", 0, 3), op("measure", 0, slot=3),
+                   op("measure", 2, slot=1), op("measure", 3, slot=5),
+                   op("measure", 0, slot=2)], [5, -1, 2, 1, 3, -2, 5]),
+            block([op("h", j) for j in range(4)] + [op("s", 1), op("cx", 0, 1),
+                   op("measure", 1, slot=0)], test=-2)], 7)
+        self.assertTrue(_terminal_readout(ir))
+        for op_after in [op("reset", 1), op("x", 0)]:
+            changed = deepcopy(ir)
+            changed["blocks"][0]["ops"].append(op_after)
+            self.assertFalse(_terminal_readout(changed))
+        self.assertFalse(_terminal_readout(flow(1, [block([op("reset", 0)])], 0)))
+
+        def count_entries(args, *rest):
+            # Check the actual ORC call count without a timing threshold.
+            if Path(args[0]).name == "clang":
+                runtime, = [Path(p) for p in args if str(p).endswith(".c")]
+                runtime.write_text("#define __quantum__rt__initialize initialize_impl\n" +
+                                   runtime.read_text() + """
+#undef __quantum__rt__initialize
+void __quantum__rt__initialize(Handle h) {
+    static int calls;
+    if (++calls > 1) fail("repeated state preparation");
+    initialize_impl(h);
+}
+""")
+            return llvm_run(args, *rest)
+
+        rng = random.Random(150)
+        rows = [[rng.random() for _ in range(6)] for _ in range(1025)]
+        rows[:3] = [[x] * 6 for x in (0., .5, .9999999999999999)]
+        with patch("llvqm.qir.llvm_run", side_effect=count_entries):
+            shared = list(run_samples(ir, rows, jit=True))
+        with patch("llvqm.qir._terminal_readout", return_value=False):
+            scalar = list(run_samples(ir, rows, jit=True))
+        self.assertEqual(shared, scalar)
+        self.assertEqual(len(shared), 1025)
+        self.assertEqual({row["draws"] for row in shared}, {5})
 
     def test_jit_incomplete_shot(self):
         from llvqm.qir import execute_batches

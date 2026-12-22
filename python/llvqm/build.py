@@ -1,11 +1,11 @@
 """A common, per-invocation build for the CLI and Python callers."""
 from pathlib import Path
-import tempfile
+import secrets
 
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
+from .core import Error, FOLD_PASSES, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
-from .native import contract, lower, theorem_for
+from .native import contract, lower, realization, residual_scalar, theorem_for
 from .profiles import DEVICES, profile
 from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
                      options, proposals, rank, ranking_order, search)
@@ -34,6 +34,19 @@ def aggregate(states):
     return 1 if 1 in states else 3 if 3 in states else 0
 
 
+def family_info(src):
+    """This records source translation validation, independently of device checks."""
+    if "family" not in src and "familyHash" not in src:
+        return None
+    info = src.get("family")
+    if (not isinstance(info, dict) or set(info) != {"entry", "status"}
+            or info["entry"] not in ("coherent", "measured")
+            or info["status"] not in ("unproved", "reference-checked")
+            or src.get("familyHash") != digest([src["hash"], info])):
+        raise Error("inconsistent family reference status")
+    return info
+
+
 def _input(source, entry, fmt, paths):
     if isinstance(source, dict):
         if entry is not None or fmt is not None:
@@ -48,16 +61,21 @@ def _input(source, entry, fmt, paths):
     paths = list(paths)
     for directory in paths:
         arguments.extend(["-I", str(directory)])
-    ir = load(source, entry, fmt, paths, locations=sites)
-    return dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
-                locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
+    family = {}
+    ir = load(source, entry, fmt, paths, locations=sites, family=family)
+    src = dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
+               locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
+    if family:
+        src.update(family=family, familyHash=digest([src["hash"], family]))
+        family_info(src)
+    return src
 
 
-def _optimize(ir, timings):
+def _optimize(ir, timings, *, folding=True):
     from .debug import _explain, _origins
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, {})
-    passes = default_passes(ir)
+    passes = default_passes(ir, folding=folding)
     for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _explain(optimized, current, record["pass"], origins)
         records.append(record)
@@ -103,9 +121,20 @@ def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
     """Rebuild the selected proposal before publication and again during verification."""
     plan = winner["plan"]
     optimized, history = trace(ir, plan["passes"])
+    prefix = 0
+    if global_phase == "projective" and "residualScalar" not in winner:
+        # Older builds either kept every gate or removed a scalar suffix
+        # after a preparation of X gates and barriers, each expanding 1:1.
+        # This length is only a hint. Lean reconstructs every retained
+        # instruction and independently checks all omitted operations.
+        if winner["equivalence"]["residual"]["zeta8Exponent"] == 0:
+            prefix = len(optimized["blocks"][0]["ops"])
+        else:
+            prefix = sum(op["name"] != "measure" for op in candidate["expanded"]["blocks"][0]["ops"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                    optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False))
+                    optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False),
+                    lookahead=plan.get("lookahead", False), projective_prefix=prefix)
     rebuilt["trace"] = history
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
@@ -203,7 +232,10 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
             stage = "output"
             root = Path(output_dir)
             root.mkdir(parents=True, exist_ok=True)
-            folder = Path(tempfile.mkdtemp(dir=root, prefix="run-")).resolve()
+            # Apply the caller's umask to the publication directory. Artifacts
+            # still stages partial and rejected files in its own private directory.
+            folder = root.resolve() / ("run-" + secrets.token_hex(12))
+            folder.mkdir(mode=0o755)
             result["directory"] = str(folder)
             with Artifacts(folder) as store:
                 for name in names:
@@ -265,7 +297,6 @@ def describe(result):
             report = item["search"]
             best = report["candidates"][report["selected"]]
             eq = best["equivalence"]
-            scalar = eq["residual"]
             lines.append(f"  {name}  checked  {item['artifact']['file']}  "
                          f"{eq['effective']} ({eq['scope']})  "
                          f"max 2Q {best['metrics']['path_two_qubit_max']}  "
@@ -275,7 +306,8 @@ def describe(result):
                          f"{best['phase']['two_qubit']}/{best['metrics']['two_qubit']} 2Q  "
                          f"candidate #{best['id']}  {report['eligible']}/{report['tried']} eligible")
             if eq["effective"] == "projective":
-                lines.append(f"    U = ζ₈^{scalar['zeta8Exponent']} exp(i·({scalar['nativeAngle']})) V"
+                scalar = residual_scalar(eq["residual"], item["transformation"]["realization"]["stage"])
+                lines.append(f"    U = {scalar} V"
                              "  Restore and verify the scalar before coherent reuse.")
         else:
             lines.append(f"  {name}  {item['verdict']}")
@@ -292,7 +324,7 @@ def describe(result):
     return "\n".join(lines)
 
 
-def _recheck_device(ir, bindings, item, folder, global_phase):
+def _recheck_device(ir, bindings, item, folder, global_phase, *, folding):
     name = item["device"]
     data = profile(name)
     try:
@@ -312,7 +344,8 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
     legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
     compare(ranking_order(report["objective"], legacy=legacy), report["order"])
     plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
-                           global_phase=global_phase, legacy=legacy))
+                           global_phase=global_phase, legacy=legacy, folding=folding,
+                           lookahead=any("lookahead" in r["plan"] for r in trials)))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
     for row in trials:
@@ -321,6 +354,8 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
         eq = row["equivalence"]
         residual = eq["residual"] if global_phase == "projective" else None
         compare(contract(global_phase, row["theorem"], residual, row["phase"]), eq)
+        if "residualScalar" in row:
+            compare(residual_scalar(eq["residual"], realization(ir)["stage"]), row["residualScalar"])
         compare(digest(eq), row["evidence"]["fields"]["equivalence"])
         compare(digest(row["evidence"]["fields"]), row["evidence"]["sha256"])
     ordered = rank(trials, report["objective"], global_phase=global_phase, legacy=legacy)
@@ -357,7 +392,9 @@ def recheck_build(result, directory=None):
         theorem_for(global_phase)
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
-        optimization, _ = _optimize(ir, None)
+        family_info(result["input"])
+        folding = any(p in FOLD_PASSES for p in result["optimization"]["passes"])
+        optimization, _ = _optimize(ir, None, folding=folding)
         # llvqm.build/1 predates explanatory source ranges. Keep all original
         # replay fields mandatory, and recheck the new ranges whenever present.
         if "rewrites" not in result["optimization"]:
@@ -375,7 +412,8 @@ def recheck_build(result, directory=None):
             if not item["status"]:
                 if not location:
                     raise Error("missing artifact directory")
-                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase))
+                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase,
+                                             folding=folding))
             states.append(item["status"])
         states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
         compare(files, result["files"])

@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from .build import _input
-from .core import Error, digest, inverse_rule, kernel, samples_for
+from .core import Error, FOLD_PASSES, digest, inverse_rule, kernel, samples_for
 
 KINDS = ("gate", "barrier", "measure", "reset", "branch", "jump", "return")
 
@@ -263,12 +263,28 @@ def _explain(previous, current, stage, origins):
     """Track exact source indices across nested cancellations and adjacent Rz runs."""
     rules = [stage] if isinstance(stage, str) else stage
     result, changes = {}, []
+    folds = (kernel(previous, "foldTrace", passes=rules)
+             if len(rules) == 1 and rules[0] in FOLD_PASSES and previous != current else None)
     rotations = rules == ["merge-rz"]
     erased = kernel(previous, "erased") if rotations and previous != current else None
     for i, (before, after) in enumerate(zip(previous["blocks"], current["blocks"], strict=True)):
         stack = []
         for j, op in enumerate(before["ops"]):
             points = list(origins[i, j])
+            if folds is not None:
+                action = folds[i][j]
+                start = j
+                if action in ("merge", "cancel"):
+                    _, left, start = stack.pop()
+                    points = left + points
+                if action in ("drop", "cancel"):
+                    changes.append(dict(rule=rules[0], block=i, originals=points, zero=True,
+                                        reason="The exact operator is the identity, including its phase."))
+                elif action in ("keep", "merge"):
+                    stack.append((op if action == "keep" else None, points, start))
+                else:
+                    raise Error("unknown folding decision")
+                continue
             if stack and not rotations:
                 prev = stack[-1][0]
                 rule = inverse_rule(prev["name"], prev["wires"], op["name"], op["wires"])
@@ -281,9 +297,12 @@ def _explain(previous, current, stage, origins):
         if erased:
             stack = _rotations(stack, erased[i], i, changes)
         for j, ((op, points, start), target) in enumerate(zip(stack, after["ops"], strict=True)):
-            if op["name"] != target["name"] or op["wires"] != target["wires"]:
+            if op is None:
+                changes.append(dict(rule=rules[0], block=i, instruction=j, originals=points,
+                                    reason="Adjacent gates on the same wires add their exact angles."))
+            elif op["name"] != target["name"] or op["wires"] != target["wires"]:
                 raise Error("rewrite location does not match the reconstructed instruction")
-            if rules == ["merge-rz"] and op["name"] == "rz" and len(points) > len(origins[i, start]):
+            elif rules == ["merge-rz"] and op["name"] == "rz" and len(points) > len(origins[i, start]):
                 changes.append(dict(rule="merge-rz", block=i, instruction=j, originals=points,
                                     reason="Adjacent Z rotations on one wire add their exact angles."))
             result[i, j] = points

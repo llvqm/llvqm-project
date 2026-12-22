@@ -141,6 +141,7 @@ lake env lean --run examples/Linked.lean
 
 The [typed linking example](examples/Linked.lean) combines two circuits with the same `Signature` and uses a measurement to control a later gate. It prints `#v[true, true, false]`.
 Use the [versioned family interface](docs/Guide.md#select-a-circuit-family) to select a size and a typed payload from one trusted `.llq` source.
+To switch coefficient models and dependent arguments while the host is running, see [runtime specialization](docs/QJIT.md) and try `bin/llvqm qjit examples/runtime-family.llq --request '{"model":"Rinf"}'`.
 
 ## Verify and package the project
 

@@ -1,4 +1,7 @@
 """Propose layouts and ask Lean to reconstruct and check native templates."""
+from fractions import Fraction
+
+from .artifacts import coefficients
 from .core import Error, instruction, kernel
 from .profiles import UnknownCapability, inspect, profile, require
 from .routing import RouteError, check_control, graph, propose
@@ -36,6 +39,29 @@ def contract(global_phase, theorem, residual, correction):
         scope = "exact-segments"
     return dict(requested=global_phase, effective=global_phase, scope=scope, theorem=theorem,
                 residual=residual, correction=correction)
+
+
+def residual_scalar(witness, stage):
+    """Canonical display only. Preserve the original two-part proof witness."""
+    radians, pi = coefficients(witness["nativeAngle"])
+    turns = (pi/2 + Fraction(witness["zeta8Exponent"], 8)) % 1
+    if not radians:
+        if not turns:
+            return "1"
+        bits = turns.denominator.bit_length() - 1
+        if turns.denominator == 1 << bits and (stage is None or bits <= stage):
+            # Avoid constructing a huge root order from an untrusted stage.
+            k = stage if stage is not None and stage <= 128 else max(3, bits)
+            order = str(1 << k).translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
+            exponent = str(turns.numerator << (k - bits)).translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
+            return f"ζ{order}{exponent}"
+    terms = [str(radians)] if radians else []
+    if turns:
+        multiple = 2*turns
+        numerator = "" if multiple.numerator == 1 else f"{multiple.numerator}*"
+        denominator = "" if multiple.denominator == 1 else f"/{multiple.denominator}"
+        terms.append(f"{numerator}pi{denominator}")
+    return "exp(i·(" + "+".join(terms) + "))"
 
 
 def realization(ir, global_phase="exact"):
@@ -145,7 +171,7 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact",
-          phase_spare=False):
+          phase_spare=False, lookahead=False, projective_prefix=0):
     theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
@@ -156,7 +182,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
     if global_phase == "projective":
-        preview = kernel(optimized, "projectivePreview", bindings=bindings)
+        preview = kernel(optimized, "projectivePreview", bindings=bindings, projectivePrefix=projective_prefix)
         expanded = preview["expanded"]
         action = "projectivePipeline"
     else:
@@ -165,14 +191,16 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     try:
         view = check_control(expanded, data)
         if hints is None:
-            hints = propose(expanded, labels, topology, retain=retain, reverse=reverse)
+            hints = propose(expanded, labels, topology, retain=retain, reverse=reverse,
+                            lookahead=lookahead)
     except RouteError as exc:
-        shortened = global_phase == "projective" and preview["zeta8Exponent"] != 0
+        shortened = global_phase == "projective" and preview["shortened"]
         raise _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened) from exc
     try:
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
-                        hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare)
+                        hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare,
+                        projectivePrefix=projective_prefix)
     except Error as exc:
         if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc
@@ -195,7 +223,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     if global_phase == "projective":
         exponent = result["equivalence"]["residual"]["zeta8Exponent"]
         if (preview.get("mode") != global_phase or exponent != preview.get("zeta8Exponent")
-                or exponent not in (0, ir["qubits"]) or aux is not None):
+                or aux is not None):
             raise Error("projective input or phase allocation differs from preview")
     physical = program["flow"]
     if check_control(physical, data) != view:

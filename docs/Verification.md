@@ -16,13 +16,24 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
 
+## Runtime specialization
+
+[Open family specialization](QJIT.md#what-the-record-establishes) checks
+the producer reference on each concrete request. The Lean audit covers
+specialization, exact stage inclusion, the interference experiment and
+relative phase. [Native tests](../tests/test_qjit.py) switch providers
+on a live host, count LLVM calls and compare decoded bits against the
+checked flow.
+
 ## Standalone terminal readout
 
 The [boundary check](../LLVQM/Target/Projective.lean) admits one static
 return block, a coherent body with optional barriers, and a nonempty
-measurement suffix with at least one public result. Its only shortening
-rule matches the complete phase family on all wires, optionally after X
-preparation and barriers. The exact optimizer never invokes this rule.
+measurement suffix with at least one public result. For each candidate
+single-wire word, `certify_sound` proves that the exact local product
+lifts to the recorded scalar on the entire register. `shorten_sound`
+composes these certificates, including changes of wire and retained
+instructions. The exact optimizer never invokes this rule.
 
 [Projective](../proofs/LLVQMProofs/Projective.lean) records a scalar u with
 u* u = 1 and U = uV. `Rel.transport` preserves both equations under an
@@ -44,7 +55,7 @@ generated controlled circuit, an incomplete pattern and reversed readout.
 | Coefficient theories and exact matrices | `Checked.gate_support` derives the gate requirements from the successful [Flow check](../LLVQM/Flow.lean). For a named theory and every satisfying assignment, [FlowSemantics](../proofs/LLVQMProofs/FlowSemantics.lean) proves `Checked.segment_unitary` and `Checked.segment_probability_sum` for every contiguous gate sequence within a block, bounded by measurements, resets or barriers. These use the optimizer’s exact matrix product at the actual Flow width. The second result groups any input basis column by any bit-list readout under a supplied probability map. Checking cannot establish that a satisfying assignment exists. |
 | Earlier call-list semantics | [Semantics](../proofs/LLVQMProofs/Semantics.lean) proves `IR.read_unitary` and `IR.probability_sum` for `IR.Program.code`. The coefficient model leaves that list empty. These lemmas alone say nothing about gates in a Flow. `IR.Exact.call_eval_complex` specializes a call to the complex model. |
 | `Quantum` and measurement paths | [Dynamic](../proofs/LLVQMProofs/Dynamic.lean) interprets states, measurements, branches, and public outputs in the standard complex model. `Dynamic.normalized` proves that the sum of all path weights is one. Execution tests check that skipped branches consume no measurement samples. |
-| `IR/Verified`, passes, and rules | For every successful `Checked.optimize`, [Optimization](../proofs/LLVQMProofs/Optimization.lean) proves both `Dynamic.optimize_preserves_walk` (every execution path) and `Dynamic.optimize_preserves_segments` (the exact operator between observations, resets and barriers, for scalar models satisfying the Hadamard law). `Dynamic.inverse_product` covers all registered cancellations. `IR.Rule.collectedRz` and `Dynamic.zero_operator` establish the exact sum and zero identities. The standard complex model satisfies the law. |
+| `IR/Verified`, passes, and rules | For every successful `Checked.optimize`, [Optimization](../proofs/LLVQMProofs/Optimization.lean) proves both `Dynamic.optimize_preserves_walk` (every execution path) and `Dynamic.optimize_preserves_segments` (the exact operator between observations, resets and barriers, for scalar models satisfying the required coefficient laws). `Dynamic.inverse_product` covers all registered cancellations. `IR.Rule.collectedRz` and `Dynamic.zero_operator` establish the exact sum and zero identities. [Fold](../proofs/LLVQMProofs/Fold.lean) checks the affine period, the complete operator of each replacement and all controls. `Dynamic.fold_segments` and `Dynamic.fold_paths` lift those checks to blocks and paths. `Dynamic.optimize_declared` uses the laws actually supplied by the named model. The standard complex model satisfies all four laws. |
 | `QJIT/Proof` and circuit composition | `IR.Rule.circuit_append` and `Dynamic.code_append` establish the semantics of concatenating gate sequences and dynamic instruction sequences. `Family.link` requires a common signature. An executable example checks the path from typed linking to native execution. |
 
 ### External formats and optimization tools
@@ -144,13 +155,21 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
 | `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
-[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json). It allows only `propext`, `Classical.choice` and `Quot.sound` as axioms. It loads external dependencies into a separate environment, then uses `Lean.Kernel.Environment.replay` (the kernel check used by `leanchecker`) on the imported LLVQM and LLVQMProofs declarations. Each audited theorem must be absent before replay and present afterwards. The kernel skips unsafe and partial definitions. For every imported module outside those two roots, the audit resolves the
-compiled file and requires it to come from the Lean toolchain or the build
-directory of a Git dependency in the proof lockfile. A new local library
-root fails the audit until it is included in replay. The toolchain and
-external packages remain trusted.
+[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json) pins the ordered theorem list
+and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
+pins project declarations reachable from those types, recursively following
+the types and bodies of definitions and opaque values, structure projections,
+inductive types, constructors and recursor rules. Module ownership includes
+private names. The audit traverses theorem types and leaves proof terms to
+kernel replay. The toolchain and external dependency bodies stay outside
+this inventory.
 
-[statements.json](../proofs/statements.json) fixes the full ordered list and a SHA-256 digest of each replayed theorem’s type. The encoding includes implicit arguments, universe levels and qualified constants. It omits source metadata and binder display names. This checks the statement at the pinned Lean version. It does not freeze the definitions referenced by a statement. Review those changes separately. On a mismatch the audit fails and writes `proofs/.lake/statements.actual.json`. Review the changes in the corresponding Lean statements before replacing any pins.
+Both encodings include universe levels, implicit arguments and qualified
+constants. They omit source positions and binder display names. A mismatch
+fails the audit and writes the proposed inventory under `proofs/.lake/`
+as `statements.actual.json` or `definitions.actual.json`. Review the changed
+declarations before updating either tracked file. The audit record includes
+`statementHashes` and `definitionHashes` for independent comparison.
 
 The integration tests compare the entire list and all digests, match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
 

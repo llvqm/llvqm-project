@@ -2,7 +2,7 @@ from itertools import product
 import unittest
 from unittest.mock import Mock, patch
 
-from llvqm.core import PASSES, ROOT, block, flow, instruction as op, kernel, load, optimize, replay, trace
+from llvqm.core import CANCELLATIONS, ROOT, block, flow, instruction as op, kernel, load, optimize, replay, trace
 from llvqm.metrics import Compilation, metrics
 
 
@@ -47,15 +47,15 @@ class Costs(unittest.TestCase):
     def test_rotations(self):
         ir = load(ROOT/"examples/rotations.llq")
         with Compilation() as observations:
-            output, records = trace(ir, PASSES, timings=observations.passes)
-        self.assertEqual(trace(ir, PASSES), (output, records))
+            output, records = trace(ir, timings=observations.passes)
+        self.assertEqual(trace(ir), (output, records))
         self.assertEqual(replay(ir, records), optimize(ir))
         for circuit, gates, depth in [(ir, 4, 5), (output, 3, 4)]:
             m = metrics(circuit)
             self.assertEqual((m["gates"], m["path_depth_bound"]), (gates, depth))
         report = observations.report()
         self.assertEqual([s["passes"] for s in report["passes"]],
-                         [list(PASSES[:-1]), ["merge-rz"]])
+                         [["fold-phase"], list(CANCELLATIONS), ["merge-rz"]])
         self.assertGreaterEqual(report["elapsedNs"], sum(s["elapsedNs"] for s in report["passes"]))
         self.assertNotIn("elapsedNs", str(records))
 

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import __version__, load, run, export, trace, replay
-from llvqm.core import PASSES, run_samples, run_shots
+from llvqm.core import EXPORT_PHASE_HINT, PASSES, run_samples, run_shots
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -16,6 +16,12 @@ def _binding(text):
     if not name.strip() or not value.strip() or "=" in value:
         raise argparse.ArgumentTypeError("expected --bind NAME=ANGLE")
     return [name, value]
+
+
+def _export_phase(text):
+    if text == "projective":
+        raise argparse.ArgumentTypeError(EXPORT_PHASE_HINT)
+    return text
 
 
 def _passes(text):
@@ -52,6 +58,33 @@ def _source(parser):
 
 def _bindings(parser):
     parser.add_argument("--bind", type=_binding, action="append", default=[], metavar="NAME=ANGLE")
+
+
+def qjit_command(argv):
+    from llvqm import FamilySession
+    from llvqm.artifacts import strict_json
+    p = argparse.ArgumentParser(prog="llvqm qjit", allow_abbrev=False, description=(
+        "Load one trusted .llq host. Read classical JSON requests, one per line, "
+        "and write one LLVM ORC execution record per request."))
+    p.add_argument("input", type=Path, help="trusted Lean source defining qjit")
+    p.add_argument("-I", "--include", action="append", default=[], help="built Lean modules")
+    p.add_argument("--request", action="append", help="JSON request, repeat or omit to read stdin")
+    p.add_argument("--max-qubits", type=_natural, default=20)
+    draws = p.add_mutually_exclusive_group()
+    draws.add_argument("--samples", type=_path_samples)
+    draws.add_argument("--seed", type=_natural)
+    a = p.parse_args(argv)
+    status = 0
+    with FamilySession(a.input, paths=a.include, max_qubits=a.max_qubits) as session:
+        for line in a.request if a.request is not None else sys.stdin:
+            try:
+                request = strict_json(line.encode())
+                record = session.run(request, samples=a.samples, seed=a.seed)
+            except (ValueError, LookupError) as exc:
+                status = 1
+                record = {"error": str(exc)}
+            print(json.dumps(record, allow_nan=False), flush=True)
+    return status
 
 
 def report_command(argv):
@@ -301,6 +334,7 @@ Circuit tools
   opt           Optimize a circuit and optionally save a trace
   replay        Reapply a saved optimization trace
   run           Simulate or use the local LLVM JIT
+  qjit          Keep a typed .llq family open for JSON requests and ORC execution
   export        Write Lean source, QIR, OpenQASM, QPY, IR or CUDA-Q C++
 
 Try from the source root
@@ -310,6 +344,8 @@ Try from the source root
 
 Device checks use offline profiles. See docs/Build.md for dependencies and exit codes.""")
         return 0
+    if sys.argv[1:2] == ["qjit"]:
+        return qjit_command(sys.argv[2:])
     if sys.argv[1:2] == ["report"]:
         return report_command(sys.argv[2:])
     if sys.argv[1:2] == ["reduce"]:
@@ -341,8 +377,8 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             formats = FORMATS + ("cudaq",) if name == "export" else FORMATS
             sub.add_argument("--to", dest="dst", choices=formats)
             if name == "export":
-                sub.add_argument("--global-phase", choices=("exact", "projective"), default="exact",
-                                 help="reusable exports require exact phase")
+                sub.add_argument("--global-phase", type=_export_phase, choices=("exact",), default="exact",
+                                 help="reusable exports preserve exact global phase")
             sub.add_argument("--target", choices=["ibm-kingston-composer-v1"])
             sub.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
             sub.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])

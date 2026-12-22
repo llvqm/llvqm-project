@@ -34,6 +34,19 @@ class Routing(unittest.TestCase):
                         if u["name"] in ("cx", "swap"):
                             self.assertIn(u["wires"], LINE["coupling"])
 
+    def test_lookahead_chooses_the_other_endpoint(self):
+        ops = [op("cx", 0, 2), op("barrier", 1, 2), op("cx", 1, 2)]
+        ir = flow(3, [block(ops)], 0)
+        plain = route(ir, LINE, LABELS, retain=True)
+        planned = route(ir, LINE, LABELS, retain=True, lookahead=True)
+        self.assertEqual(sum(len(h["moves"]) for h in plain["hints"][0]), 2)
+        self.assertEqual(sum(len(h["moves"]) for h in planned["hints"][0]), 1)
+        # The exit of a nonterminal block still agrees with the join.
+        joined = flow(3, [block([]), block(ops, test=-2)], 0)
+        moved = route(joined, LINE, LABELS, retain=True, lookahead=True)
+        self.assertEqual(moved["parts"][1]["exit"], LABELS)
+        self.assertFalse(any(h["keep"] for h in moved["hints"][1]))
+
     def test_missing_direction_or_path(self):
         for edges, reason in [([], "disconnected"), ([[2, 0]], "direction")]:
             with self.assertRaises(RouteError) as caught:

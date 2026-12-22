@@ -118,6 +118,19 @@ class Integration(unittest.TestCase):
         manifest.write_text(json.dumps(saved))
         self.assertNotEqual(launch("verify-build", manifest).returncode, 0)
 
+    def test_folded_device_identity(self):
+        gates = [op("h", 0), op("p", 0, angles=["0"]), op("h", 0),
+                 op("cp", 0, 1, angles=["pi/4"]), op("cp", 0, 1, angles=["-pi/4"])]
+        ir = flow(2, [block(gates + [op("measure", 0), op("measure", 1, slot=1)], [0,1])], 2)
+        saved = llvqm.build(ir, budget=1, output_dir=self.root)
+        self.assertEqual(llvqm.recheck_build(saved)["rechecked"], 3)
+        self.assertEqual(saved["optimization"]["before"]["gates"], 5)
+        self.assertEqual(saved["optimization"]["after"]["gates"], 0)
+        for device in DEVICES:
+            trial = saved["devices"][device]["search"]["candidates"][0]
+            self.assertEqual(trial["metrics"]["two_qubit"], 0)
+            self.assertEqual(trial["metrics"]["measurements"], 2)
+
     def test_phase_comparison(self):
         circuit = llvqm.load(EX/"phase-cost.llq")
         self.assertEqual(circuit["qubits"], 4)
@@ -163,6 +176,13 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.audit["results"], [name for name, _ in pinned])
         self.assertEqual(self.audit["statementHashes"], dict(pinned))
         self.assertEqual(len(pinned), len(dict(pinned)))
+        definitions = json.loads((ROOT/"proofs"/"definitions.json").read_text())
+        self.assertEqual(self.audit["definitionHashes"], dict(definitions))
+        self.assertEqual(len(definitions), len(dict(definitions)))
+        for name in ("Target.Check.Published", "Target.Check.executeProgram", "Target.Check.emittedBlocks",
+                     "Target.Native.dataFlow", "Target.Native.readWalk", "Routing.Transport.Matches",
+                     "Target.Phase.allocate", "Checked.optimize"):
+            self.assertRegex(self.audit["definitionHashes"]["LLVQM."+name], r"^[0-9a-f]{64}$")
         self.assertIn(search.THEOREM, self.audit["results"])
         for _, digest in pinned:
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
@@ -187,6 +207,20 @@ class Integration(unittest.TestCase):
                             [[search.THEOREM, "False → premise → result"], actual[1]]):
                 with self.assertRaises(ValueError):
                     pins.check(altered, root)
+                self.assertEqual((root/"statements.json").read_bytes(), baseline)
+
+            name = "LLVQM.Target.Check.Published"
+            terms = [[name, "Prop := predicate"], ["dep", "Nat := 1"]]
+            with self.assertRaisesRegex(ValueError, "definitions changed"):
+                pins.check(terms, root, "definitions")
+            path = root/"definitions.json"
+            original = (root/".lake"/"definitions.actual.json").read_bytes()
+            path.write_bytes(original)
+            self.assertEqual(len(pins.check(terms[::-1], root, "definitions")), 2)
+            for change in ([[name, "Prop := True"], terms[1]], terms[1:], terms + [["new", "Nat"]]):
+                with self.assertRaisesRegex(ValueError, "definitions changed"):
+                    pins.check(change, root, "definitions")
+                self.assertEqual(path.read_bytes(), original)
                 self.assertEqual((root/"statements.json").read_bytes(), baseline)
 
     def test_bell_and_physical_mutations(self):

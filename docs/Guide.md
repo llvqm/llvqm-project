@@ -57,7 +57,10 @@ An exponential with a rational number of turns belongs to the selected
 phase domain when its reduced denominator divides 2ᵏ. The phase gate
 `p(pi/4)` uses 1/8 turn. A rotation `rz(pi/4)` uses ±1/16 turn, so it
 needs at least A₄. The validator checks the half angles used by rotations
-and the residual phase in `u3`. Bindings are checked again before
+and the residual phase in `u3`. For `u3(θ,φ,λ)` it checks θ/2, φ, λ
+and the combined scalar angle −(θ+φ+λ)/2. This admits
+`u3(pi/2,pi/4,7*pi/4)` in A₃, while `u3(pi/2,pi/4,0)` needs A₄.
+Bindings are checked again before
 simulation or target lowering. Nonzero rational radians and odd factors in
 the reduced denominator of a turn are outside this domain.
 
@@ -115,7 +118,27 @@ Lean callers use `(loadV1.measured r).compile cfg` to obtain a checked program,
 or `loadV1.prepare r cfg` for typed decoding. For reuse, select
 `loadV1.coherent (request 2 #v[true,false])` with zero public bits. This
 entry omits the readout and rejects internal measurements, resets and
-classical branches. Quantum controls remain ordinary gates.
+classical branches. Quantum controls remain ordinary gates. If the body
+uses workspace, the producer must show that for **every** input on the
+data wires it returns all initially zero workspace wires to |0⟩, with no
+remaining entanglement, before reuse. Without that guarantee the operator
+acts on the data and workspace together. Checking the allocation and
+absence of measurements does not establish this property.
+
+A proof-carrying producer supplies a generator, a reference graph for each
+supported request and a theorem about that graph. Set `FamilyV1.reference`
+for measured instances and `FamilyV1.coherentReference` for the body alone.
+Each returns `some (fun _ => blocks)` or `none`. The compiler compares the
+full declared graph against each successful specialization. A mismatch
+rejects the request, including a difference in readout order. See the
+[phase generator](../LLVQM/PhaseFamily.lean) for both forms.
+
+A source build records `input.family.status` in its manifest and HTML report.
+`unproved` means the entry had no reference. `reference-checked` means that
+the graphs agreed for this request. A semantic theorem about the reference
+is a separate obligation. Neither label changes the device verdict.
+Rechecking a manifest checks consistency with the recorded IR and does
+not rerun trusted Lean source. A plain `.llqir` carries no producer claim.
 
 Length and type mismatches fail during Lean elaboration. The empty request
 `request 0 #v[]` produces zero wires and an empty result. A physical format
@@ -123,6 +146,10 @@ such as Forte still requires positive width. Execution limits, including
 `--max-qubits`, apply to each concrete instance. Only the checked instance
 is serialized to data-only `.llqir`. Source and selection expressions must
 both be trusted.
+
+For selection after startup, use [a live qJIT family](QJIT.md).
+The same host accepts one JSON request per line, checks each selected
+instance, invokes LLVM ORC and applies its typed decoder.
 
 ### Check the operator before reading it out
 
@@ -153,6 +180,23 @@ distinguishes phases that sampling the second example alone cannot detect.
 A Lean function that builds a `Circuit α` can take types, values, dependent types, functions, and proofs as arguments. Computations performed during compilation must be executable and terminate.
 
 The compiler compares the two continuations of each `measure` before assigning global measurement IDs. A result that is unused or returned directly adds no conditional. A conditional with gate-only arms can rejoin before a common measurement. For example, [feedback.llq](../examples/feedback.llq) measures the second wire once after a conditional X. Run `bin/llvqm build examples/feedback.llq --target kingston` to check that layout.
+
+A straight-line `for` loop can collect measurements without enumerating
+their values, even with resets and gates between observations. Start with
+an empty `Array Bool`, append every measured value in order and return the
+projection shown here. Lean checks the elaborated terms for dependence on
+the accumulator and the measured bits. Discarded results still consume draws.
+
+```lean
+def recordRounds (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut bits : Array Bool := #[]
+  for _ in [:n] do
+    gate .h q
+    bits := bits.push (← measure q)
+    reset q
+  return Vector.ofFn fun i => bits.getD i.val false
+```
 
 An arbitrary Lean function on a measured `Bool` still requires examining both outcomes. The number of cases can be exponential even when their final IR is compact. By default `maxBranches` allows 65,536 distinct conditional blocks. The separate continuation visit limit is the greater of 1,048,575 and 16 times `maxBranches`. Set the budget with `#circuit body with { maxBranches := 128 }`. For a large final readout, prefer the direct vector forms below.
 
@@ -276,7 +320,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, `qpy`, or explicitly request [CUDA-Q C++](Cudaq.md) with `--to cudaq`. |
-| `opt` | The standard order is `--passes x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
+| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -297,9 +341,17 @@ On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadeci
 
 LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, and compiles the C runtime and assembles the module once per run. Each batch uses one `lli --jit-kind=orc` process. The Lean simulator also executes a batch in one kernel process.
 
+For many shots with all measurements at the end, both executors prepare the state once per batch. The JIT groups shots with the same measurement history and samples the remaining wires from their common state. Its fast path also accepts barriers and unconditional jumps. Resets, feedback, gates after a measurement and debugger observations use separate JIT executions of the entry point per shot. The default executor avoids LLVM startup costs on small circuits. Try `--jit` on longer feedback programs.
+
 Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable relative to the compiled LLVQM module. Set `LLVQM_BIN` to the absolute path of the built `llvqm` executable to override discovery or when using a standalone executable without a Lean module search path.
 
 ### OpenQASM and device checks
+
+For Kingston, call `kingston.qiskit_bits(program, key)` on each Qiskit
+counts key. For example, `"01"` means bit 0 is one on a single two-bit
+register. When the caller already has ascending classical bits, use
+`kingston.logical_bits(program, raw, order="classical")`. See
+[register order and public projection](Native.md#physical-openqasm-30).
 
 OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
 materialized graph, including branch visits, copied operations and output
@@ -381,11 +433,25 @@ The kernel selects rules from the coefficient declaration. For a named
 model, `h` and `ch` require a normalized Hadamard witness. Its equation
 2h² = 1 suffices for cancellation. The `y`, `cy`, `s`, `t` and `merge-rz`
 rules use the phase character, supplied by `phase` or `cyclotomic`.
-The remaining rules use only ring operations. The checks for using a
+The other inverse rules use only ring operations. The checks for using a
 gate in the source still apply. For example, a T gate also requires
 the stated cyclotomic root. Requesting an unavailable pass explicitly
 fails even when there is no matching window. Use `p.defaultPasses` in Lean
 or `llvqm.kernel(ir, "passes")` in Python to see the available subset.
+
+`fold-phase` uses `cyclotomic` and `phase`. It sums adjacent `z`, `s`, `sdg`,
+`t`, `tdg` and `p` angles on the same wire. It emits a named gate when
+available, an exact `p` for other sums, and nothing for a full period.
+It handles `cp` with `cz` on the same ordered pair, and combines `gphase`
+only with `gphase`. It drops `id`. For example, `t` followed by `t` becomes
+`s` and a following `sdg` cancels it.
+
+`fold-rotations` also requires `hadamard` and `half`. It combines rotations
+about the same axis with identical wires and controls, including `crx`,
+`cry` and `crz`. The period is 4π. A 2π rotation contributes a sign which
+can be observed on a controlled branch. Both passes reparse the proposed
+gate and check all rational, π and free-parameter terms. The debugger
+lists the original instructions for every merged or erased word.
 
 Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. It adds adjacent Z rotations on each wire and drops exact zero angles, including symbolic sums that cancel. It retains a rotation of 2π because its global phase is −1. If a removal exposes another pair, the preceding cancellation group and rotation pass run again. Each retry appears in the trace.
 

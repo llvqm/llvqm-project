@@ -2,6 +2,7 @@ import LLVQMProofs
 import LLVQM
 import Lean.Replay
 import Lean.Util.CollectAxioms
+import Lean.Util.FoldConsts
 
 open LLVQM
 
@@ -84,21 +85,70 @@ private def typeJSON : Expr → Json
   | .mdata _ b => typeJSON b
   | .proj n i s => .arr #[.str "proj", toJson n, toJson i, typeJSON s]
 
-private def statementHashes (env : Lean.Kernel.Environment) (targets : List Name) : IO Json := do
+/-- Follow uses in the statement, including structure projections, and
+then in each project's declaration type and computational body. Proof terms
+are replayed but not pinned. Ownership is by module, even for private names
+and declarations in namespaces shared with dependencies. -/
+private def definitionRows (src : Environment) (env : Lean.Kernel.Environment)
+    (targets : List Name) : IO (Array Json) := do
+  let mut pending := targets
+  let mut seen : NameSet := {}
+  let mut rows := #[]
+  while let n :: rest := pending do
+    pending := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some idx := src.getModuleIdxFor? n | continue
+    unless localModule src.header.moduleNames[idx.toNat]! do continue
+    let some info := env.find? n | throw <| IO.userError s!"unreplayed dependency {n}"
+    pending := info.type.getUsedConstants.toList ++ pending
+    let payload ← match info with
+      | .thmInfo _ => continue
+      | .defnInfo d =>
+        pending := d.value.getUsedConstants.toList ++ pending
+        pure <| Json.arr #[.str "def", typeJSON d.value]
+      | .opaqueInfo d =>
+        pending := d.value.getUsedConstants.toList ++ pending
+        pure <| Json.arr #[.str "opaque", typeJSON d.value]
+      | .inductInfo d =>
+        pending := d.all ++ d.ctors ++ pending
+        pure <| Json.arr #[.str "inductive", toJson d.numParams, toJson d.numIndices,
+          toJson d.all, toJson d.ctors, toJson d.numNested]
+      | .ctorInfo d =>
+        pending := d.induct :: pending
+        pure <| Json.arr #[.str "constructor", toJson d.induct, toJson d.cidx,
+          toJson d.numParams, toJson d.numFields]
+      | .recInfo d =>
+        pending := d.all ++ pending
+        let mut rules := #[]
+        for rule in d.rules do
+          pending := rule.ctor :: rule.rhs.getUsedConstants.toList ++ pending
+          rules := rules.push <| Json.arr #[toJson rule.ctor, toJson rule.nfields, typeJSON rule.rhs]
+        pure <| Json.arr #[.str "recursor", toJson d.all, toJson d.numParams, toJson d.numIndices,
+          toJson d.numMotives, toJson d.numMinors, toJson d.k, .arr rules]
+      | .axiomInfo _ | .quotInfo _ => throw <| IO.userError s!"unexpected project primitive {n}"
+    let content := Json.arr #[toJson info.levelParams, typeJSON info.type, payload]
+    rows := rows.push <| Json.arr #[toJson n, .str content.compress]
+  return rows
+
+private def auditHashes (src : Environment) (env : Lean.Kernel.Environment)
+    (targets : List Name) : IO Json := do
   let statements ← targets.mapM fun n => do
     let some info := env.find? n | throw <| IO.userError s!"missing result {n}"
     let statement := Json.arr #[toJson info.levelParams, typeJSON info.type]
     return Json.arr #[toJson n, .str statement.compress]
   let python := (← IO.getEnv "LLVQM_PYTHON").getD "python3"
+  let definitions ← definitionRows src env targets
   let output ← IO.Process.run {cmd := python, args := #["statement_hashes.py"]}
-    (some (toJson statements).compress)
+    (some (Json.mkObj [("statements",toJson statements), ("definitions",toJson definitions)]).compress)
   IO.ofExcept (Json.parse output)
 
 run_cmd do
   checkModuleOrigins (← Lean.getEnv)
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
-  let rules := cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
+  let rules := [("fold-phase", ``Dynamic.fold_segments), ("fold-rotations", ``Dynamic.fold_segments)] ++
+    cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
     [("merge-rz", ``IR.Rule.collectedRz)]
   unless rules.map Prod.fst == Optimize.registered do
     throwError "optimizer registry does not match the audited rules"
@@ -107,7 +157,8 @@ run_cmd do
     ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
     ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
     ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``Dynamic.zero_operator, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
-    ``Dynamic.optimize_preserves_walk,
+    ``Dynamic.optimize_preserves_walk, ``Dynamic.fold_paths, ``Optimize.Fold.preserves,
+    ``Optimize.Fold.agrees_sound, ``Optimize.Fold.zero_sound, ``Optimize.Fold.join_sound,
     ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
     ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,
     ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves,
@@ -140,7 +191,16 @@ run_cmd do
     ``IR.FiniteStage.phase_embed, ``IR.FiniteStage.phase_add,
     ``IR.FiniteStage.phase_star, ``IR.FiniteStage.phase_norm, ``IR.FiniteStage.Model.laws,
     ``IR.FiniteStage.rule,
-    ``QJIT.EntryV1.compile_spec, ``PhaseFamily.one_wire, ``PhaseFamily.stage_one_wire,
+    ``QJIT.EntryV1.compile_spec, ``QJIT.FamilyV1.measured_spec, ``QJIT.FamilyV1.coherent_spec,
+    ``QJIT.Evidence.materialized, ``QJIT.RuntimeFamily.success, ``QJIT.mem_Rinf,
+    ``QJIT.Stage.contained, ``QJIT.Stage.faithful, ``QJIT.Stage.exact,
+    ``QJIT.RuntimeFamily.ordered, ``QJIT.controlled_four,
+    ``Interference.D.parse, ``Interference.D.denote, ``Interference.D.stage,
+    ``Interference.individual, ``Interference.emitted_word, ``Interference.specialization,
+    ``Interference.operators, ``Interference.ideal_readout, ``Interference.reject_pi8,
+    ``Interference.covered, ``Interference.realize_selected, ``Interference.optimize_selected,
+    ``Interference.accepted_instances,
+    ``PhaseFamily.one_wire, ``PhaseFamily.stage_one_wire,
     ``PhaseFamily.ζ_norm, ``PhaseFamily.tensor_power, ``PhaseFamily.stage_family,
     ``PhaseFamily.special_sizes, ``PhaseFamily.gates_step, ``PhaseFamily.specialization,
     ``PhaseFamily.coherent_specialization,
@@ -155,6 +215,7 @@ run_cmd do
     ``IR.FiniteStage.Admits.lift_mul, ``IR.FiniteStage.Admits.wire,
     ``IR.FiniteStage.admit_H, ``IR.FiniteStage.admit_X,
     ``IR.FiniteStage.admit_turn, ``IR.FiniteStage.admit_rz,
+    ``IR.FiniteStage.admit_ry, ``IR.FiniteStage.admit_u3,
     ``IR.FiniteStage.Instruction.standard_run, ``IR.FiniteStage.Instruction.map_gate,
     ``IR.FiniteStage.Instruction.map_circuit, ``IR.FiniteStage.map_weight,
     ``IR.FiniteStage.family, ``IR.FiniteStage.realizations,
@@ -173,6 +234,7 @@ run_cmd do
     ``Target.Projective.Rel.readout, ``Target.Projective.matrix_ideal,
     ``Target.Projective.optimized, ``Target.Projective.scalar_norm,
     ``Target.Projective.gates_matrix, ``Target.Projective.eligible_sound,
+    ``Target.Projective.certify_sound, ``Target.Projective.search_sound,
     ``Target.Projective.shorten_sound, ``Target.Projective.reduced_shape,
     ``Target.Projective.reduce_sound, ``Target.Projective.distribution,
     ``Target.Projective.four, ``Target.Projective.relative_minus,
@@ -199,7 +261,7 @@ run_cmd do
     unless unexpected.isEmpty do
       throwError "{thm} depends on unapproved axioms {unexpected}"
   let checked ← replayProject (← Lean.getEnv) targets
-  let hashes ← statementHashes checked targets
+  let hashes ← auditHashes (← Lean.getEnv) checked targets
   if let some path ← IO.getEnv "LLVQM_AUDIT_OUTPUT" then
     let record := Lean.Json.mkObj [
       ("schema", Lean.toJson "llvqm.audit/1"),
@@ -208,7 +270,8 @@ run_cmd do
       ("passes", Lean.toJson Optimize.registered),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
       ("kernelReplay", .str "Lean.Kernel.Environment.replay"),
-      ("statementHashes", hashes),
+      ("statementHashes", ← IO.ofExcept (hashes.getObjVal? "statements")),
+      ("definitionHashes", ← IO.ofExcept (hashes.getObjVal? "definitions")),
       ("results", Lean.toJson (targets.map (·.toString)))]
     IO.FS.writeFile path (record.compress ++ "\n")
   Lean.logInfo m!"Replayed and checked statements and dependencies of {targets.length} LLVQM results"

@@ -103,6 +103,7 @@
         "位相補正には少なくとも " + limit[1] + " ゲートが必要です（上限 " + limit[2] + "）。" :
         "位相補正に必要なゲート数が上限を超えました。", "位相補正のコストを減らすか、別の機種を試してください。"],
       "phase-placement": ["位相補正に必要な接続経路がありません。", "配置または機種を変更してください。"],
+      request: ["Forte には1個以上の物理量子ビットが必要です。", "量子ビットを1個以上指定するか、ローカルで実行してください。"],
       "phase-unverified": ["位相補正を厳密に合成できるか確認できません。", "対応する位相または別の機種を試してください。"],
       capacity: ["量子ビット数が機種の上限を超えています。", "回路の幅を減らすか、より大きな機種を選んでください。"],
       bindings: ["パラメータの指定を確認できません。", "各パラメータに --bind NAME=ANGLE で値を指定してください。"],
@@ -138,6 +139,13 @@
       span(n + tr(n === 1 ? " qubit" : " qubits", " 量子ビット")),
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
+    if (input.family) {
+      const checked = input.family.status === "reference-checked";
+      const kind = input.family.entry === "coherent" ? tr("Coherent", "コヒーレント") : tr("Measured", "測定付き");
+      const label = checked ? tr("Family matches reference graph", "回路族は参照グラフと一致") :
+        tr("Unproved family · no reference graph", "回路族は未証明 · 参照グラフなし");
+      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (checked ? "ok" : "unknown"))));
+    }
     const notes = data.diagnostics.filter(d => !d.device).map(item => {
       const status = item.severity === "unverified" ? 3 : 1;
       const stage = item.code.startsWith("simulation") ? tr("Simulation", "シミュレーション") :
@@ -257,7 +265,7 @@
           eq.requested + " → " + eq.effective));
         body.append(keyval(tr("Proof scope", "証明範囲"), eq.scope));
         body.append(keyval(tr("Residual scalar", "残る位相因子"),
-          "ζ₈^" + eq.residual.zeta8Exponent + " exp(i·(" + eq.residual.nativeAngle + "))"));
+          c.residualScalar ?? ("ζ₈^" + eq.residual.zeta8Exponent + " exp(i·(" + eq.residual.nativeAngle + "))")));
         if (eq.effective === "projective") body.append(el("p", "",
           tr("Standalone terminal readout only. Restore and verify the scalar before coherent reuse.",
              "単独の終端測定専用です。コヒーレントな再利用には位相の復元と検証が必要です。")));

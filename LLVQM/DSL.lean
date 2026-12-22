@@ -74,7 +74,13 @@ open Lean Elab Term in
 elab "llvqmSite%" : term => do
   let some pos := (← getRef).getPos? | return toExpr ("", 0, 0)
   let p := (← getFileMap).toPosition pos
-  return toExpr ((← getFileName), p.line, p.column+1)
+  -- A bundled generator is part of the audited declaration body. Keep
+  -- its coordinates stable across checkout roots, including CI workers.
+  let file ← getFileName
+  let mod ← getMainModule
+  let relative := mod.toString.replace "." "/" ++ ".lean"
+  let file := if (`LLVQM).isPrefixOf mod && file.endsWith ("/" ++ relative) then relative else file
+  return toExpr (file, p.line, p.column+1)
 
 /-- Measurement holds a typed continuation. It is evaluated in the compiler
     for each outcome, never in a backend. -/
@@ -85,6 +91,9 @@ inductive Circuit (α : Type) where
   | sample (wire : Nat) (next : Bool → Circuit α) (site : Site := nowhere)
   | terminal {n m : Nat} (wires : Vector Nat n) (layout : Vector (ReadoutBit n) m)
       (direct : Vector Bool m = α) (site : Site := nowhere)
+  /-- A static stream, with all observations returned in order. -/
+  | recorded {m : Nat} (code : List (Op × Site)) (padding : Bool)
+      (direct : Vector Bool m = α)
   | fail (message : String)
 
 namespace Circuit
@@ -96,6 +105,15 @@ private def sampleVector (site : Site) : {n : Nat} → Vector Nat n → (Vector 
   | n+1, qs, k => .sample qs[0] (fun b =>
     sampleVector site qs.tail fun bs => k ((#v[b] ++ bs).cast (Nat.add_comm 1 n))) site
 
+/-- If the result is later consumed, recover the ordinary Boolean
+    continuations, including any gates and resets between measurements. -/
+private def sampleLog (bits : Array Bool) (k : Array Bool → Circuit β) :
+    List (Op × Site) → Circuit β
+  | [] => k bits
+  | (⟨"measure", [q], _, _⟩, site) :: rest =>
+    .sample q (fun b => sampleLog (bits.push b) k rest) site
+  | (op, site) :: rest => .step op (sampleLog bits k rest) site
+
 def bind (c : Circuit α) (k : α → Circuit β) : Circuit β :=
   match c with
   | .done a => k a
@@ -106,6 +124,8 @@ def bind (c : Circuit α) (k : α → Circuit β) : Circuit β :=
     k (cast direct (layout.map fun
       | .measured i => bs.get i
       | .fixed b => b))
+  | .recorded code padding direct =>
+    sampleLog #[] (fun bits => k (cast direct (Vector.ofFn fun i => bits.getD i.val padding))) code
   | .fail msg => .fail msg
 
 instance : Monad Circuit where
@@ -277,6 +297,16 @@ private def expand {α : Type} [Readout α] (c : Circuit α) (n id : Nat)
     let yes ← expand (f true) n (id+1) []
     let no ← expand (f false) n (id+1) []
     return branch ops id yes no
+  | .recorded (m := m) actions padding _ =>
+    let mut code := rev
+    let mut count := 0
+    for (op, site) in actions do
+      if op.wires.any (· >= n) then throw s!"{atSite site op.name}: {op.name}: unallocated wire"
+      code := (op, site) :: code
+      if op.name == "measure" then count := count + 1
+    let output := (List.range m).map fun i =>
+      if i < count then Int.ofNat (id+i) else constant padding
+    return .ret code.reverse output
   | .terminal qs layout _ site =>
     let mut code := rev
     for q in qs, i in [:qs.size] do

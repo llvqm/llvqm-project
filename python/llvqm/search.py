@@ -8,10 +8,10 @@ from . import h2, ionq, kingston
 from .artifacts import Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
 from .metrics import metrics
-from .native import THEOREM, contract, lower, theorem_for
+from .native import THEOREM, contract, lower, residual_scalar, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
-from .routing import RouteError
+from .routing import RouteError, graph as topology, refine_layout
 
 OBJECTIVES = {
     "two-qubit": ("path_two_qubit_max", "path_depth_bound"),
@@ -155,25 +155,35 @@ def _layout(ir, data, rng=None, *, graph=None):
     return [assigned[q] for q in range(n)]
 
 
+class EmptyForteRequest(Error):
+    """The physical register cannot be empty, even for a valid source family."""
+
+
 def check_capacity(ir, data):
+    if data.get("device") == "forte" and ir["qubits"] == 0:
+        raise EmptyForteRequest("Forte requires a positive physical register width, got zero qubits")
     if ir["qubits"] > data["qubits"]:
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def _layouts(ir, data, budget, seed):
+def _layouts(ir, data, budget, seed, *, lookahead=True, folding=True):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
     graph = _interaction_graph(ir, data)
     layout = _layout(ir, data, graph=graph)
-    passes = default_passes(ir)
+    passes = default_passes(ir, folding=folding)
     rz = ["merge-rz"] if "merge-rz" in passes else []
     orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()
 
     def attempts():
         yield first, 0, False, False, False
+        if lookahead:
+            refined = refine_layout(ir, topology(data), layout, random.Random(seed))
+            if refined is not None:
+                yield refined, 0, True, True, False
         yield layout, 0, True, False, False
         yield layout, 1, False, True, False
         yield _layout(ir, data, rng, graph=graph), 0, True, True, True
@@ -186,6 +196,8 @@ def _layouts(ir, data, budget, seed):
     for labels, order, alternate, retain, reverse in attempts():
         plan = dict(placement=labels, passes=orders[order], alternate=alternate,
                     retain=retain, reverse=reverse)
+        if lookahead and retain and data["coupling"] != "all-to-all":
+            plan["lookahead"] = True
         key = digest(plan)
         if key in seen:
             continue
@@ -195,14 +207,15 @@ def _layouts(ir, data, budget, seed):
             return
 
 
-def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False):
+def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False,
+              lookahead=True, folding=True):
     """Count both exact phase strategies against the same proposal budget.
 
     The preview is independent of synthesis and its limits. Only Kingston
     inserts routing swaps, which have zero phase debt there. The kernel
     rechecks the allocation on the actual routed program in every trial.
     """
-    plans = _layouts(ir, data, budget, seed)
+    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy, folding=folding)
     if legacy:
         yield from plans
         return
@@ -233,6 +246,9 @@ def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", lega
 
 def diagnostic(exc, stage):
     """Preserve a definite location if the backend supplied one."""
+    if isinstance(exc, EmptyForteRequest):
+        return Diagnostic("request", str(exc), "Request at least one qubit or use the local simulator.",
+                          "error").json()
     if isinstance(exc, RouteError):
         tips = {"branch": "Use Kingston or H2 for control flow or remove feedback.",
                 "mid-measure": "Move readout to the end only if this preserves the circuit, or use H2.",
@@ -331,7 +347,8 @@ def _coverage(result, data, plan, optimized, global_phase):
 def _check(ir, data, bindings, plan, optimized, lines, global_phase):
     result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                   optimized=optimized, lines=lines, global_phase=global_phase, phase_spare=plan["phaseSpare"])
+                   optimized=optimized, lines=lines, global_phase=global_phase, phase_spare=plan["phaseSpare"],
+                   lookahead=plan.get("lookahead", False))
     if result.get("theorem") != theorem_for(global_phase):
         raise UnknownCapability("missing audited pipeline theorem")
     _coverage(result, data, plan, optimized, global_phase)
@@ -382,6 +399,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
                        ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
                        phase=result["phase"], equivalence=result["equivalence"])
+            if global_phase == "projective":
+                row["residualScalar"] = residual_scalar(row["equivalence"]["residual"], result["realization"]["stage"])
             stage = "readback"
             receipt = store.stage(target, CODECS[name])
             if (not receipt.checks or receipt.checks.get("readback") != "checked"

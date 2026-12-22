@@ -99,6 +99,53 @@ theorem admit_rz (θ : String → ℝ) (a : ℚ) (ok : inStage k (a/4)) :
   change embed k (diagonal (fun b : Bool => if b then z else star z) i j) = _
   cases i <;> cases j <;> simp [IR.Exact.rz, IR.Exact.phases, IR.Exact.spin, standard, e, ne]
 
+/-- The half-angle factors in Ry, including the imaginary unit, all
+    have concrete lifts in the selected stage. -/
+theorem admit_ry (hk : 3 ≤ k) (θ : String → ℝ) (a : ℚ) (ok : inStage k (a/4)) :
+    Admits k (IR.Exact.ry (standard θ) (piAngle a)) := by
+  have lift (s : ℚ) (hs : inStage k (s/4)) :
+      IR.Exact.spin (standard θ) (piAngle s) = embed k (phase k (s/4) hs) := by
+    rw [phase_embed θ, show 4 * (s/4) = s by ring]
+    rfl
+  have hi : inStage k (1/4) := by
+    unfold inStage
+    rw [show (1 / 4 : ℚ).den = 4 by cbv, show Nat.log2 4 = 2 by decide]
+    simp [show 2 ≤ k by omega]
+  let z := phase k (a/4) ok
+  let i := phase k (1/4) hi
+  let c := (z + star z) * half k
+  let s := (star z - z) * i * half k
+  have e : IR.Exact.spin (standard θ) (piAngle a) = embed k z := lift a ok
+  have ne : IR.Exact.spin (standard θ) (-piAngle a) = embed k (star z) := by
+    rw [IR.Exact.spin, (standard θ).phase.neg]
+    exact congrArg star e
+  have ei : IR.Exact.spin (standard θ) (piAngle 1) = embed k i := lift 1 hi
+  refine ⟨IR.Exact.twoByTwo c (-s) s c, ?_⟩
+  rw [IR.Exact.ry, IR.Exact.map_two]
+  simp only [IR.Exact.cosine, IR.Exact.sine, e, ne, ei, c, s, map_mul, map_add, map_sub, map_neg]
+  rfl
+
+/-- The actual u3 lift needs the combined scalar. Neither of the two
+    outer phase gates requires a separate half-angle witness. -/
+theorem admit_u3 (hk : 3 ≤ k) (θ : String → ℝ) (a b c : ℚ)
+    (ha : inStage k (turnsFor .u3 0 a)) (hb : inStage k (turnsFor .u3 1 b))
+    (hc : inStage k (turnsFor .u3 2 c)) (hs : inStage k (-(a+b+c)/4)) :
+    Admits k (IR.Exact.global (standard θ) ((-1/2 : ℚ) • (piAngle a + piAngle b + piAngle c)) *
+      IR.Exact.u (standard θ) (piAngle a) (piAngle b) (piAngle c)) := by
+  apply Admits.mul _ (((admit_turn θ b hb).mul (admit_ry hk θ a ha)).mul (admit_turn θ c hc))
+  refine ⟨diagonal (fun _ => phase k (-(a+b+c)/4) hs), ?_⟩
+  have eq : ((-1/2 : ℚ) • (piAngle a + piAngle b + piAngle c)) +
+      ((-1/2 : ℚ) • (piAngle a + piAngle b + piAngle c)) = piAngle (4 * (-(a+b+c)/4)) := by
+    rw [← add_smul]
+    norm_num [piAngle, Prod.mk_add_mk]
+    ring
+  ext i j
+  change embed k (diagonal _ i j) = _
+  simp only [IR.Exact.global, IR.Exact.phases, IR.Exact.spin, eq, diagonal_apply]
+  split
+  · exact phase_embed θ _ hs
+  · exact map_zero _
+
 /-- The gate carries its checked call and a lift in the selected stage.
     The equality is with the existing addressed gate, including controls. -/
 structure Instruction (k n : ℕ) (θ : String → ℝ) where

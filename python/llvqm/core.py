@@ -20,7 +20,9 @@ ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
 VERSION = tomllib.loads((ROOT / "lakefile.toml").read_text())["version"]
 BUILD = ROOT / ".lake/build"
 KERNEL = BUILD / "bin/llvqm"
-PASSES = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t", "merge-rz")
+CANCELLATIONS = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t")
+FOLD_PASSES = ("fold-phase", "fold-rotations")
+PASSES = (*FOLD_PASSES, *CANCELLATIONS, "merge-rz")
 _DAGGERS = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t"}
 
 
@@ -29,7 +31,7 @@ def inverse_rule(a, x, b, y):
     if a in _DAGGERS:
         if _DAGGERS[a] == b and x == y:
             return a[0]
-    elif a == b and a in PASSES[:-1] and (x == y or (a == "swap" and x == y[::-1])):
+    elif a == b and a in CANCELLATIONS and (x == y or (a == "swap" and x == y[::-1])):
         return a
     return None
 
@@ -100,7 +102,7 @@ def _source_sites(ir, source, filename, sites):
     return result
 
 
-def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None):
+def lean_source(source, filename, paths):
     first, _, rest = source.partition("\n")
     if first.strip() != "llq 1":
         hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
@@ -118,6 +120,13 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     env["LEAN_PATH"] = os.pathsep.join(search)
     env.pop("LLVQM_OVERRIDE", None)
     env.pop("LLVQM_SOURCE_MAP", None)
+    env.pop("LLVQM_FAMILY_INFO", None)
+    env.pop("LLVQM_OUTPUT", None)
+    return body, env
+
+
+def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None):
+    body, env = lean_source(source, filename, paths)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
         entry_line = body.count("\n") + 2
@@ -125,6 +134,10 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     with tempfile.TemporaryDirectory() as d:
         target = Path(d) / "circuit.json"
         env["LLVQM_OUTPUT"] = str(target)
+        family_path = Path(d) / "family.json"
+        if family is not None:
+            family.clear()
+            env["LLVQM_FAMILY_INFO"] = str(family_path)
         map_path = Path(d) / "sites.json"
         if locations is not None:
             env["LLVQM_SOURCE_MAP"] = str(map_path)
@@ -146,6 +159,8 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
         ir = kernel(json.loads(target.read_text()))
+        if family is not None and family_path.is_file():
+            family.update(json.loads(family_path.read_text()))
         if locations is not None:
             locations.clear()
             if map_path.is_file():
@@ -195,11 +210,10 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def default_passes(ir):
-    """Ask the kernel which rules the declared model supplies."""
-    if ir.get("coefficients", {}).get("name") is None:
-        return list(PASSES)
-    return kernel(ir, "passes")
+def default_passes(ir, *, folding=True):
+    """Use the declared model, retaining the old order for pre-folding receipts."""
+    available = (PASSES if ir.get("coefficients", {}).get("name") is None else kernel(ir, "passes"))
+    return [name for name in available if folding or name not in FOLD_PASSES]
 
 
 def optimize(ir, passes=None):
@@ -208,8 +222,8 @@ def optimize(ir, passes=None):
 
 def _stages(pipeline):
     # Mirror Checked.optimize. Adjacent cancellations share one stack.
-    for merge, names in groupby(pipeline, lambda name: name == "merge-rz"):
-        if merge:
+    for single, names in groupby(pipeline, lambda name: name in (*FOLD_PASSES, "merge-rz")):
+        if single:
             for name in names:
                 yield [name]
         else:
@@ -230,7 +244,7 @@ def _run_stages(ir, pipeline, timings):
         ir = run(ir, stage)
         yield stage, ir
         if stage != ["merge-rz"]:
-            pending = stage
+            pending = [] if stage[0] in FOLD_PASSES else stage
             continue
         # Each newly exposed pair triggers a productive retry of the group.
         while pending and any(
@@ -337,14 +351,16 @@ def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
     yield from run_samples(ir, samples(), bindings=bindings, jit=jit, max_qubits=max_qubits)
 
 
-def load(path, entry=None, fmt=None, paths=(), *, locations=None):
+def load(path, entry=None, fmt=None, paths=(), *, locations=None, family=None):
     import sys
+    if family is not None:
+        family.clear()
     if locations is not None:
         locations.clear()
     fmt = fmt or ("llq" if str(path) == "-" else Path(path).suffix[1:])
     data = sys.stdin.buffer.read() if str(path) == "-" else Path(path).read_bytes()
     if fmt == "llq":
-        return compile_source(data.decode(), entry, path, paths, locations=locations)
+        return compile_source(data.decode(), entry, path, paths, locations=locations, family=family)
     if entry is not None:
         raise Error("--entry requires Lean DSL input")
     if fmt in ("llqir", "json", "ir"):
@@ -358,9 +374,13 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None):
     raise Error(f"unknown input format {fmt!r}")
 
 
+EXPORT_PHASE_HINT = ("reusable exports require exact global phase. "
+                     "Use llvqm build --global-phase projective for a standalone device file")
+
+
 def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, global_phase="exact"):
     if global_phase != "exact":
-        raise Error("reusable exports require exact global phase")
+        raise Error(EXPORT_PHASE_HINT)
     if fmt != "qasm" and (target or consumer or version != "3.0"):
         raise Error("target, consumer and version require OpenQASM output (use --to qasm)")
     if fmt == "cudaq":

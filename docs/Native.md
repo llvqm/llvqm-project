@@ -75,12 +75,15 @@ reader checks their operands, values and locations. The pinned ISA does
 not establish support for these assignments, so the build reports them
 as `unverified` and withholds the file.
 
-Use `kingston.logical_bits(program, raw)` for ascending classical indices,
+Use `kingston.logical_bits(program, raw, order="classical")` for ascending classical indices,
 private register first when both are measured. For a Qiskit counts key use
 `kingston.qiskit_bits(program, key)`. It checks the register widths and
 reverses register and bit order before applying the exit projection.
 For example, Qiskit's `"01"` on a single identity-ordered two-bit register
-decodes to `"10"`.
+decodes to `"10"`. The equivalent call is
+`kingston.logical_bits(program, "01", order="qiskit")`. A string of the
+right width can represent either order. For compatibility, omitting the
+order assumes ascending classical indices and warns on multi-bit input.
 
 The Lean kernel shares specialized control-flow nodes. Each test retains
 previous outcomes only while a later instruction could test them. The

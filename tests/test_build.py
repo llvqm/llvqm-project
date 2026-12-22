@@ -192,6 +192,92 @@ class Batch(unittest.TestCase):
             self.assertIsNone(failure["directory"])
             self.assertEqual(len(list(Path(tmp).glob("run-*"))), 1)
 
+    def test_export_phase_diagnostic(self):
+        help_text = launch("export", "--help").stdout
+        self.assertNotIn("projective", help_text)
+        ir = flow(1, [block([op("measure", 0)], [0])], 1)
+        with self.assertRaisesRegex(llvqm.Error, "build --global-phase projective"):
+            llvqm.export(ir, "qasm", global_phase="projective")
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)/"out.qasm"
+            cmd = launch("export", EX/"bell.llq", "--global-phase", "projective", "-o", dst)
+            self.assertNotEqual(cmd.returncode, 0)
+            self.assertIn("build --global-phase projective", cmd.stderr)
+            self.assertFalse(dst.exists())
+            self.assertEqual(launch("export", EX/"bell.llq", "--global-phase", "exact").returncode, 0)
+
+    def test_residual_scalar_display(self):
+        from llvqm.native import residual_scalar
+        from llvqm.build import describe
+        from test_report import model
+
+        def display(angle, stage=4, z=0):
+            return residual_scalar(dict(zeta8Exponent=z, nativeAngle=angle), stage)
+
+        self.assertEqual(display("-43*pi/8"), "ζ₁₆⁵")
+        self.assertEqual(display("-43*pi/8", z=10), "ζ₁₆⁹")
+        self.assertEqual(display("9*pi/4", z=7), "1")
+        self.assertEqual(display("-pi/3"), "exp(i·(5*pi/3))")
+        self.assertEqual(display("1/7+-pi/8"), "exp(i·(1/7+15*pi/8))")
+        self.assertEqual(display("pi/8", 3), "exp(i·(pi/8))")
+        self.assertEqual(display("pi/8", 10**9), "ζ₁₆¹")
+        with tempfile.TemporaryDirectory() as tmp:
+            source, page = Path(tmp)/"t.llq", Path(tmp)/"report.html"
+            source.write_text("""llq 1
+def single : Circuit Bool := do
+  let q ← qubit
+  gate .tdg q
+  measure q
+#circuit single with { coefficients := .dyadic 4 }
+""")
+            result = llvqm.build(source, targets="forte", budget=1, output_dir=tmp,
+                                 report=page, global_phase="projective")
+            row = result["devices"]["forte"]["search"]["candidates"][0]
+            self.assertEqual(row["equivalence"]["residual"]["nativeAngle"], "-pi/8")
+            self.assertEqual(row["residualScalar"], "ζ₁₆¹⁵")
+            self.assertIn("U = ζ₁₆¹⁵ V", describe(result))
+            self.assertEqual(model(page.read_text())["devices"]["forte"]["search"]["candidates"][0], row)
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+            row["residualScalar"] = "1"
+            with self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(result)
+
+    def test_projective_subword_build(self):
+        # The residual exponent is independent of the number of logical wires.
+        gates = [op("h", 0)] + [op("z", 1), op("x", 1)]*2
+        ir = flow(2, [block(gates+[op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp,
+                                 global_phase="projective")
+            self.assertEqual(result["status"], 0)
+            candidate = result["devices"]["forte"]["transformation"]
+            self.assertEqual(candidate["equivalence"]["residual"]["zeta8Exponent"], 4)
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+            # Recheck a saved scalar suffix with a retained preparation.
+            del result["devices"]["forte"]["search"]["candidates"][0]["residualScalar"]
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
+    def test_replay_before_projective_subwords(self):
+        from llvqm.native import lower
+        gates = [op("h", 0)] + [op("z", 0), op("x", 0)]*2
+        ir = flow(1, [block(gates+[op("measure", 0)], [0])], 1)
+
+        def keep_original(*args, **kwargs):
+            return lower(*args, **dict(kwargs, projective_prefix=len(gates)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("llvqm.search.lower", keep_original), patch("llvqm.build.lower", keep_original):
+                old = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp,
+                                  global_phase="projective")
+            device = old["devices"]["forte"]
+            row = device["search"]["candidates"][0]
+            self.assertEqual(row["equivalence"]["residual"]["zeta8Exponent"], 0)
+            del row["residualScalar"]
+            self.assertEqual(llvqm.recheck_build(old)["rechecked"], 1)
+            device["transformation"]["expanded"]["blocks"][0]["ops"].pop(1)
+            with self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(old)
+
     def test_projective_scope(self):
         from llvqm.native import lower
         measured = op("measure", 0)
@@ -425,6 +511,26 @@ def tof : Circuit (Bool × Bool) := do
             comparator = Path(tmp)/"ordinary.txt"
             comparator.write_text("mode")
             self.assertEqual(original.stat().st_mode & 0o777, comparator.stat().st_mode & 0o777)
+
+            comparator_dir = Path(tmp)/"ordinary-dir"
+            comparator_dir.mkdir(mode=0o755)
+            self.assertEqual(original.parent.stat().st_mode & 0o777, comparator_dir.stat().st_mode & 0o777)
+
+    def test_zero_width_forte_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(EX/"family.llq", entry="loadV1.measured (request 0 #v[])",
+                                 targets="forte", output_dir=tmp)
+            self.assertEqual(result["status"], 1)
+            self.assertEqual(result["devices"]["forte"]["verdict"], "error")
+            issue, = result["diagnostics"]
+            self.assertEqual((issue["code"], issue["severity"]), ("request", "error"))
+            self.assertIn("positive physical register width", issue["message"])
+            self.assertEqual(llvqm.recheck_build(result)["status"], 1)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            # No public readout is fine if the physical operator has a wire.
+            body = llvqm.build(EX/"family.llq", entry="loadV1.coherent (request 1 #v[true])",
+                               targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(body["status"], 0, body["diagnostics"])
 
     def test_command_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

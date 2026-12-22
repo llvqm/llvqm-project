@@ -86,7 +86,7 @@ theorem optimize_D [StarRing R] (p q : Checked) (passes : List String)
   funext i
   obtain ⟨test,one,zero,out,_⟩ := optimized_block p q passes ok
     (fun (_ : Unit) _ => ()) (fun _ _ _ _ _ _ => rfl)
-    (fun _ _ _ _ _ => rfl) (fun _ _ _ => rfl) i
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ _ _ => Subsingleton.elim _ _) i
   rw [test,one,zero,out,push_exact,push_exact,optimize_using p q passes ok d law]
 
 /-- A common source anchors both routes even for different pass lists.
@@ -143,8 +143,7 @@ theorem finite_optimize (p q : Checked) (passes : List String)
     (src : Covered θ g p) (dst : Covered θ g q) : D g q = D g p := by
   apply map_injective k
   rw [map_D _ _ _ _ src, map_D _ _ _ _ dst]
-  have norm : HadamardLaw (standard θ).h := standard_supports θ .hadamard
-  exact optimize_D p q passes ok _ (fun _ _ _ => norm.norm)
+  exact optimize_D p q passes ok _ (fun _ _ f _ => standard_supports θ f)
 
 def realize [StarRing R] (m : FiniteStage.Model k R) (g : Gates (A k) n) : Gates R n :=
   fun c => m.map.mapMatrix (g c)
