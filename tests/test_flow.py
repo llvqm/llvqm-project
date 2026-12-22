@@ -890,6 +890,52 @@ class Native(unittest.TestCase):
         self.assertEqual([s["measurements"] for s in lean], [s["measurements"] for s in jit])
         self.assertEqual([word(s) for s in lean], [word(s) for s in jit])
 
+    def test_jit_terminal_sampling(self):
+        from unittest.mock import patch
+        from llvqm.core import run_samples
+        from llvqm.qir import _terminal_readout, llvm_run
+
+        # Dense input, two unconditional blocks, repeated measurement, a
+        # discarded result and a reordered projection with duplicate slots.
+        ir = flow(4, [
+            block([op("barrier", 0, 3), op("measure", 0, slot=3),
+                   op("measure", 2, slot=1), op("measure", 3, slot=5),
+                   op("measure", 0, slot=2)], [5, -1, 2, 1, 3, -2, 5]),
+            block([op("h", j) for j in range(4)] + [op("s", 1), op("cx", 0, 1),
+                   op("measure", 1, slot=0)], test=-2)], 7)
+        self.assertTrue(_terminal_readout(ir))
+        for op_after in [op("reset", 1), op("x", 0)]:
+            changed = deepcopy(ir)
+            changed["blocks"][0]["ops"].append(op_after)
+            self.assertFalse(_terminal_readout(changed))
+        self.assertFalse(_terminal_readout(flow(1, [block([op("reset", 0)])], 0)))
+
+        def count_entries(args, *rest):
+            # Check the actual ORC call count without a timing threshold.
+            if Path(args[0]).name == "clang":
+                runtime, = [Path(p) for p in args if str(p).endswith(".c")]
+                runtime.write_text("#define __quantum__rt__initialize initialize_impl\n" +
+                                   runtime.read_text() + """
+#undef __quantum__rt__initialize
+void __quantum__rt__initialize(Handle h) {
+    static int calls;
+    if (++calls > 1) fail("repeated state preparation");
+    initialize_impl(h);
+}
+""")
+            return llvm_run(args, *rest)
+
+        rng = random.Random(150)
+        rows = [[rng.random() for _ in range(6)] for _ in range(1025)]
+        rows[:3] = [[x] * 6 for x in (0., .5, .9999999999999999)]
+        with patch("llvqm.qir.llvm_run", side_effect=count_entries):
+            shared = list(run_samples(ir, rows, jit=True))
+        with patch("llvqm.qir._terminal_readout", return_value=False):
+            scalar = list(run_samples(ir, rows, jit=True))
+        self.assertEqual(shared, scalar)
+        self.assertEqual(len(shared), 1025)
+        self.assertEqual({row["draws"] for row in shared}, {5})
+
     def test_jit_incomplete_shot(self):
         from llvqm.qir import execute_batches
 

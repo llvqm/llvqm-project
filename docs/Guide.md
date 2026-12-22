@@ -297,6 +297,8 @@ On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadeci
 
 LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, and compiles the C runtime and assembles the module once per run. Each batch uses one `lli --jit-kind=orc` process. The Lean simulator also executes a batch in one kernel process.
 
+For many shots with all measurements at the end, both executors prepare the state once per batch. The JIT groups shots with the same measurement history and samples the remaining wires from their common state. Its fast path also accepts barriers and unconditional jumps. Resets, feedback, gates after a measurement and debugger observations use separate JIT executions of the entry point per shot. The default executor avoids LLVM startup costs on small circuits. Try `--jit` on longer feedback programs.
+
 Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable relative to the compiled LLVQM module. Set `LLVQM_BIN` to the absolute path of the built `llvqm` executable to override discovery or when using a standalone executable without a Lean module search path.
 
 ### OpenQASM and device checks

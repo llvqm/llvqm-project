@@ -520,7 +520,7 @@ def verify_generated(ir, text):
 
 
 # Keep the exported QIR unchanged. Only the local ORC session has a batch
-# driver, which calls the verified entry point with fresh state for each shot.
+# driver. The runtime can sample a verified terminal suffix in one batch.
 _DRIVER = """
 declare i32 @llvqm_run(ptr)
 define i32 @llvqm_batch() {
@@ -535,6 +535,24 @@ def _instrument(text):
     def enter(match):
         return match[0] + f"\n  call void @llvqm_enter(i64 {match[1]})"
     return re.sub(r"^b(\d+):$", enter, text, flags=re.M) + "\ndeclare void @llvqm_enter(i64)\n"
+
+
+def _terminal_readout(ir):
+    """Only an unconditional path with a final sequence of measurements can share state."""
+    index = len(ir["blocks"]) - 1
+    measured = False
+    while True:
+        b = ir["blocks"][index]
+        for op in b["ops"]:
+            if op["name"] == "measure":
+                measured = True
+            elif op["name"] == "reset" or (measured and op["name"] != "barrier"):
+                return False
+        if b["test"] == -1:
+            return True
+        if b["test"] != -2 or not 0 <= b["one"] < index:
+            return False
+        index = b["one"]
 
 
 def execute_batches(ir, batches, max_qubits, *, observe=False):
@@ -554,6 +572,8 @@ def execute_batches(ir, batches, max_qubits, *, observe=False):
         code = (ROOT / "native/runtime.c").read_text()
         if observe:
             code = "#define LLVQM_OBSERVE 1\n" + code
+        elif _terminal_readout(ir):
+            code = "#define LLVQM_TERMINAL 1\n" + code
         for n in {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}:
             params = ", ".join(f"Handle a{j}" for j in range(n))
             code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
