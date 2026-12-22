@@ -183,7 +183,8 @@ Exporting to `.llq` preserves this distinction between measurement order and pub
 
 Use the dotted gate names, including `gate .id q`, even when a parameter
 or a proof is named `x` or `h`. For compatibility the terms `h x y z s t sx sdg tdg`
-remain available as abbreviations. They can now be bound in patterns such
+remain available as abbreviations. You can define a helper with any of
+these names at the top level. The names can also be bound in patterns such
 as `(s, t)`. A local `if h : i < n` proof hides the bare term `h`, so
 `gate h qs[i]` there would pass a proof where Lean expects a gate.
 
@@ -252,7 +253,7 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 ### Angles and coefficients
 
-Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. A terminating decimal in a sum or a binding is exact. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
 For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names.
 
@@ -287,6 +288,11 @@ Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA
 
 LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circuits with terminal measurements and the Adaptive Profile for other circuits. The supported subset includes constant handles, branches, joins, result reads, and ordered output arrays.
 
+The QIR reader charges up to 100,000 units for blocks, operations,
+result reads and output entries after resolving reused result addresses.
+Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
+sequential feedback rounds with an explicit stack.
+
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
 
 LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, and compiles the C runtime and assembles the module once per run. Each batch uses one `lli --jit-kind=orc` process. The Lean simulator also executes a batch in one kernel process.
@@ -295,7 +301,15 @@ Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable rel
 
 ### OpenQASM and device checks
 
-OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
+materialized graph, including branch visits, copied operations and output
+entries. OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+
+IR limits qubits, output width and measurement storage to 100,000 each.
+Measurement IDs range from 0 through 99,999. OpenQASM export rejects
+literals outside the finite binary64 range. When a coefficient theory
+restricts the domain, supply all bindings with `--bind` so Lean can
+check them before export. OpenQASM has no equivalent stage restriction.
 
 OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Names outside the supported identifier grammar, keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
 
@@ -327,7 +341,11 @@ reports the same JSON on both commands. Plain `verify` still validates only the 
 
 ### Qiskit and QPY
 
-A QPY file must contain one Qiskit circuit with all parameters bound. Import checks its top-level circuit header before loading. Both directions limit the circuit to 100,000 qubits and classical bits combined. The writer assigns private bits densely, even when the IR measurement IDs have gaps. A single block that returns each measurement exactly once measures directly into the requested output order, so Aer can sample terminal measurements in a batch. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
+A QPY file must contain one Qiskit circuit with all parameters bound. Import checks the top-level circuit header before loading. Both directions limit the top-level circuit to 100,000 qubits and classical bits combined.
+
+On Linux, Qiskit loads and converts QPY in a separate process with an address-space limit of 1 GiB or the inherited limit if lower. This includes allocation for nested circuits. A large valid file can also reach this limit. On other platforms only the top-level header is checked before loading. Nested QPY data from an untrusted source can exhaust memory there. Use a memory-limited environment for such files.
+
+The writer assigns private bits densely, even when the IR measurement IDs have gaps. A single block that returns each measurement exactly once measures directly into the requested output order, so Aer can sample terminal measurements in a batch. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
 
 For QPY export, LLVQM decomposes `U`, `u3`, and `cu` into phase gates and Y rotations. Each of the three angles in `u3` contributes a separate global phase of minus half that angle. This keeps small rotations intact and avoids overflow when the sum of finite angles exceeds the binary64 range. Import preserves the exact binary64 value of each QPY angle.
 

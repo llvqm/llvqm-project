@@ -54,6 +54,26 @@ class Batch(unittest.TestCase):
                     else:
                         self.assertIsNone(report["directory"])
 
+    def test_manifest_versions(self):
+        import hashlib
+        from llvqm.report import report_data
+        fixture = ROOT/"tests/fixtures/v0.1.0"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(hashlib.sha256((fixture/"forte.json").read_bytes()).hexdigest(),
+                         saved["devices"]["forte"]["artifact"]["sha256"])
+        self.assertNotIn("globalPhase", report_data(saved))
+        with self.assertRaisesRegex(llvqm.Error, "v0.1.0 verify-build"):
+            llvqm.recheck_build(saved, fixture)
+        with tempfile.TemporaryDirectory() as tmp:
+            current = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(current["schema"], "llvqm.build/2")
+            self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
+            # The v0.1.1 schema already includes phase evidence.
+            self.assertEqual(llvqm.recheck_build(dict(current, schema="llvqm.build/1"))["rechecked"], 1)
+            del current["globalPhase"]
+            with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
+                llvqm.recheck_build(current)
+
     def test_cli_api_and_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = EX/"rotations.llq"
@@ -172,6 +192,8 @@ class Batch(unittest.TestCase):
                 result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp, global_phase="projective")
                 self.assertEqual((result["status"], result["files"], result["directory"]), (1, [], None))
                 self.assertEqual(result["diagnostics"][0]["code"], "projective-scope")
+                self.assertEqual(result["diagnostics"][0]["severity"], "error")
+                self.assertEqual(result["devices"]["forte"]["verdict"], "error")
             with self.assertRaisesRegex(llvqm.Error, "global phase"):
                 llvqm.build(frozen, targets="forte", global_phase="auto", output_dir=tmp)
             self.assertFalse(list(Path(tmp).iterdir()))
@@ -412,6 +434,19 @@ class Native(unittest.TestCase):
             with patch.object(module, "__version__", "0.0.1-stub", create=True):
                 with self.assertRaises(UnknownCapability):
                     llvqm.recheck_build(valid)
+            from llvqm import qir
+            run = qir.llvm_run
+
+            def other_version(args, *a, **kw):
+                if args[-1] == "--version" and Path(args[0]).name.startswith("llvm-dis"):
+                    return "LLVM version 99.1.2"
+                return run(args, *a, **kw)
+
+            with patch.object(qir, "llvm_run", side_effect=other_version):
+                with self.assertRaisesRegex(UnknownCapability, "llvm-dis version differs") as err:
+                    llvqm.recheck_build(valid)
+                self.assertIn(metadata["llvm-dis"], str(err.exception))
+                self.assertIn("99.1.2", str(err.exception))
             metadata["llvm-dis"] = "unknown"
             with self.assertRaises(llvqm.Error):
                 llvqm.recheck_build(valid)

@@ -41,6 +41,26 @@ class KingstonCodec(unittest.TestCase):
             with self.assertRaises(Error):
                 logical_bits(p, "2")
 
+    def test_register_order_is_part_of_readout(self):
+        from llvqm import build, recheck_build
+        from llvqm.artifacts import sha256
+        ir = flow(4, [
+            block([], [3, 2]),
+            block([op("measure", 2, slot=2), op("measure", 3, slot=3)], test=-2),
+            block([op("x", 2)], test=-2, one=1, zero=1),
+            block([op("x", 0), op("measure", 0), op("x", 1), op("measure", 1, slot=1)],
+                  test=0, one=2, zero=1)], 2)
+        with tempfile.TemporaryDirectory() as root:
+            result = build(ir, targets="kingston", budget=1, output_dir=root)
+            self.assertEqual(recheck_build(result)["rechecked"], 1)
+            path = Path(result["directory"])/"kingston.qasm"
+            mem, out = b"bit[2] llvqm_mem;", b"bit[2] llvqm_out;"
+            swapped = path.read_bytes().replace(mem + b"\n" + out, out + b"\n" + mem)
+            path.write_bytes(swapped)
+            result["devices"]["kingston"]["artifact"]["sha256"] = sha256(swapped)
+            with self.assertRaisesRegex(Error, "declaration order"):
+                recheck_build(result)
+
     def test_join_from_dsl(self):
         from llvqm import build, recheck_build
         from qiskit import qasm3

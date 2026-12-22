@@ -25,6 +25,12 @@ def examples(folder):
     build("grouped", named, 0, targets="forte", samples=[.25]*4,
           report_paths=[[.75, .25, .25, .75]])
     build("failed", adaptive, 1, targets="forte")
+    identity = flow(1, [block([op("id", 0), op("measure", 0)], [0])], 1)
+    build("identity", identity, 0, targets="h2", samples=[.5])
+    build("simulation-only-error", named, 3, targets="forte", simulate=True, max_qubits=0)
+    with patch("llvqm.h2._validator", side_effect=llvqm.core.UnknownCapability(
+            "install python/requirements-h2.txt for H2 validation")):
+        build("validator", named, 3, targets="h2")
     build("simulation", adaptive, 1, targets=["forte", "h2"], simulate=True, max_qubits=0)
     with patch("llvqm.metrics._memory_reader", side_effect=ImportError("No module named 'psutil'")), \
             patch("llvqm.search._check", side_effect=ImportError("No module named 'openqasm3'")):

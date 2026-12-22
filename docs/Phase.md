@@ -75,7 +75,9 @@ Each candidate has a limit of 8,192 native correction gates across the
 whole graph. This accommodates a single seven-carrier Kingston parity
 network in either template and bounds repeated expansions. A preflight
 count uses the same template lengths and exact phase residuals as
-lowering. If the limit is exceeded, the candidate is unverified
+lowering. A run with exactly zero phase debt emits no auxiliary pulses
+and consumes none of the budget, even when another run needs an extra
+wire. If the limit is exceeded, the candidate is unverified
 (`phase-limit`) and the diagnostic gives a lower bound. An eight-wire
 Kingston `p(pi/64)` already needs 13,793 correction gates with the primary
 template. No approximation, phase omission or extra wire is authorized by

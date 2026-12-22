@@ -1,0 +1,74 @@
+{
+  "qubits": 3,
+  "gateset": "native",
+  "circuit": [
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi2",
+      "target": 0,
+      "phase": 0.75
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi2",
+      "target": 1,
+      "phase": 0.75
+    },
+    {
+      "gate": "zz",
+      "targets": [
+        0,
+        1
+      ],
+      "angle": 0.25
+    },
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.875
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.875
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi2",
+      "target": 1,
+      "phase": 0.75
+    },
+    {
+      "gate": "gpi",
+      "target": 2,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 2,
+      "phase": 0.125
+    }
+  ]
+}

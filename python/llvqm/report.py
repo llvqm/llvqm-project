@@ -10,7 +10,7 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .build import aggregate, devices
+from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices
 from .core import Error, digest
 from .debug import Debugger
 
@@ -54,7 +54,9 @@ def _artifact(receipt):
 
 def report_data(build, records=(), *, paths=(), max_qubits=20):
     """Project the saved verdicts without reranking or filtering devices by path."""
-    if build["schema"] != "llvqm.build/1":
+    if (not isinstance(build, dict) or build.get("schema") not in (BUILD_SCHEMA, LEGACY_SCHEMA)
+            or not isinstance(build.get("devices"), dict)
+            or not isinstance(build.get("input", {}), dict)):
         raise Error("expected a build result")
     targets = devices(build["targets"])
     if any(key not in targets for key in build["devices"]):
@@ -137,10 +139,10 @@ def write_report(build, path, records=(), *, paths=(), max_qubits=20):
     dest = Path(path)
     if dest.suffix.lower() not in (".html", ".htm"):
         raise Error("report path must end in .html or .htm")
+    html = render_report(build, records, paths=paths, max_qubits=max_qubits)
     src = build.get("input", {}).get("name")
     if src and dest.resolve() == Path(src).resolve():
         raise Error("cannot replace the input with a report")
-    html = render_report(build, records, paths=paths, max_qubits=max_qubits)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp)/"report.html"

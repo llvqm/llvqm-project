@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
-from .core import Error, block, flow, instruction, kernel, width
+from .core import Error, block, build_successors, flow, instruction, kernel, width
 from .qir import slots
 from .qpy import MAX_WIDTH
 
@@ -66,6 +67,10 @@ def _qasm_register_names(params):
 
 
 def _qasm_angle(expr, names):
+    # A portable IR literal may be exact but outside the reader's binary64 range.
+    for token in re.findall(r"(?<![\w.])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9_]+)(?:[eE][+-]?[0-9_]+)?", expr):
+        if not math.isfinite(float(token.replace("_", ""))):
+            raise Error("OpenQASM angle literal is outside the finite binary64 range")
     expr = _rename_symbols(expr, names)
     # Integer / integer has integer semantics in OpenQASM.
     expr = re.sub(r"(^|[+-])([0-9][0-9_]*)/",
@@ -101,8 +106,15 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         return dump_qpy(kernel(ir, "lower", bindings=bindings))
     if bindings:
         ir = kernel(ir, "lower", bindings=bindings)
-    if ir["coefficients"]["name"] is not None:
-        kernel(ir, "lower", bindings=[(k, "0") for k in ir["params"]])
+    elif ir["coefficients"]["name"] is not None:
+        if ir["params"]:
+            raise Error("OpenQASM cannot preserve coefficient restrictions, supply --bind for "
+                        + ", ".join(ir["params"]))
+        kernel(ir, "lower")
+    if not bindings:
+        # Render factors in the kernel's canonical order so 2/3*pi never
+        # turns into integer division in OpenQASM.
+        ir = kernel(ir, "bind")
     aliases = _parameter_aliases(ir["params"])
     params = [aliases.get(k, k) for k in ir["params"]]
     symbols = {**aliases, "π": "pi"}
@@ -245,8 +257,19 @@ def angle(node, lines=()):
     return render(value(node,{},lines)[0])
 
 
-def read(data, fmt):
+def parse_qasm(text):
     import openqasm3
+    try:
+        tree = openqasm3.parse(text)
+    except (openqasm3.parser.QASM3ParsingError, AttributeError) as exc:
+        # openqasm3 1.0.2 cannot compute a span for an empty token stream.
+        raise Error("invalid or empty OpenQASM source") from exc
+    if not tree.statements:
+        raise Error("expected at least one OpenQASM statement")
+    return tree
+
+
+def read(data, fmt):
     from openqasm3 import ast as a
     registers = None
     originals = {}
@@ -264,12 +287,9 @@ def read(data, fmt):
             if (len(headers) != 1 or not isinstance(originals, dict)
                     or not all(isinstance(v, str) for v in originals.values())):
                 raise Error("invalid parameter metadata")
-    from .qasm_static import Expander, integer
+    from .qasm_static import EXPANSION_LIMIT, Expander, integer
     exp = Expander(text,fmt=="qpy")
-    try:
-        tree = openqasm3.parse(text)
-    except openqasm3.parser.QASM3ParsingError as e:
-        raise Error("invalid OpenQASM source") from e
+    tree = parse_qasm(text)
     if tree.version not in (None,"3","3.0","3.1"):
         raise Error("expected OpenQASM 3")
     nodes = tree.statements
@@ -336,10 +356,16 @@ def read(data, fmt):
             raise Error(f"invalid address {reg}[{idx}]")
         return [table[reg][idx]]
 
+    def single_bit(expr, env):
+        addresses = refs(expr, cs, env)
+        if len(addresses) != 1:
+            raise Error(f"line {expr.span.start_line}: expected a one-bit comparison or assignment")
+        return addresses[0]
+
     def read_bit(expr, values, env=None):
         if isinstance(expr, (a.BooleanLiteral, a.IntegerLiteral)) and expr.value in (0,1):
             return -2 if expr.value else -1
-        addr, = refs(expr, cs, env)
+        addr = single_bit(expr, env)
         if addr not in values:
             raise Error(f"read before write: {addr}")
         return values[addr]
@@ -359,21 +385,58 @@ def read(data, fmt):
     blocks = []
     fresh = 0
 
-    def build(nodes, values, initial=()):
+    # The AST budget bounds initial expansion. This second budget also
+    # covers operations and output words copied across distinct paths.
+    remaining = EXPANSION_LIMIT
+
+    def spend(n):
+        nonlocal remaining
+        remaining -= n
+        if remaining < 0:
+            raise Error("OpenQASM expansion limit exceeded")
+
+    def prepend(nodes, tail):
+        # Share the unprocessed suffix instead of slicing it at every join.
+        return (nodes, 0, tail) if nodes else tail
+
+    def straight(arm, values):
+        # A branch of gates and assignments can rejoin when both arms
+        # leave the same classical values, even for aliased registers.
+        current = values
+        gates = []
+        for item in arm:
+            if isinstance(item, dict):
+                gates.append(item)
+                continue
+            stmt, env = item
+            if not isinstance(stmt, a.ClassicalAssignment) or stmt.op.name != "=":
+                return None
+            if current is values:
+                current = values.copy()
+            current[single_bit(stmt.lvalue, env)] = read_bit(stmt.rvalue, current, env)
+        return gates, current
+
+    def build(cursor, values, known):
         nonlocal fresh
-        ops = list(initial)
-        for pos,s in enumerate(nodes):
-            if fresh + len(blocks) > 200000:
-                raise Error("OpenQASM expansion limit exceeded")
-            if isinstance(s,dict):
+        ops = []
+        spend(1)
+        while cursor:
+            nodes, pos, rest = cursor
+            s = nodes[pos]
+            cursor = (nodes, pos+1, rest) if pos+1 < len(nodes) else rest
+            spend(1)
+            if isinstance(s, dict):
                 ops.append(s)
                 continue
             env = exp.constants
             if isinstance(s,tuple):
                 s,env = s
             if isinstance(s, a.QuantumMeasurementStatement):
+                if not isinstance(s.measure, a.QuantumMeasurement):
+                    raise Error(f"line {s.span.start_line}: expected a measure expression")
                 wires = refs(s.measure.qubit, qs, env)
                 exp.spend(len(wires))
+                spend(len(wires)-1)
                 keys = refs(s.target, cs, env) if s.target else [None]*len(wires)
                 for q, key in zip(wires, keys, strict=True):
                     ops.append(instruction("measure", q, slot=fresh))
@@ -381,14 +444,14 @@ def read(data, fmt):
                         values[key] = fresh
                     fresh += 1
             elif isinstance(s, a.ClassicalAssignment) and s.op.name == "=":
-                key, = refs(s.lvalue, cs, env)
+                key = single_bit(s.lvalue, env)
                 values[key] = read_bit(s.rvalue, values, env)
             elif isinstance(s, a.BranchingStatement):
                 expr = s.condition
                 invert = False
                 if isinstance(expr, a.BinaryExpression) and expr.op.name in ("==","!="):
                     if getattr(expr.rhs, "value", None) not in (0,1):
-                        raise Error("expected a one-bit comparison")
+                        raise Error(f"line {expr.span.start_line}: expected a one-bit comparison")
                     invert = (expr.op.name == "==") != bool(expr.rhs.value)
                     expr = expr.lhs
                 if isinstance(expr, a.UnaryExpression) and expr.op.name == "!":
@@ -398,35 +461,40 @@ def read(data, fmt):
                 arms = [s.if_block, s.else_block]
                 if invert:
                     arms.reverse()
-                tail = nodes[pos+1:]
-                if slot < 0:
-                    return build(arms[slot == -1]+tail, values, ops)
-                # Neither arm can change the classical environment when
-                # it contains only expanded gates, resets and barriers.
-                # Build the shared continuation once, in successor-first order.
-                if tail and all(isinstance(op, dict) for arm in arms for op in arm):
-                    join = build(tail, values)
+                if slot < 0 or slot in known:
+                    taken = slot == -2 if slot < 0 else known[slot]
+                    cursor = prepend(arms[0 if taken else 1], cursor)
+                    continue
+                left, right = (straight(arm, values) for arm in arms) if cursor else (None, None)
+                if left is not None and right is not None and left[1] == right[1]:
+                    spend(sum(len(arm) + 1 for arm in arms))
+                    join = yield build(cursor, left[1], known)
                     edges = []
-                    for arm in arms:
-                        if arm:
-                            blocks.append(block(arm, test=-2, one=join, zero=join))
+                    for gates, _ in (left, right):
+                        if gates:
+                            blocks.append(block(gates, test=-2, one=join, zero=join))
                             edges.append(len(blocks)-1)
                         else:
                             edges.append(join)
-                    blocks.append(block(ops, test=slot, one=edges[0], zero=edges[1]))
-                    return len(blocks)-1
-                yes = build(arms[0]+tail, values.copy())
-                no = build(arms[1]+tail, values.copy())
+                    yes, no = edges
+                else:
+                    # Slot IDs are immutable even if the source bit is overwritten.
+                    known[slot] = True
+                    yes = yield build(prepend(arms[0], cursor), values.copy(), known)
+                    known[slot] = False
+                    no = yield build(prepend(arms[1], cursor), values, known)
+                    del known[slot]
                 blocks.append(block(ops, test=slot, one=yes, zero=no))
                 return len(blocks)-1
             else:
                 raise Error(f"unsupported OpenQASM statement {type(s).__name__}")
+        spend(len(public))
         if any(k not in values for k in public):
             raise Error("public bit not defined on every path")
         blocks.append(block(ops, [values[k] for k in public]))
         return len(blocks)-1
 
-    build(exp.expand(code,qs,refs), {})
+    build_successors(build(prepend(exp.expand(code,qs,refs), None), {}, {}))
     if originals:
         params = [originals.get(k, k) for k in params]
         expected = {v: k for k, v in _parameter_aliases(params).items()}

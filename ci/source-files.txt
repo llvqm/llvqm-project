@@ -189,6 +189,8 @@ tests/browser_reports.py
 tests/fixtures/targets/forte.json
 tests/fixtures/targets/h2.ll
 tests/fixtures/targets/kingston.qasm
+tests/fixtures/v0.1.0/forte.json
+tests/fixtures/v0.1.0/manifest.json
 tests/report_browser.cjs
 tests/test_artifacts.py
 tests/test_build.py

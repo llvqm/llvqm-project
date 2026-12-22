@@ -18,6 +18,14 @@ be used once. Recheck an existing output with `recheck`, its target program,
 the corresponding codec and the saved receipt. This also detects an older
 device revision or a changed file with identical decoded instructions.
 
+## Build manifest versions
+
+Current builds write `llvqm.build/2`. The verifier also accepts
+`llvqm.build/1` with the full phase evidence introduced in v0.1.1.
+Use the v0.1.0 `verify-build` command for a v0.1.0 manifest and its
+original artifacts. That version recorded no phase contract. The report
+reader can display both formats without reconstructing missing evidence.
+
 ## What rounding covers
 
 The exact input to a conversion is a rational number of radians plus a
@@ -67,8 +75,10 @@ The imported validator must match the distribution and version named by
 the frozen H2 profile. A missing or mismatched validator leaves H2
 unverified. The receipt's `tools` field in `devices.h2.artifact` records
 `quantinuum-qircheck`, `llvm-as`, `opt` and `llvm-dis` versions. They
-are bound to the winning candidate and compared on recheck. Keep the
-matching toolchain for reproducing that receipt.
+are bound to the winning candidate. A different installed LLVM version
+leaves the artifact unverified (exit 3) and reports both versions before
+decoding. Changed bytes or a receipt inconsistent with the winning
+candidate still fail verification (exit 1).
 A well-formed module can still fail the last check, for example when its
 true and false targets are exchanged. The reader intentionally rejects
 other QIR dialects and extra definitions, even if LLVM accepts them.

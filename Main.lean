@@ -135,6 +135,7 @@ private def kernel (input : String) : LLVQM.Result String := do
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render
+  | "reducePeriods" => return (← p.reducePeriods).render
   | "lower" => return (← p.numeric r.bindings).render
   | "runMany" =>
     let some shots := r.shots | throw "missing shots"
