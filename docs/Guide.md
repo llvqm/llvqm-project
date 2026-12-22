@@ -174,6 +174,23 @@ A Lean function that builds a `Circuit α` can take types, values, dependent typ
 
 The compiler compares the two continuations of each `measure` before assigning global measurement IDs. A result that is unused or returned directly adds no conditional. A conditional with gate-only arms can rejoin before a common measurement. For example, [feedback.llq](../examples/feedback.llq) measures the second wire once after a conditional X. Run `bin/llvqm build examples/feedback.llq --target kingston` to check that layout.
 
+A straight-line `for` loop can collect measurements without enumerating
+their values, even with resets and gates between observations. Start with
+an empty `Array Bool`, append every measured value in order and return the
+projection shown here. Lean checks the elaborated terms for dependence on
+the accumulator and the measured bits. Discarded results still consume draws.
+
+```lean
+def recordRounds (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut bits : Array Bool := #[]
+  for _ in [:n] do
+    gate .h q
+    bits := bits.push (← measure q)
+    reset q
+  return Vector.ofFn fun i => bits.getD i.val false
+```
+
 An arbitrary Lean function on a measured `Bool` still requires examining both outcomes. The number of cases can be exponential even when their final IR is compact. By default `maxBranches` allows 65,536 distinct conditional blocks. The separate continuation visit limit is the greater of 1,048,575 and 16 times `maxBranches`. Set the budget with `#circuit body with { maxBranches := 128 }`. For a large final readout, prefer the direct vector forms below.
 
 End a circuit with `measureAll qs` to return each measurement in wire order. Use `measureWith qs Vector.reverse` to return the results in reverse order while consuming samples in the original order. Both forms compile without enumerating the possible bit strings.
@@ -322,6 +339,12 @@ For many shots with all measurements at the end, both executors prepare the stat
 Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable relative to the compiled LLVQM module. Set `LLVQM_BIN` to the absolute path of the built `llvqm` executable to override discovery or when using a standalone executable without a Lean module search path.
 
 ### OpenQASM and device checks
+
+For Kingston, call `kingston.qiskit_bits(program, key)` on each Qiskit
+counts key. For example, `"01"` means bit 0 is one on a single two-bit
+register. When the caller already has ascending classical bits, use
+`kingston.logical_bits(program, raw, order="classical")`. See
+[register order and public projection](Native.md#physical-openqasm-30).
 
 OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
 materialized graph, including branch visits, copied operations and output

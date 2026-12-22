@@ -155,7 +155,13 @@ def _layout(ir, data, rng=None, *, graph=None):
     return [assigned[q] for q in range(n)]
 
 
+class EmptyForteRequest(Error):
+    """The physical register cannot be empty, even for a valid source family."""
+
+
 def check_capacity(ir, data):
+    if data.get("device") == "forte" and ir["qubits"] == 0:
+        raise EmptyForteRequest("Forte requires a positive physical register width, got zero qubits")
     if ir["qubits"] > data["qubits"]:
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
@@ -240,6 +246,9 @@ def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", lega
 
 def diagnostic(exc, stage):
     """Preserve a definite location if the backend supplied one."""
+    if isinstance(exc, EmptyForteRequest):
+        return Diagnostic("request", str(exc), "Request at least one qubit or use the local simulator.",
+                          "error").json()
     if isinstance(exc, RouteError):
         tips = {"branch": "Use Kingston or H2 for control flow or remove feedback.",
                 "mid-measure": "Move readout to the end only if this preserves the circuit, or use H2.",

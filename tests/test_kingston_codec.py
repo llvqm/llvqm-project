@@ -33,7 +33,12 @@ class KingstonCodec(unittest.TestCase):
             self.assertEqual(qasm3.loads(source).count_ops()["cz"], 1)
             self.assertEqual(recheck(p, CODEC, path, receipt)["checks"]["readback"], "checked")
             self.assertEqual(len(receipt["rounding"]), 3)
-            self.assertEqual(logical_bits(p, "10"), "10")
+            with self.assertWarnsRegex(UserWarning, "qiskit_bits"):
+                self.assertEqual(logical_bits(p, "10"), "10")
+            self.assertEqual(logical_bits(p, "10", order="classical"), "10")
+            self.assertEqual(logical_bits(p, "01", order="qiskit"), "10")
+            with self.assertRaisesRegex(Error, "order"):
+                logical_bits(p, "01", order="unknown")
             self.assertEqual(qiskit_bits(p, "01"), "10")
             for key in ("10 11", "aa", "0"):
                 with self.assertRaises(Error):
@@ -79,7 +84,7 @@ class KingstonCodec(unittest.TestCase):
         with self.assertRaisesRegex(UnknownCapability, "classical output assignment"):
             verify(p, CODEC, data)
         self.assertEqual(data.count(b"= measure $1;"), 1)
-        self.assertEqual(logical_bits(p, "10"), "01010")
+        self.assertEqual(logical_bits(p, "10", order="classical"), "01010")
         self.assertEqual(qiskit_bits(p, "01010 01"), "01010")
         from llvqm import build, recheck_build
         with tempfile.TemporaryDirectory() as root:
@@ -165,7 +170,7 @@ class KingstonCodec(unittest.TestCase):
         self.assertEqual(verify(p, CODEC, data)["checks"]["control"], "checked")
         self.assertEqual(check_physical(data.decode(), isa(profile("kingston")))["status"], 0)
         self.assertEqual(qiskit_bits(p, "1 " + "0"*rounds), "1")
-        self.assertEqual(logical_bits(p, "0"*rounds + "1"), "1")
+        self.assertEqual(logical_bits(p, "0"*rounds + "1", order="classical"), "1")
         with self.assertRaises(Error):
             verify(p, CODEC, data.replace(b"x $1;", b"x $0;", 1))
 

@@ -476,6 +476,26 @@ def tof : Circuit (Bool × Bool) := do
             comparator.write_text("mode")
             self.assertEqual(original.stat().st_mode & 0o777, comparator.stat().st_mode & 0o777)
 
+            comparator_dir = Path(tmp)/"ordinary-dir"
+            comparator_dir.mkdir(mode=0o755)
+            self.assertEqual(original.parent.stat().st_mode & 0o777, comparator_dir.stat().st_mode & 0o777)
+
+    def test_zero_width_forte_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(EX/"family.llq", entry="loadV1.measured (request 0 #v[])",
+                                 targets="forte", output_dir=tmp)
+            self.assertEqual(result["status"], 1)
+            self.assertEqual(result["devices"]["forte"]["verdict"], "error")
+            issue, = result["diagnostics"]
+            self.assertEqual((issue["code"], issue["severity"]), ("request", "error"))
+            self.assertIn("positive physical register width", issue["message"])
+            self.assertEqual(llvqm.recheck_build(result)["status"], 1)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            # No public readout is fine if the physical operator has a wire.
+            body = llvqm.build(EX/"family.llq", entry="loadV1.coherent (request 1 #v[true])",
+                               targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(body["status"], 0, body["diagnostics"])
+
     def test_command_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             for flags in [["--target", "unknown"], ["--target", "all", "--target", "forte"],

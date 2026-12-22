@@ -199,6 +199,55 @@ def body : Circuit Unit := do
                 self.assertEqual(actual["bits"], expected["bits"])
                 self.assertEqual([b for _, b in actual["measurements"]], [True, False, True])
 
+    def test_recorded_measurement_loops(self):
+        source = """llq 1
+
+def rounds (n m : Nat) : Circuit (Vector Bool m) := do
+  let q ← qubit
+  let _ ← measure q
+  let mut bits : Array Bool := #[]
+  for _ in [:n] do
+    gate .x q
+    bits := bits.push (← measure q)
+    reset q
+    bits := bits.push (← measure q)
+  return Vector.ofFn fun i => bits.getD i.val true
+
+def bound : Circuit Bool := do
+  let bs ← rounds 1 2
+  return bs[0] && !bs[1]
+
+def adaptive : Circuit (Vector Bool 2) := do
+  let q ← qubit
+  gate .h q
+  let mut bits : Array Bool := #[]
+  for _ in [:2] do
+    if bits.getD 0 false then gate .x q
+    bits := bits.push (← measure q)
+  return Vector.ofFn fun i => bits.getD i.val false
+
+def inverted : Circuit (Vector Bool 1) := do
+  let q ← qubit
+  let mut bits : Array Bool := #[]
+  for _ in [:1] do
+    bits := bits.push (!(← measure q))
+  return Vector.ofFn fun i => bits.getD i.val false
+"""
+        sites = {}
+        ir = l.compile_source(source, "rounds 32 65", locations=sites)
+        b, = ir["blocks"]
+        self.assertEqual(b["output"], [*range(1, 65), -2])
+        self.assertEqual([sites[0, k]["line"] for k in range(5)], [5, 8, 9, 10, 11])
+        shot = l.run(ir, [.25]*97)
+        self.assertEqual(word(shot), "10"*32 + "1")
+        self.assertEqual(shot["draws"], 97)
+        self.assertEqual(word(l.run(l.compile_source(source, "bound"), [.25]*4)), "1")
+        self.assertEqual(word(l.run(l.compile_source(source, "inverted"), [.25])), "1")
+        feedback = l.compile_source(source, "adaptive")
+        self.assertTrue(any(b["test"] >= 0 for b in feedback["blocks"]))
+        self.assertEqual(word(l.run(feedback, [.25]*2)), "10")
+        self.assertEqual(word(l.run(feedback, [.75]*2)), "00")
+
     def test_measurement_sharing(self):
         source = """llq 1
 def pair : Circuit (Bool × Bool) := do

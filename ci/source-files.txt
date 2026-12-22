@@ -18,6 +18,7 @@ LLVQM/Optimize.lean
 LLVQM/PhaseFamily.lean
 LLVQM/Placement.lean
 LLVQM/QJIT.lean
+LLVQM/Readout.lean
 LLVQM/Routing.lean
 LLVQM/Simulator.lean
 LLVQM/Target.lean

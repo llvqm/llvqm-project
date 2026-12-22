@@ -71,7 +71,9 @@ are moved into place. If no file qualifies the empty directory is removed
 and `directory` is null. Earlier runs remain in their own directories. The
 result includes the checked source, profile revisions and sources, trials,
 selected transformations, angle rounding bounds, [receipts](Artifacts.md)
-and hashes. Keep this JSON with the files. It can contain the complete
+and hashes. The published directory uses mode 0755 subject to the process
+umask. Candidate files stay in a private staging directory until verified.
+Keep this JSON with the files. It can contain the complete
 circuit and parameter values.
 
 An independent `verify-build` reconstructs each winning proposal from

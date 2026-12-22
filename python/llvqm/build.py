@@ -1,6 +1,6 @@
 """A common, per-invocation build for the CLI and Python callers."""
 from pathlib import Path
-import tempfile
+import secrets
 
 from .artifacts import Artifacts, Verified, compare, recheck
 from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
@@ -222,7 +222,10 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
             stage = "output"
             root = Path(output_dir)
             root.mkdir(parents=True, exist_ok=True)
-            folder = Path(tempfile.mkdtemp(dir=root, prefix="run-")).resolve()
+            # Apply the caller's umask to the publication directory. Artifacts
+            # still stages partial and rejected files in its own private directory.
+            folder = root.resolve() / ("run-" + secrets.token_hex(12))
+            folder.mkdir(mode=0o755)
             result["directory"] = str(folder)
             with Artifacts(folder) as store:
                 for name in names:
