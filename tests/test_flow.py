@@ -370,6 +370,31 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
                 l.compile_source(source, override, filename="plain.llq")
             self.assertNotIn("#llvqm_entry", str(caught.exception))
 
+    def test_family_metadata_follows_the_emitted_entry(self):
+        from llvqm.core import invoke, lean_source
+
+        family = "#run LLVQM.PhaseFamily.measured 1 #v[true]\n"
+        plain = "#run (pure false : Circuit Bool)\n"
+        info = {}
+        with self.assertRaisesRegex(l.Error, "multiple entry points"):
+            l.compile_source("llq 1\n" + family + plain, family=info)
+        self.assertEqual(info, {})
+
+        # Reuse the metadata destination across two successful emissions.
+        # The second program must not inherit the first program's reference.
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp)/"family.json"
+            for name, entry in [("family", family), ("plain", plain)]:
+                source, env = lean_source("llq 1\n" + entry, "input.llq", ())
+                target = Path(tmp)/(name + ".llqir")
+                env.update(LLVQM_OUTPUT=str(target), LLVQM_FAMILY_INFO=str(meta))
+                invoke(["lean", "--stdin"], source, env)
+                self.assertTrue(target.is_file())
+                if name == "family":
+                    self.assertEqual(json.loads(meta.read_text()),
+                                     dict(entry="measured", status="reference-checked"))
+            self.assertFalse(meta.exists())
+
     def test_family_v1(self):
         path = EX / "family.llq"
         source = path.read_bytes()

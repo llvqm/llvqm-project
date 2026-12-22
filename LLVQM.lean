@@ -37,8 +37,11 @@ def emitEntry {α : Type u} [SourceEntry α] (c : α) (config : Config := {}) : 
   let (p, sites) ← IO.ofExcept (SourceEntry.lower c config)
   saveEntry (.ok p)
   if let some dst ← IO.getEnv "LLVQM_FAMILY_INFO" then
-    if let some info := SourceEntry.familyInfo c then
-      IO.FS.writeFile dst info.compress
+    match SourceEntry.familyInfo c with
+    | some info => IO.FS.writeFile dst info.compress
+    | none =>
+      -- A caller can reuse the metadata path for a different output.
+      if ← System.FilePath.pathExists dst then IO.FS.removeFile dst
   if let some dst ← IO.getEnv "LLVQM_SOURCE_MAP" then
     IO.FS.writeFile dst (Lean.toJson sites).compress
 
