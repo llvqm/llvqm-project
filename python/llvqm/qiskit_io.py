@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
 from .core import Error, block, flow, instruction, kernel, width
 from .qir import slots
@@ -66,6 +67,10 @@ def _qasm_register_names(params):
 
 
 def _qasm_angle(expr, names):
+    # A portable IR literal may be exact but outside the reader's binary64 range.
+    for token in re.findall(r"(?<![\w.])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9_]+)(?:[eE][+-]?[0-9_]+)?", expr):
+        if not math.isfinite(float(token.replace("_", ""))):
+            raise Error("OpenQASM angle literal is outside the finite binary64 range")
     expr = _rename_symbols(expr, names)
     # Integer / integer has integer semantics in OpenQASM.
     expr = re.sub(r"(^|[+-])([0-9][0-9_]*)/",
@@ -101,8 +106,15 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
         return dump_qpy(kernel(ir, "lower", bindings=bindings))
     if bindings:
         ir = kernel(ir, "lower", bindings=bindings)
-    if ir["coefficients"]["name"] is not None:
-        kernel(ir, "lower", bindings=[(k, "0") for k in ir["params"]])
+    elif ir["coefficients"]["name"] is not None:
+        if ir["params"]:
+            raise Error("OpenQASM cannot preserve coefficient restrictions, supply --bind for "
+                        + ", ".join(ir["params"]))
+        kernel(ir, "lower")
+    if not bindings:
+        # Render factors in the kernel's canonical order so 2/3*pi never
+        # turns into integer division in OpenQASM.
+        ir = kernel(ir, "bind")
     aliases = _parameter_aliases(ir["params"])
     params = [aliases.get(k, k) for k in ir["params"]]
     symbols = {**aliases, "π": "pi"}

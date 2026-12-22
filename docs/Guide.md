@@ -183,7 +183,8 @@ Exporting to `.llq` preserves this distinction between measurement order and pub
 
 Use the dotted gate names, including `gate .id q`, even when a parameter
 or a proof is named `x` or `h`. For compatibility the terms `h x y z s t sx sdg tdg`
-remain available as abbreviations. They can now be bound in patterns such
+remain available as abbreviations. You can define a helper with any of
+these names at the top level. The names can also be bound in patterns such
 as `(s, t)`. A local `if h : i < n` proof hides the bare term `h`, so
 `gate h qs[i]` there would pass a proof where Lean expects a gate.
 
@@ -252,7 +253,7 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 ### Angles and coefficients
 
-Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. A terminating decimal in a sum or a binding is exact. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
 For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names.
 
@@ -296,6 +297,12 @@ Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable rel
 ### OpenQASM and device checks
 
 OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+
+IR limits qubits, output width and measurement storage to 100,000 each.
+Measurement IDs range from 0 through 99,999. OpenQASM export rejects
+literals outside the finite binary64 range. When a coefficient theory
+restricts the domain, supply all bindings with `--bind` so Lean can
+check them before export. OpenQASM has no equivalent stage restriction.
 
 OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Names outside the supported identifier grammar, keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
 

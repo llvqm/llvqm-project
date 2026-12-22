@@ -74,9 +74,11 @@ def findGate (s : String) := Gate.all.find? (·.name == s)
 
 def parseAngle (params : List String) (s : String) : Result IR.Angle := do
   if let some a := IR.angle? params s then return a
-  -- A positive exponent may contain the '+' otherwise used to separate terms.
-  if let some r := IR.decimal? s then return [⟨r, ""⟩]
-  throw s!"invalid or undeclared angle '{s}' (use pi/2+-pi/4 for subtraction)"
+  let hint := if (IR.angleTerms s).any (fun t =>
+      ((t.trimAscii.drop 1).toString.replace "e-" "e").replace "E-" "E" |>.contains '-') then
+    "use pi/2+-pi/4 for subtraction"
+  else "declared parameters: " ++ (if params.isEmpty then "none" else String.intercalate ", " params)
+  throw s!"invalid or undeclared angle '{s}' ({hint})"
 
 def Op.asCall (op : Op) (params : List String) : Result IR.Call := do
   let some g := findGate op.name | throw s!"unknown gate {op.name}"
@@ -99,13 +101,17 @@ def Coefficients.model (c : Coefficients) : Result IR.Program := do
   if (IR.readTerm c.symbols 0 c.hadamard).isNone then throw "invalid Hadamard coefficient"
   return { theory := c.name, ops := c.symbols, imports, laws := c.equations, hTerm := c.hadamard }
 
+private def maxWidth := 100000
+
 private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := do
   if let some q := op.wires.find? (· >= c.qubits) then
     throw s!"{op.name}: operand {q} out of range for {c.qubits} qubits"
-  unless op.wires.Nodup do throw s!"{op.name}: repeated operand in {op.wires}"
+  unless (Std.HashSet.ofList op.wires).size == op.wires.length do
+    throw s!"{op.name}: repeated operand in {op.wires}"
   if op.name != "measure" && op.slot != 0 then throw "unexpected result slot"
   match op.name with
   | "measure" | "reset" =>
+    if op.slot >= maxWidth then throw s!"measurement ID must be below {maxWidth}"
     unless op.angles.isEmpty && op.wires.length == 1 do throw s!"invalid {op.name}"
   | "barrier" =>
     unless op.angles.isEmpty && !op.wires.isEmpty do throw "invalid barrier"
@@ -182,6 +188,8 @@ def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := 
 private def Flow.checkHeader (c : Flow) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
   if c.blocks.isEmpty then throw "missing entry block"
+  if c.qubits > maxWidth || c.width > maxWidth then
+    throw s!"IR qubit or output width exceeds {maxWidth}"
   unless c.params.Nodup && c.params.all (fun s => IR.ident s && s != "pi" && s != "π") do
     throw "duplicate or invalid parameter"
   unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do

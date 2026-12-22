@@ -12,6 +12,14 @@ from .core import Error, instruction
 MAX_DECIMAL_DIGITS = 2048
 MAX_EXPONENT = 2048
 EXPANSION_LIMIT = 100_000
+# A decimal can have both a mantissa and an exponent at their limits.
+MAX_COMPONENT = 10 ** (MAX_DECIMAL_DIGITS + MAX_EXPONENT)
+
+
+def bounded(value):
+    if abs(value.numerator) >= MAX_COMPONENT or value.denominator > MAX_COMPONENT:
+        raise Error("OpenQASM intermediate angle exceeds digit limit")
+    return value
 
 
 def decimal(text):
@@ -26,12 +34,12 @@ def decimal(text):
 def add(x, y):
     z = x.copy()
     for k,v in y.items():
-        z[k] = z.get(k, 0) + v
+        z[k] = bounded(z.get(k, 0) + v)
     return z
 
 
 def scale(k, x):
-    return {s: k*v for s,v in x.items()}
+    return {s: bounded(k*v) for s,v in x.items()}
 
 
 def pi(k=1):
@@ -43,6 +51,7 @@ def render(x):
     for k,v in x.items():
         if not v:
             continue
+        bounded(v)
         p = str(v.numerator)
         if k:
             p = ("" if p == "1" else "-" if p == "-1" else p+"*") + k
@@ -58,7 +67,7 @@ def value(x, env, lines=()):
             return pi(2 if x.name in ("tau","τ") else 1), False
         return {x.name:F(1)}, False
     if isinstance(x,a.IntegerLiteral):
-        return {"":F(x.value)}, True
+        return {"":bounded(F(x.value))}, True
     if isinstance(x,a.FloatLiteral):
         s = x.span
         # The parser's end_column may equal the token's start. Scan the

@@ -64,6 +64,15 @@ class Targets(unittest.TestCase):
             with self.assertRaisesRegex(l.Error, "decimal literal"):
                 read(f"OPENQASM 3.0;\nqubit q; rx({value}) q;".encode(), "qasm")
 
+    def test_intermediate_angle_limit_and_rational_factors(self):
+        for expr in ("1e2048*1e2048*1e2048", "1e-2048*1e-2048*1e-2048"):
+            with self.assertRaisesRegex(l.Error, "intermediate angle"):
+                read(f"OPENQASM 3.0; qubit q; rx({expr}) q;".encode(), "qasm")
+        for angle in ("2/3*pi", "pi*2/3", "0.5*pi", "1e+3+pi"):
+            ir = flow(1, [block([op("rx", 0, angles=[angle])])], 0)
+            self.assertEqual(l.kernel(read(l.export(ir, "qasm"), "qasm"), "lower"),
+                             l.kernel(ir, "lower"))
+
     def test_digit_separators_force_real_division(self):
         from qiskit import qasm3
         for angle in ("1_0/4", "2_5/1_0", "-1_0/4", "pi/2+1_0/4"):
