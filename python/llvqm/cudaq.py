@@ -21,6 +21,8 @@ def _angle(pair):
     rad, pi = pair
     if not pi:
         return _number(rad)
+    if abs(rad) > 16:
+        raise Error("CUDA-Q cannot accurately combine large radians with a multiple of pi")
     term = f"({_number(pi)} * M_PI)"
     return f"({_number(rad)} + {term})" if rad else term
 
@@ -77,6 +79,8 @@ def _static(ir):
         if block["test"] >= 0:
             raise Error("CUDA-Q does not support classical feedback")
         for op in block["ops"]:
+            if op["name"] == "barrier":
+                continue  # Retain the optimization fence until C++ emission.
             if op["name"] == "measure":
                 slots[op["slot"]] = op["wires"][0]
             elif slots:
@@ -102,8 +106,10 @@ def render(ir, bindings=()):
     n = checked["qubits"]
     if not 1 <= n <= 20:
         raise Error("CUDA-Q state example requires 1 to 20 wires")
-    _static(checked)  # Unsupported operations must not disappear in optimization.
-    body, bits = _static(optimize(checked))
+    # Check the original domain too, before optimization can remove operations.
+    checked = kernel(checked, "reducePeriods")
+    _static(checked)
+    body, bits = _static(kernel(optimize(checked), "reducePeriods"))
     return f"""// LLVQM CUDA-Q export. Exact ideal gates, binary64 simulator angles.
 // Profile: {name or "complex"} embedded in C. Global phase: exact.
 // q[k] is logical wire k. The caller supplies {n} distinct wires.
