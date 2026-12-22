@@ -8,8 +8,9 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, flow, instruction, invoke, width
+from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, build_successors, flow, instruction, invoke, width
 
+RESULT_EXPANSION_LIMIT = 100_000
 QIS = "__quantum__qis__"
 RT = "__quantum__rt__"
 ALIASES = {"cx": "cnot", "sdg": "s__adj", "tdg": "t__adj", "measure": "mz", "U": "u"}
@@ -214,9 +215,12 @@ def parse(text, *, locations=None, filename="<QIR>"):
             hint = f". Check the unreferenced block %{unused[0]}" if len(unused) == 1 else ""
             raise Error(f"{filename}:{numbers[label][-1]}: missing QIR label %{target}{hint}")
 
-    def build(start, active):
+    active = set()
+
+    def build(start):
         if start in seen:
             return seen[start]
+        chain = []
         ops, out, reads = [], [], {}
         label, test, yes, no, declared = start, -1, 0, 0, None
 
@@ -229,7 +233,8 @@ def parse(text, *, locations=None, filename="<QIR>"):
         while True:
             if label not in table or label in active:
                 raise Error(f"missing or cyclic QIR label {label}")
-            active = active | {label}
+            active.add(label)
+            chain.append(label)
             reachable.add(label)
             chunk = table[label]
             if not chunk:
@@ -305,7 +310,7 @@ def parse(text, *, locations=None, filename="<QIR>"):
                 dest = term[10:]
                 if incoming[dest] > 1 and table.get(dest) not in (["ret i64 0"], ["ret void"]):
                     test = -2
-                    yes = no = build(dest, active)
+                    yes = no = yield build(dest)
                     break
                 label = dest
                 continue
@@ -314,7 +319,8 @@ def parse(text, *, locations=None, filename="<QIR>"):
                 if m[1] not in reads or out:
                     raise Error("expected measured branch condition")
                 test = reads[m[1]]
-                yes, no = build(m[2], active), build(m[3], active)
+                yes = yield build(m[2])
+                no = yield build(m[3])
             elif term not in ("ret i64 0", "ret void"):
                 raise Error("unexpected QIR terminator: " + term)
             break
@@ -325,10 +331,11 @@ def parse(text, *, locations=None, filename="<QIR>"):
         if locations is not None:
             node["_line"] = numbers[label][-1]
         blocks.append(node)
+        active.difference_update(chain)
         seen[start] = idx
         return idx
 
-    build(entry, set())
+    build_successors(build(entry))
     if reachable != table.keys():
         raise Error("unreachable QIR block")
     blocks = _resolve_results(blocks, rename=len(writes) != len(set(writes)))
@@ -356,18 +363,23 @@ def _resolve_results(blocks, *, rename):
     """Bind each read to the measurement visible at that point on its path."""
     result, memo = [], {}
     next_slot = 0
+    remaining = RESULT_EXPANSION_LIMIT
+    env = {}
 
-    def visit(i, values):
-        nonlocal next_slot
+    def visit(i):
+        nonlocal next_slot, remaining
         # With unique writes the original IDs already identify their values,
         # so shared successors need only one copy.
-        key = (i, tuple(sorted(values.items()))) if rename else i
+        key = (i, tuple(sorted(env.items()))) if rename else i
         if key in memo:
             return memo[key]
-        if len(result) > 200000:
-            raise Error("QIR expansion limit exceeded")
         b = blocks[i]
-        env = values.copy()
+        # Charge every materialized copy, including reads, output entries
+        # and branch-only blocks. Shared successors consume the budget once.
+        remaining -= 1 + len(b["ops"]) + len(b["output"])
+        if remaining < 0:
+            raise Error("QIR expansion limit exceeded")
+        undo = {}
         captured = {}
         ops = []
         for pos, op in enumerate(b["ops"]):
@@ -381,6 +393,7 @@ def _resolve_results(blocks, *, rename):
                 if rename:
                     op = dict(op, slot=next_slot)
                     next_slot += 1
+                undo.setdefault(address, env.get(address))
                 env[address] = op["slot"]
             # Result reuse can split a shared block into several copies.
             ops.append(op.copy() if "_line" in op else op)
@@ -389,14 +402,21 @@ def _resolve_results(blocks, *, rename):
             node = block(ops, [captured[v] if v >= 0 else v for v in b["output"]])
         else:
             test = captured[test] if test >= 0 else test
-            node = block(ops, test=test, one=visit(b["one"], env), zero=visit(b["zero"], env))
+            one = yield visit(b["one"])
+            zero = yield visit(b["zero"])
+            node = block(ops, test=test, one=one, zero=zero)
+        for address, prior in undo.items():
+            if prior is None:
+                del env[address]
+            else:
+                env[address] = prior
         if "_line" in b:
             node["_line"] = b["_line"]
         memo[key] = len(result)
         result.append(node)
         return memo[key]
 
-    visit(len(blocks)-1, {})
+    build_successors(visit(len(blocks)-1))
     return result
 
 

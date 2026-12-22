@@ -288,6 +288,11 @@ Exit codes are 0 for success, 1 for failure, and 2 for invalid arguments. An ISA
 
 LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circuits with terminal measurements and the Adaptive Profile for other circuits. The supported subset includes constant handles, branches, joins, result reads, and ordered output arrays.
 
+The QIR reader charges up to 100,000 units for blocks, operations,
+result reads and output entries after resolving reused result addresses.
+Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
+sequential feedback rounds with an explicit stack.
+
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
 
 LLVQM translates imported QIR into the common IR. qJIT generates fresh QIR from the validated circuit, compares its control flow and outputs with the IR, and compiles the C runtime and assembles the module once per run. Each batch uses one `lli --jit-kind=orc` process. The Lean simulator also executes a batch in one kernel process.
@@ -296,7 +301,9 @@ Typed Lean callers of `QJIT.invoke` and `Prepared.run` locate the executable rel
 
 ### OpenQASM and device checks
 
-OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
+materialized graph, including branch visits, copied operations and output
+entries. OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
 
 IR limits qubits, output width and measurement storage to 100,000 each.
 Measurement IDs range from 0 through 99,999. OpenQASM export rejects

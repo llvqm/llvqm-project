@@ -148,6 +148,26 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
         return ir
 
 
+def build_successors(root):
+    """Drive a successor-first graph traversal without nesting Python calls.
+
+    A visitor yields a child generator and receives its returned block index.
+    Keep the suspended visitors on an explicit stack for long feedback chains.
+    """
+    stack = [root]
+    result = None
+    while stack:
+        try:
+            child = stack[-1].send(result)
+        except StopIteration as done:
+            stack.pop()
+            result = done.value
+        else:
+            stack.append(child)
+            result = None
+    return result
+
+
 def instruction(name, *wires, angles=(), slot=0):
     return dict(name=name, wires=list(wires), angles=list(angles), slot=slot)
 

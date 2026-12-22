@@ -24,7 +24,49 @@ def all_gates():
     return flow(3,[block(ops,[0,1,2])],3,[dict(name="flag",width=1),dict(name="value",width=2)])
 
 
+def feedback_chain(rounds):
+    blocks = [block([op("measure", 1, slot=rounds)], [rounds])]
+    for slot in reversed(range(rounds)):
+        join = len(blocks)-1
+        blocks.append(block([op("x", 1)], test=-2, one=join, zero=join))
+        blocks.append(block([op("h", 0), op("measure", 0, slot=slot)],
+                            test=slot, one=join+1, zero=join))
+    return flow(2, blocks, 1)
+
+
 class Targets(unittest.TestCase):
+    def test_long_feedback_roundtrip(self):
+        ir = feedback_chain(1000)
+        for fmt in ("qasm", "qpy"):
+            with self.subTest(fmt=fmt):
+                restored = l.kernel(read(l.export(ir, fmt), fmt))
+                self.assertEqual(restored["blocks"], ir["blocks"])
+
+    def test_repeated_bits_and_shared_assignments(self):
+        from unittest.mock import patch
+        header = "OPENQASM 3.0; qubit[12] q; bit[2] c; c[0] = measure q[0]; c[1] = 0;"
+        branch = "if (c[0]) { c[1] = 1; }"
+        ir = l.kernel(read((header + branch * 10 + "x q;").encode(), "qasm"))
+        self.assertEqual(len(ir["blocks"]), 3)
+        self.assertEqual(sum(len(b["ops"]) for b in ir["blocks"]), 25)
+        self.assertEqual({b["output"][1] for b in ir["blocks"] if b["test"] == -1}, {-1, -2})
+        shared = "if (c[0]) { c[1] = 1; } else { c[1] = 1; }"
+        ir = l.kernel(read((header + shared + "x q;").encode(), "qasm"))
+        self.assertEqual(sum(len(b["ops"]) for b in ir["blocks"]), 13)
+        # Small budget, distinct result paths. The common suffix must be
+        # charged for each path even though the AST produced it only once.
+        with patch("llvqm.qasm_static.EXPANSION_LIMIT", 90):
+            separate = "c[0] = measure q[0]; " + branch
+            with self.assertRaisesRegex(l.Error, "expansion limit"):
+                read((header + separate * 6 + "x q;").encode(), "qasm")
+
+    def test_wide_barrier_and_duplicate_operand(self):
+        ir = read(b"OPENQASM 3.0; qubit[40000] q; barrier q;", "qasm")
+        l.kernel(ir)
+        ir["blocks"][0]["ops"][0]["wires"] = [0, 1, 2, 3, 1]
+        with self.assertRaisesRegex(l.Error, "repeated operand"):
+            l.kernel(ir)
+
     def test_reserved_parameters(self):
         from qiskit import qasm3
 
@@ -463,6 +505,24 @@ class Targets(unittest.TestCase):
 
 
 class Backend(unittest.TestCase):
+    def test_long_feedback_qir(self):
+        from llvqm.qir import render
+        ir = feedback_chain(1000)
+        self.assertEqual(l.kernel(parse(render(ir)))["blocks"], ir["blocks"])
+
+    def test_result_expansion_charges_copied_operations(self):
+        from llvqm.qir import _ResultRead, _resolve_results
+        from unittest.mock import patch
+        shared = block([op("x", 0)] * 10 + [_ResultRead(1)], [10])
+        arm = block([op("measure", 1, slot=1)], test=-2)
+        start = block([op("measure", 0), _ResultRead(0)], test=1, one=1, zero=2)
+        nodes = [shared, arm, arm, start]
+        with patch("llvqm.qir.RESULT_EXPANSION_LIMIT", 25):
+            with self.assertRaisesRegex(l.Error, "expansion limit"):
+                _resolve_results(nodes, rename=True)
+        graph = _resolve_results(nodes, rename=True)
+        self.assertEqual({b["output"][0] for b in graph if b["test"] == -1}, {1, 2})
+
     @staticmethod
     def result_qir(body):
         return """define i64 @main() #0 {

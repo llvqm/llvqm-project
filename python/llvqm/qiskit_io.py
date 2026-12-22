@@ -6,7 +6,7 @@ import io
 import json
 import math
 import re
-from .core import Error, block, flow, instruction, kernel, width
+from .core import Error, block, build_successors, flow, instruction, kernel, width
 from .qir import slots
 from .qpy import MAX_WIDTH
 
@@ -287,7 +287,7 @@ def read(data, fmt):
             if (len(headers) != 1 or not isinstance(originals, dict)
                     or not all(isinstance(v, str) for v in originals.values())):
                 raise Error("invalid parameter metadata")
-    from .qasm_static import Expander, integer
+    from .qasm_static import EXPANSION_LIMIT, Expander, integer
     exp = Expander(text,fmt=="qpy")
     tree = parse_qasm(text)
     if tree.version not in (None,"3","3.0","3.1"):
@@ -385,13 +385,47 @@ def read(data, fmt):
     blocks = []
     fresh = 0
 
-    def build(nodes, values, initial=()):
+    # The AST budget bounds initial expansion. This second budget also
+    # covers operations and output words copied across distinct paths.
+    remaining = EXPANSION_LIMIT
+
+    def spend(n):
+        nonlocal remaining
+        remaining -= n
+        if remaining < 0:
+            raise Error("OpenQASM expansion limit exceeded")
+
+    def prepend(nodes, tail):
+        # Share the unprocessed suffix instead of slicing it at every join.
+        return (nodes, 0, tail) if nodes else tail
+
+    def straight(arm, values):
+        # A branch of gates and assignments can rejoin when both arms
+        # leave the same classical values, even for aliased registers.
+        current = values
+        gates = []
+        for item in arm:
+            if isinstance(item, dict):
+                gates.append(item)
+                continue
+            stmt, env = item
+            if not isinstance(stmt, a.ClassicalAssignment) or stmt.op.name != "=":
+                return None
+            if current is values:
+                current = values.copy()
+            current[single_bit(stmt.lvalue, env)] = read_bit(stmt.rvalue, current, env)
+        return gates, current
+
+    def build(cursor, values, known):
         nonlocal fresh
-        ops = list(initial)
-        for pos,s in enumerate(nodes):
-            if fresh + len(blocks) > 200000:
-                raise Error("OpenQASM expansion limit exceeded")
-            if isinstance(s,dict):
+        ops = []
+        spend(1)
+        while cursor:
+            nodes, pos, rest = cursor
+            s = nodes[pos]
+            cursor = (nodes, pos+1, rest) if pos+1 < len(nodes) else rest
+            spend(1)
+            if isinstance(s, dict):
                 ops.append(s)
                 continue
             env = exp.constants
@@ -402,6 +436,7 @@ def read(data, fmt):
                     raise Error(f"line {s.span.start_line}: expected a measure expression")
                 wires = refs(s.measure.qubit, qs, env)
                 exp.spend(len(wires))
+                spend(len(wires)-1)
                 keys = refs(s.target, cs, env) if s.target else [None]*len(wires)
                 for q, key in zip(wires, keys, strict=True):
                     ops.append(instruction("measure", q, slot=fresh))
@@ -426,35 +461,40 @@ def read(data, fmt):
                 arms = [s.if_block, s.else_block]
                 if invert:
                     arms.reverse()
-                tail = nodes[pos+1:]
-                if slot < 0:
-                    return build(arms[slot == -1]+tail, values, ops)
-                # Neither arm can change the classical environment when
-                # it contains only expanded gates, resets and barriers.
-                # Build the shared continuation once, in successor-first order.
-                if tail and all(isinstance(op, dict) for arm in arms for op in arm):
-                    join = build(tail, values)
+                if slot < 0 or slot in known:
+                    taken = slot == -2 if slot < 0 else known[slot]
+                    cursor = prepend(arms[0 if taken else 1], cursor)
+                    continue
+                left, right = (straight(arm, values) for arm in arms) if cursor else (None, None)
+                if left is not None and right is not None and left[1] == right[1]:
+                    spend(sum(len(arm) + 1 for arm in arms))
+                    join = yield build(cursor, left[1], known)
                     edges = []
-                    for arm in arms:
-                        if arm:
-                            blocks.append(block(arm, test=-2, one=join, zero=join))
+                    for gates, _ in (left, right):
+                        if gates:
+                            blocks.append(block(gates, test=-2, one=join, zero=join))
                             edges.append(len(blocks)-1)
                         else:
                             edges.append(join)
-                    blocks.append(block(ops, test=slot, one=edges[0], zero=edges[1]))
-                    return len(blocks)-1
-                yes = build(arms[0]+tail, values.copy())
-                no = build(arms[1]+tail, values.copy())
+                    yes, no = edges
+                else:
+                    # Slot IDs are immutable even if the source bit is overwritten.
+                    known[slot] = True
+                    yes = yield build(prepend(arms[0], cursor), values.copy(), known)
+                    known[slot] = False
+                    no = yield build(prepend(arms[1], cursor), values, known)
+                    del known[slot]
                 blocks.append(block(ops, test=slot, one=yes, zero=no))
                 return len(blocks)-1
             else:
                 raise Error(f"unsupported OpenQASM statement {type(s).__name__}")
+        spend(len(public))
         if any(k not in values for k in public):
             raise Error("public bit not defined on every path")
         blocks.append(block(ops, [values[k] for k in public]))
         return len(blocks)-1
 
-    build(exp.expand(code,qs,refs), {})
+    build_successors(build(prepend(exp.expand(code,qs,refs), None), {}, {}))
     if originals:
         params = [originals.get(k, k) for k in params]
         expected = {v: k for k, v in _parameter_aliases(params).items()}
