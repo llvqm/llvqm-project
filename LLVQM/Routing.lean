@@ -192,9 +192,7 @@ private structure Builder where
   memo : Memo := {}
   left : Nat := 100000
 
-/-- Forget path-specific facts at a join before looking up the suffix.
-    Retaining an earlier result past its join could put a later unconditional
-    measurement inside both arms. Re-tests in the same arm still specialize. -/
+/-- Filter the path's facts before looking up the shared suffix. -/
 private def buildView (c : Flow) (live : Live) :
     Nat → Nat → Facts → StateT Builder Result Nat
   | 0, _, _ => throw "incomplete structured branch view"
@@ -222,21 +220,50 @@ private def buildView (c : Flow) (live : Live) :
     set { st with memo := st.memo.insert (i, known) j }
     return j
 
+private structure Incoming where
+  facts : Facts
+  joined : Bool := false
+
+private def arriveFacts (ins : Array (Option Incoming)) (dst : Nat) (facts : Facts) :=
+  ins.modify dst fun
+    | none => some { facts }
+    | some prior => some { facts := prior.facts.filter (facts.contains ·), joined := true }
+
+/-- Edges go to smaller indices, so every predecessor has contributed before
+    we visit a block. Follow known tests along their feasible edge only.
+    At an internal join, keep any enclosing condition common to all arrivals. -/
+private def liveFacts (c : Flow) : Live := Id.run do
+  let n := c.blocks.size
+  let mut lastUse : Std.HashMap Nat Nat := {}
+  for i in [:n] do
+    let test := c.blocks[i]!.test
+    if test ≥ 0 && !lastUse.contains test.toNat then
+      lastUse := lastUse.insert test.toNat i
+  let needed : Live := fun i f => lastUse.getD f.1 n ≤ i
+  let mut ins := (Array.replicate n (none : Option Incoming)).set! (n-1) (some { facts := [] })
+  for k in [:n] do
+    let i := n-1-k
+    let some entry := ins[i]! | continue
+    let b := c.blocks[i]!
+    if b.test == -1 then continue
+    let known := entry.facts.filter (needed i)
+    let facts := remaining known b.ops
+    match decideBranch known b with
+    | some dst => ins := arriveFacts ins dst facts
+    | none =>
+      if b.one == b.zero then
+        -- Two edges from the same predecessor form a straight line.
+        ins := arriveFacts ins b.one facts
+      else
+        ins := arriveFacts ins b.one ((b.test.toNat, true) :: facts)
+        ins := arriveFacts ins b.zero ((b.test.toNat, false) :: facts)
+  return fun i f => needed i f && match ins[i]! with
+    | some entry => !entry.joined || entry.facts.contains f
+    | none => false
+
 def proposeView (p : Checked) : Result (Array Node × Memo × Live) := do
   let n := p.flow.blocks.size
-  let mut lastUse : Std.HashMap Nat Nat := {}
-  let mut seen : Std.HashSet Nat := {}
-  let mut joins : Std.HashSet Nat := {}
-  for i in [:n] do
-    let b := p.flow.blocks[i]!
-    if b.test ≥ 0 && !lastUse.contains b.test.toNat then
-      lastUse := lastUse.insert b.test.toNat i
-    -- Two edges from a single predecessor still form a straight line.
-    if b.test != -1 then
-      for target in (if b.test == -2 || b.one == b.zero then [b.one] else [b.one, b.zero]) do
-        if seen.contains target then joins := joins.insert target
-        seen := seen.insert target
-  let live : Live := fun i f => !joins.contains i && lastUse.getD f.1 n ≤ i
+  let live := liveFacts p.flow
   let (_, st) ← buildView p.flow live n (n-1) [] |>.run {}
   return (st.nodes, st.memo, live)
 

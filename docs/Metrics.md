@@ -71,7 +71,9 @@ public bits and probability for arbitrary logical inputs.
 
 For Kingston, the kernel checks a certificate for the shared branch graph.
 Each entry associates a block and its known measurement results with a
-graph node. At a join, the builder drops path-specific assumptions.
+graph node. At a join, the builder keeps measurement results shared by all
+incoming paths. This preserves known enclosing conditions across internal
+joins and allows later measurements to stay outside completed branches.
 [Routing.structured_preserves](../proofs/LLVQMProofs/Routing.lean) shows
 that executing the accepted graph from its entry gives the original
 ordered paths for every input state and step bound. This covers the
