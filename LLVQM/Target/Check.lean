@@ -18,6 +18,7 @@ structure Proposal where
   initialZero : Bool
   alternate : Bool
   hints : Array (List Routing.Hint)
+  phaseSpare : Bool := false
 
 def backend (alt : Bool) : Phase.Family → Native.Backend
   | .kingston => Kingston.backend alt
@@ -57,7 +58,7 @@ def rebuild (p : Checked) (s : Proposal) : Result Output := do
   checkSource p s.bindings
   let q ← p.optimize s.passes
   let r ← Native.compile q s.bindings (backend s.alternate f) s.device s.revision
-    s.placement s.graph s.initialZero s.hints
+    s.placement s.graph s.initialZero s.hints s.phaseSpare
   unless Routing.Transport.check p.flow.qubits r.native.ctx.n s.placement r.expanded.flow
       r.routed.program.flow r.routed.parts do
     throw "failed to match logical and physical routing traces"

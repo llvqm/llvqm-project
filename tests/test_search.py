@@ -51,10 +51,22 @@ class Ranking(unittest.TestCase):
             self.assertEqual(search.rank(rows)[0]["id"], 1)
         rows = candidates()
         rows[0]["ancillas"] = 1
-        self.assertEqual(search.rank(rows)[0]["id"], 1)
+        self.assertEqual(search.rank(rows)[0]["id"], 0)
+        self.assertEqual(search.rank(rows, legacy=True)[0]["id"], 1)
         for row in rows:
             row["status"] = 3
         self.assertFalse(search.rank(rows))
+
+    def test_phase_cost_before_wire_count(self):
+        rows = candidates()
+        # Cost wins for every objective. A spare loses a tie even with an earlier ID.
+        for objective in search.OBJECTIVES:
+            leader = search.rank(rows, objective)[0]
+            cheaper = dict(leader, ancillas=1, id=0)
+            tied = dict(leader, ancillas=0, id=1)
+            slower = dict(tied, metrics={k: v+1 for k, v in tied["metrics"].items()})
+            self.assertIs(search.rank([cheaper, slower], objective)[0], cheaper)
+            self.assertIs(search.rank([cheaper, tied], objective)[0], tied)
 
     def test_deterministic_proposals(self):
         data = profile("kingston")
@@ -69,6 +81,35 @@ class Ranking(unittest.TestCase):
         for invalid in [("unknown", 1, 1), ("total", 0, 1), ("depth", 65, 1), ("depth", 1, -1)]:
             with self.assertRaises(Error):
                 search.options(*invalid)
+
+    def test_optional_wire_eligibility(self):
+        data = profile("forte")
+        ir = flow(5, [block([op("cp", 0, 1, angles=["a"])])], 0, params=["a"])
+
+        def choices(angle, target=data, mode="exact"):
+            return [p["phaseSpare"] for p in search.proposals(
+                ir, target, 2, 0, bindings=[["a", angle]], global_phase=mode)]
+
+        self.assertEqual(choices("pi/4"), [False, True])
+        self.assertEqual(choices("pi/4", dict(data, initial_zero=False)), [False, False])
+        self.assertEqual(choices("pi/4", dict(data, qubits=5)), [False, False])
+        self.assertEqual(choices("pi/4", mode="projective"), [False, False])
+        self.assertEqual(choices("pi/32"), [False, False])  # Mandatory for this angle.
+        with self.assertRaisesRegex(Error, "no phase debt"):
+            lower(flow(2, [block([op("x", 0)])], 0), "forte", phase_spare=True)
+        with self.assertRaisesRegex(Error, "projective"):
+            lower(flow(1, [block([op("measure", 0)], [0])], 1), "forte",
+                  phase_spare=True, global_phase="projective")
+
+    def test_phase_cost_tie_keeps_data_wires(self):
+        # The unrelated work on wire 1 hides both corrections in the same depth bound.
+        ops = [op("p", 0, angles=["pi"])] + [op("h", 1), op("x", 1)]*4
+        ir = flow(3, [block(ops)], 0)
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            report = search.search(ir, "forte", store, budget=2).report
+            base, spare = report["candidates"]
+            self.assertEqual((report["selected"], base["ancillas"], spare["ancillas"]), (0, 0, 1))
+            self.assertIn("ancillas 1 exceeds selected 0", spare["reason"])
 
     def test_long_chain_layouts(self):
         data = profile("kingston")

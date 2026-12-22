@@ -74,14 +74,27 @@ def firstFree (labels : List Nat) (start : Nat) : Nat → Option Nat
 
 def free (labels : List Nat) (capacity : Nat) := firstFree labels 0 capacity
 
-def allocate (device : Family) (labels : List Nat) (capacity : Nat) (initialZero restored : Bool)
-    (amounts : List Angle) : Result Allocation := do
-  let needs ← amounts.mapM (obstructed device labels.length)
-  if !needs.contains true then return ⟨none, "data-only phase"⟩
+def reserve (labels : List Nat) (capacity : Nat) (initialZero restored : Bool)
+    (reason : String) : Result Allocation := do
   unless initialZero do throw "phase correction requires known zero initialization"
   unless restored do throw "phase correction has no zero-restoration proof"
   let some q := free labels capacity | throw "no spare wire for required phase correction"
-  return ⟨some q, "determinant excludes a data-only phase correction"⟩
+  return ⟨some q, reason⟩
+
+/-- The baseline uses a wire only for a determinant obstruction. The second
+proposal is legal only for a nonzero debt with no such obstruction. Neither
+decision depends on the success or resource limits of a synthesizer. -/
+def allocate (device : Family) (labels : List Nat) (capacity : Nat) (initialZero restored : Bool)
+    (amounts : List Angle) (spare : Bool := false) : Result Allocation := do
+  let needs ← amounts.mapM (obstructed device labels.length)
+  if needs.contains true then
+    if spare then throw "phase wire already required by determinant"
+    reserve labels capacity initialZero restored "determinant excludes a data-only phase correction"
+  else if spare then
+    unless amounts.any (fun a => decide (a ≠ zero)) do throw "no phase debt for optional wire"
+    reserve labels capacity initialZero restored "optional phase wire for cost comparison"
+  else
+    return ⟨none, "data-only phase"⟩
 
 /-- Separate coherent runs. The auxiliary wire is clean at every measurement,
 reset, block transfer and barrier. -/
@@ -133,6 +146,7 @@ def preview (p : Checked) (bindings : Bindings) (name : String) (capacity : Nat)
     | none => pure []
     | some q => debts.mapM (correction device q)
   return Lean.Json.mkObj [("allocation", Lean.toJson plan), ("residuals", Lean.toJson (debts.map Angle.render)),
+    ("optionalWire", Lean.toJson (allocate device labels capacity initialZero true debts true).isOk),
     ("requiresAuxiliary", Lean.toJson witnesses), ("corrections", Lean.toJson corrections)]
 
 end LLVQM.Target.Phase

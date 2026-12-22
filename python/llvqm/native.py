@@ -144,7 +144,8 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
 
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
-          alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact"):
+          alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact",
+          phase_spare=False):
     theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
@@ -171,7 +172,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     try:
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
-                        hints=hints, alternate=alternate, initialZero=data["initial_zero"])
+                        hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare)
     except Error as exc:
         if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc
@@ -186,6 +187,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     aux = result["allocation"]["wire"]
     if (program["device"] != data["device"] or program["revision"] != data["revision"]
             or program["placement"] != labels or program["ancilla"] != aux
+            or (phase_spare and aux is None)
             or (aux is not None and (not data["initial_zero"] or aux in labels
                                       or not 0 <= aux < data["qubits"]))):
         raise Error("inconsistent native target or phase allocation")

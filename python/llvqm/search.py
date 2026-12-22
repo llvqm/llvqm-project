@@ -34,9 +34,18 @@ def options(objective, budget, seed):
         raise Error("expected a nonnegative integer seed")
 
 
-def rank(rows, objective="two-qubit", *, global_phase="exact"):
-    """Order eligible trials. A faster candidate cannot justify a new zero wire."""
+def ranking_order(objective, *, legacy=False):
     fields = OBJECTIVES[objective]
+    return ["ancillas", *fields, "id"] if legacy else [*fields, "ancillas", "id"]
+
+
+def _score(row, order):
+    return tuple(row[k] if k in ("ancillas", "id") else row["metrics"][k] for k in order)
+
+
+def rank(rows, objective="two-qubit", *, global_phase="exact", legacy=False):
+    """Compare checked costs first. Prefer fewer phase wires on a tie."""
+    order = ranking_order(objective, legacy=legacy)
     theorem = theorem_for(global_phase)
 
     def eligible(r):
@@ -47,10 +56,7 @@ def rank(rows, objective="two-qubit", *, global_phase="exact"):
                         for k in ("proof", "constraints", "readback", "isa"))
                 and all(v == "checked" for v in r["checks"].values()))
 
-    def score(r):
-        return (r["ancillas"], *(r["metrics"][k] for k in fields), r["id"])
-
-    return sorted((r for r in rows if eligible(r)), key=score)
+    return sorted((r for r in rows if eligible(r)), key=lambda r: _score(r, order))
 
 
 def _embedding(neighbors, links, tie):
@@ -154,7 +160,7 @@ def check_capacity(ir, data):
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def proposals(ir, data, budget, seed):
+def _layouts(ir, data, budget, seed):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
@@ -187,6 +193,42 @@ def proposals(ir, data, budget, seed):
         yield plan
         if len(seen) == budget:
             return
+
+
+def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False):
+    """Count both exact phase strategies against the same proposal budget.
+
+    The preview is independent of synthesis and its limits. Only Kingston
+    inserts routing swaps, which have zero phase debt there. The kernel
+    rechecks the allocation on the actual routed program in every trial.
+    """
+    plans = _layouts(ir, data, budget, seed)
+    if legacy:
+        yield from plans
+        return
+    optional = {}
+    remaining = budget
+    for plan in plans:
+        yield dict(plan, phaseSpare=False)
+        remaining -= 1
+        if not remaining:
+            return
+        if global_phase != "exact" or not data["initial_zero"] or ir["qubits"] >= data["qubits"]:
+            continue
+        order = tuple(plan["passes"])
+        if order not in optional:
+            try:
+                preview = kernel(ir, "phasePlan", passes=order, bindings=bindings, device=data["device"],
+                                 capacity=data["qubits"], initialZero=data["initial_zero"])
+                optional[order] = preview["optionalWire"]
+            except Error:
+                # The regular trial reports invalid bindings or expansion failures.
+                optional[order] = False
+        if optional[order]:
+            yield dict(plan, phaseSpare=True)
+            remaining -= 1
+            if not remaining:
+                return
 
 
 def diagnostic(exc, stage):
@@ -289,7 +331,7 @@ def _coverage(result, data, plan, optimized, global_phase):
 def _check(ir, data, bindings, plan, optimized, lines, global_phase):
     result = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                    retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
-                   optimized=optimized, lines=lines, global_phase=global_phase)
+                   optimized=optimized, lines=lines, global_phase=global_phase, phase_spare=plan["phaseSpare"])
     if result.get("theorem") != theorem_for(global_phase):
         raise UnknownCapability("missing audited pipeline theorem")
     _coverage(result, data, plan, optimized, global_phase)
@@ -321,10 +363,11 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
     bindings = [list(pair) for pair in bindings]
     report = dict(device=name, revision=data["revision"], compiler=VERSION, seed=seed,
                   budget=budget, objective=objective, globalPhase=global_phase, unit=UNITS[name], selected=None,
-                  order=["ancillas", *OBJECTIVES[objective], "id"], candidates=[])
+                  order=ranking_order(objective), candidates=[])
     trials = report["candidates"]
     cache, best = {}, None
-    for i, plan in enumerate(proposals(ir, data, budget, seed)):
+    plans = proposals(ir, data, budget, seed, bindings=bindings, global_phase=global_phase)
+    for i, plan in enumerate(plans):
         checks = dict(proof="pending", constraints="pending", readback="pending")
         row = dict(id=i, baseline=i == 0, plan=plan, checks=checks)
         trials.append(row)
@@ -371,8 +414,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
         if not index:
             row["reason"] = "Best checked candidate under " + ", ".join(report["order"])
             continue
-        scores = [(k, row["metrics"][k], winner["metrics"][k]) for k in OBJECTIVES[objective]]
-        scores.insert(0, ("ancillas", row["ancillas"], winner["ancillas"]))
+        keys = report["order"][:-1]
+        scores = zip(keys, _score(row, keys), _score(winner, keys), strict=True)
         row["reason"] = next((f"{k} {a} exceeds selected {b}" for k, a, b in scores if a != b),
                              "Equal objective, later proposal")
     report.update(status=0, verdict="checked", selected=winner["id"])
