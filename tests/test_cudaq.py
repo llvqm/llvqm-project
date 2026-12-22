@@ -79,8 +79,11 @@ class Source(unittest.TestCase):
             ir = l.load(source, entry)
             text = l.export(ir, "cudaq").decode()
             self.assertIn("llvqm.dyadic/3", text)
-            self.assertEqual(text.count("  h(q["), 3*n)
-            self.assertEqual(text.count("  t(q["), 6*n)
+            # Each pair of adjacent T gates folds to S before C++ emission.
+            self.assertEqual(sum(op["name"] == "t" for op in ir["blocks"][0]["ops"]), 6*n)
+            self.assertNotIn("  t(q[", text)
+            gates = [line.strip() for line in text.splitlines() if line.startswith(("  h(q[", "  s(q["))]
+            self.assertEqual(gates, [f"{g}(q[{i}]);" for i in range(n) for g in "sh"*3])
             self.assertIn(f"cudaq::qvector q({n});", text)
             self.assertIn(f"raw.at({n-1})", text)
         ir["params"] = ["a"]
