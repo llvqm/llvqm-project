@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import __version__, load, run, export, trace, replay
-from llvqm.core import PASSES, run_samples, run_shots
+from llvqm.core import EXPORT_PHASE_HINT, PASSES, run_samples, run_shots
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -16,6 +16,12 @@ def _binding(text):
     if not name.strip() or not value.strip() or "=" in value:
         raise argparse.ArgumentTypeError("expected --bind NAME=ANGLE")
     return [name, value]
+
+
+def _export_phase(text):
+    if text == "projective":
+        raise argparse.ArgumentTypeError(EXPORT_PHASE_HINT)
+    return text
 
 
 def _passes(text):
@@ -341,8 +347,8 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             formats = FORMATS + ("cudaq",) if name == "export" else FORMATS
             sub.add_argument("--to", dest="dst", choices=formats)
             if name == "export":
-                sub.add_argument("--global-phase", choices=("exact", "projective"), default="exact",
-                                 help="reusable exports require exact phase")
+                sub.add_argument("--global-phase", type=_export_phase, choices=("exact",), default="exact",
+                                 help="reusable exports preserve exact global phase")
             sub.add_argument("--target", choices=["ibm-kingston-composer-v1"])
             sub.add_argument("--qasm-version", choices=["3.0", "3.1"], default="3.0")
             sub.add_argument("--consumer", choices=["standard", "ibm-composer-v1"])

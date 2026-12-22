@@ -358,9 +358,13 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None):
     raise Error(f"unknown input format {fmt!r}")
 
 
+EXPORT_PHASE_HINT = ("reusable exports require exact global phase. "
+                     "Use llvqm build --global-phase projective for a standalone device file")
+
+
 def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, global_phase="exact"):
     if global_phase != "exact":
-        raise Error("reusable exports require exact global phase")
+        raise Error(EXPORT_PHASE_HINT)
     if fmt != "qasm" and (target or consumer or version != "3.0"):
         raise Error("target, consumer and version require OpenQASM output (use --to qasm)")
     if fmt == "cudaq":

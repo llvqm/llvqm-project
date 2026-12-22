@@ -192,6 +192,20 @@ class Batch(unittest.TestCase):
             self.assertIsNone(failure["directory"])
             self.assertEqual(len(list(Path(tmp).glob("run-*"))), 1)
 
+    def test_export_phase_diagnostic(self):
+        help_text = launch("export", "--help").stdout
+        self.assertNotIn("projective", help_text)
+        ir = flow(1, [block([op("measure", 0)], [0])], 1)
+        with self.assertRaisesRegex(llvqm.Error, "build --global-phase projective"):
+            llvqm.export(ir, "qasm", global_phase="projective")
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)/"out.qasm"
+            cmd = launch("export", EX/"bell.llq", "--global-phase", "projective", "-o", dst)
+            self.assertNotEqual(cmd.returncode, 0)
+            self.assertIn("build --global-phase projective", cmd.stderr)
+            self.assertFalse(dst.exists())
+            self.assertEqual(launch("export", EX/"bell.llq", "--global-phase", "exact").returncode, 0)
+
     def test_projective_scope(self):
         from llvqm.native import lower
         measured = op("measure", 0)
