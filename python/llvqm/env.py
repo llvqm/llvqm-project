@@ -2,12 +2,12 @@
 import gymnasium as gym
 import numpy as np
 
-from .core import default_passes, kernel, trace, PASSES
+from .core import default_passes, kernel, trace, CANCELLATIONS, FOLD_PASSES
 from .metrics import metrics
 
 
 class PassOrderEnv(gym.Env):
-    actions = (*PASSES, "stop")
+    actions = (*CANCELLATIONS, "merge-rz", *FOLD_PASSES, "stop")
     fields = ("qubits", "blocks", "gates", "two_qubit", "measurements", "path_depth_bound", "cost")
 
     def __init__(self, circuits, budget=8):

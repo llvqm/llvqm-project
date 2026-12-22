@@ -121,7 +121,7 @@ def product (n : ℕ) (θ : String → ℝ) (f : Flow) : Operator ℂ n :=
 theorem optimized (p q : Checked) (passes : List String) (ok : p.optimize passes = .ok q)
     (θ : String → ℝ) : product n θ q.flow = product n θ p.flow := by
   have steps := optimize_preserves_segments p q passes ok (standard θ)
-    (standard_supports θ .hadamard) 0 ((1,[]) : Segments ℂ n)
+    (standard_supports θ) 0 ((1,[]) : Segments ℂ n)
   have h := congrArg collapse steps
   simp only [collapse_fold] at h
   simpa [product, collapse] using h

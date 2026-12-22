@@ -82,11 +82,11 @@ omit [StarRing R] in
 private theorem x_cancel (m : Mat R) : x * (x * m) = m := by
   rw [← Matrix.mul_assoc, x_mul_x, Matrix.one_mul]
 
-private theorem h_mul_h {r : R} (H : HadamardLaw r) : h r * h r = 1 := by
+theorem h_mul_h {r : R} (H : HadamardLaw r) : h r * h r = 1 := by
   ext i j
   cases i <;> cases j <;> simp [h, twoByTwo, Matrix.mul_apply] <;> linear_combination H.norm
 
-private theorem rz_mul (d : Scalars R) (s t : Affine) : rz d s * rz d t = rz d (s + t) := by
+theorem rz_mul (d : Scalars R) (s t : Affine) : rz d s * rz d t = rz d (s + t) := by
   simp only [rz, phases, diagonal_mul_diagonal]
   congr 1
   funext b
@@ -95,7 +95,7 @@ private theorem rz_mul (d : Scalars R) (s t : Affine) : rz d s * rz d t = rz d (
     ring
   · simp [spin, d.phase.add]
 
-private theorem rz_zero (d : Scalars R) : rz d 0 = 1 := by
+theorem rz_zero (d : Scalars R) : rz d 0 = 1 := by
   simp [rz, phases, spin, d.phase.zero]
 
 private theorem x_rz_x (d : Scalars R) (t : Affine) : x * rz d t * x = rz d (-t) := by
@@ -117,13 +117,13 @@ private theorem sine_add (d : Scalars R) (hk : d.supports .half) (s t : Affine) 
     -(d.phase.u (-s) * d.phase.u (-t) - d.phase.u s * d.phase.u t) *
       d.phase.u (piAngle 1) * d.half * hk.1
 
-private theorem ry_mul (d : Scalars R) (hc : d.phase.Cyclotomic) (hk : d.supports .half)
+theorem ry_mul (d : Scalars R) (hc : d.phase.Cyclotomic) (hk : d.supports .half)
     (s t : Affine) : ry d s * ry d t = ry d (s + t) := by
   ext i j
   cases i <;> cases j <;>
     simp [ry, twoByTwo, Matrix.mul_apply, cosine_add d hc hk, sine_add d hk] <;> ring
 
-private theorem ry_zero (d : Scalars R) (hk : d.supports .half) : ry d 0 = 1 := by
+theorem ry_zero (d : Scalars R) (hk : d.supports .half) : ry d 0 = 1 := by
   have one : cosine d 0 = 1 := by
     simp only [cosine, spin, neg_zero, d.phase.zero]
     linear_combination hk.1

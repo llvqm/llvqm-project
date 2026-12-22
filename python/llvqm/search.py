@@ -166,14 +166,14 @@ def check_capacity(ir, data):
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def _layouts(ir, data, budget, seed, *, lookahead=True):
+def _layouts(ir, data, budget, seed, *, lookahead=True, folding=True):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
     graph = _interaction_graph(ir, data)
     layout = _layout(ir, data, graph=graph)
-    passes = default_passes(ir)
+    passes = default_passes(ir, folding=folding)
     rz = ["merge-rz"] if "merge-rz" in passes else []
     orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()
@@ -208,14 +208,14 @@ def _layouts(ir, data, budget, seed, *, lookahead=True):
 
 
 def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False,
-              lookahead=True):
+              lookahead=True, folding=True):
     """Count both exact phase strategies against the same proposal budget.
 
     The preview is independent of synthesis and its limits. Only Kingston
     inserts routing swaps, which have zero phase debt there. The kernel
     rechecks the allocation on the actual routed program in every trial.
     """
-    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy)
+    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy, folding=folding)
     if legacy:
         yield from plans
         return

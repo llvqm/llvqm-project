@@ -3,7 +3,7 @@ from pathlib import Path
 import secrets
 
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
+from .core import Error, FOLD_PASSES, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
 from .metrics import Compilation, metrics
 from .native import contract, lower, realization, residual_scalar, theorem_for
 from .profiles import DEVICES, profile
@@ -71,11 +71,11 @@ def _input(source, entry, fmt, paths):
     return src
 
 
-def _optimize(ir, timings):
+def _optimize(ir, timings, *, folding=True):
     from .debug import _explain, _origins
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, {})
-    passes = default_passes(ir)
+    passes = default_passes(ir, folding=folding)
     for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _explain(optimized, current, record["pass"], origins)
         records.append(record)
@@ -314,7 +314,7 @@ def describe(result):
     return "\n".join(lines)
 
 
-def _recheck_device(ir, bindings, item, folder, global_phase):
+def _recheck_device(ir, bindings, item, folder, global_phase, *, folding):
     name = item["device"]
     data = profile(name)
     try:
@@ -334,7 +334,7 @@ def _recheck_device(ir, bindings, item, folder, global_phase):
     legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
     compare(ranking_order(report["objective"], legacy=legacy), report["order"])
     plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
-                           global_phase=global_phase, legacy=legacy,
+                           global_phase=global_phase, legacy=legacy, folding=folding,
                            lookahead=any("lookahead" in r["plan"] for r in trials)))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
@@ -383,7 +383,8 @@ def recheck_build(result, directory=None):
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
         family_info(result["input"])
-        optimization, _ = _optimize(ir, None)
+        folding = any(p in FOLD_PASSES for p in result["optimization"]["passes"])
+        optimization, _ = _optimize(ir, None, folding=folding)
         # llvqm.build/1 predates explanatory source ranges. Keep all original
         # replay fields mandatory, and recheck the new ranges whenever present.
         if "rewrites" not in result["optimization"]:
@@ -401,7 +402,8 @@ def recheck_build(result, directory=None):
             if not item["status"]:
                 if not location:
                     raise Error("missing artifact directory")
-                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase))
+                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase,
+                                             folding=folding))
             states.append(item["status"])
         states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
         compare(files, result["files"])

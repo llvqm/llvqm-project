@@ -147,7 +147,8 @@ run_cmd do
   checkModuleOrigins (← Lean.getEnv)
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
-  let rules := cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
+  let rules := [("fold-phase", ``Dynamic.fold_segments), ("fold-rotations", ``Dynamic.fold_segments)] ++
+    cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
     [("merge-rz", ``IR.Rule.collectedRz)]
   unless rules.map Prod.fst == Optimize.registered do
     throwError "optimizer registry does not match the audited rules"
@@ -156,7 +157,8 @@ run_cmd do
     ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
     ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
     ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``Dynamic.zero_operator, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
-    ``Dynamic.optimize_preserves_walk,
+    ``Dynamic.optimize_preserves_walk, ``Dynamic.fold_paths, ``Optimize.Fold.preserves,
+    ``Optimize.Fold.agrees_sound, ``Optimize.Fold.zero_sound, ``Optimize.Fold.join_sound,
     ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
     ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,
     ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves,

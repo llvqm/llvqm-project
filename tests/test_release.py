@@ -118,6 +118,19 @@ class Integration(unittest.TestCase):
         manifest.write_text(json.dumps(saved))
         self.assertNotEqual(launch("verify-build", manifest).returncode, 0)
 
+    def test_folded_device_identity(self):
+        gates = [op("h", 0), op("p", 0, angles=["0"]), op("h", 0),
+                 op("cp", 0, 1, angles=["pi/4"]), op("cp", 0, 1, angles=["-pi/4"])]
+        ir = flow(2, [block(gates + [op("measure", 0), op("measure", 1, slot=1)], [0,1])], 2)
+        saved = llvqm.build(ir, budget=1, output_dir=self.root)
+        self.assertEqual(llvqm.recheck_build(saved)["rechecked"], 3)
+        self.assertEqual(saved["optimization"]["before"]["gates"], 5)
+        self.assertEqual(saved["optimization"]["after"]["gates"], 0)
+        for device in DEVICES:
+            trial = saved["devices"][device]["search"]["candidates"][0]
+            self.assertEqual(trial["metrics"]["two_qubit"], 0)
+            self.assertEqual(trial["metrics"]["measurements"], 2)
+
     def test_phase_comparison(self):
         circuit = llvqm.load(EX/"phase-cost.llq")
         self.assertEqual(circuit["qubits"], 4)

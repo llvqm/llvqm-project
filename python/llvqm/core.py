@@ -20,7 +20,9 @@ ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
 VERSION = tomllib.loads((ROOT / "lakefile.toml").read_text())["version"]
 BUILD = ROOT / ".lake/build"
 KERNEL = BUILD / "bin/llvqm"
-PASSES = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t", "merge-rz")
+CANCELLATIONS = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t")
+FOLD_PASSES = ("fold-phase", "fold-rotations")
+PASSES = (*FOLD_PASSES, *CANCELLATIONS, "merge-rz")
 _DAGGERS = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t"}
 
 
@@ -29,7 +31,7 @@ def inverse_rule(a, x, b, y):
     if a in _DAGGERS:
         if _DAGGERS[a] == b and x == y:
             return a[0]
-    elif a == b and a in PASSES[:-1] and (x == y or (a == "swap" and x == y[::-1])):
+    elif a == b and a in CANCELLATIONS and (x == y or (a == "swap" and x == y[::-1])):
         return a
     return None
 
@@ -202,11 +204,10 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def default_passes(ir):
-    """Ask the kernel which rules the declared model supplies."""
-    if ir.get("coefficients", {}).get("name") is None:
-        return list(PASSES)
-    return kernel(ir, "passes")
+def default_passes(ir, *, folding=True):
+    """Use the declared model, retaining the old order for pre-folding receipts."""
+    available = (PASSES if ir.get("coefficients", {}).get("name") is None else kernel(ir, "passes"))
+    return [name for name in available if folding or name not in FOLD_PASSES]
 
 
 def optimize(ir, passes=None):
@@ -215,8 +216,8 @@ def optimize(ir, passes=None):
 
 def _stages(pipeline):
     # Mirror Checked.optimize. Adjacent cancellations share one stack.
-    for merge, names in groupby(pipeline, lambda name: name == "merge-rz"):
-        if merge:
+    for single, names in groupby(pipeline, lambda name: name in (*FOLD_PASSES, "merge-rz")):
+        if single:
             for name in names:
                 yield [name]
         else:
@@ -237,7 +238,7 @@ def _run_stages(ir, pipeline, timings):
         ir = run(ir, stage)
         yield stage, ir
         if stage != ["merge-rz"]:
-            pending = stage
+            pending = [] if stage[0] in FOLD_PASSES else stage
             continue
         # Each newly exposed pair triggers a productive retry of the group.
         while pending and any(

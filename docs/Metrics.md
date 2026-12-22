@@ -20,12 +20,11 @@ latency, probability or subsequent vendor optimizations.
 
 ```python
 from llvqm import load, trace
-from llvqm.core import PASSES
 from llvqm.metrics import Compilation, metrics
 
 with Compilation() as stats:
     source = load("examples/rotations.llq")
-    result, records = trace(source, PASSES, timings=stats.passes)
+    result, records = trace(source, timings=stats.passes)
 print(metrics(source), metrics(result))  # gates 4 → 3, depth bound 5 → 4
 print(stats.report())
 ```

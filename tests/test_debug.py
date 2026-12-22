@@ -191,8 +191,8 @@ class Differential(unittest.TestCase):
         self.assertTrue(report["matches"])
         edits = [e for stage in report["stages"] for e in stage["changes"]]
         self.assertEqual([(e["rule"], [p["instruction"] for p in e["originals"]])
-                          for e in edits], [("t", [1, 2]), ("merge-rz", [4]),
-                                            ("merge-rz", [3, 5]), ("swap", [0, 6])])
+                          for e in edits], [("fold-phase", [1, 2]), ("fold-rotations", [4]),
+                                            ("fold-rotations", [3, 5]), ("swap", [0, 6])])
         self.assertTrue(all(e.get("zero") for e in edits[1:3]))
 
     def test_origins(self):
@@ -201,7 +201,8 @@ class Differential(unittest.TestCase):
         ir = flow(2, [block([rz, x, cx, cx, x, rz, rz, op("measure", 0)], [0])], 1)
         report = Debugger(ir, [.25]).compare()
         self.assertTrue(report["matches"])
-        _, first, second = report["stages"]
+        _, _, rotations, first, second = report["stages"]
+        self.assertEqual([p["instruction"] for p in rotations["changes"][0]["originals"]], [5, 6])
         self.assertEqual([[p["instruction"] for p in edit["originals"]] for edit in first["changes"]],
                          [[2, 3], [1, 4]])
         self.assertEqual([p["instruction"] for p in second["changes"][0]["originals"]], [0, 5, 6])

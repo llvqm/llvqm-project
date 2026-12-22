@@ -209,7 +209,8 @@ class Reports(unittest.TestCase):
             del old["input"]["locations"]
             self.assertEqual(llvqm.recheck_build(old)["files"], ["forte.json"])
             self.assertEqual(report_data(old)["input"]["locations"], [])
-            old["optimization"]["trace"][1]["changes"][0]["start"] += 1
+            step = next(r for r in old["optimization"]["trace"] if r["pass"] == "merge-rz")
+            step["changes"][0]["start"] += 1
             report["optimization"]["rewrites"][0]["originals"][0]["instruction"] += 1
             for doc in [old, report]:
                 with self.assertRaises(llvqm.Error):

@@ -1,4 +1,5 @@
 import LLVQMProofs.Dynamic
+import LLVQMProofs.Fold
 import LLVQMProofs.Rules
 import LLVQMProofs.Kingston.Realize
 
@@ -118,17 +119,22 @@ theorem inverse_product (d : Scalars R) (law : HadamardLaw d.h) (width : ℕ)
 /-- Every selected rule receives just its operator hypothesis. Phase
     multiplication is already part of Scalars. -/
 def PassLaws (d : Scalars R) (passes : List String) : Prop :=
-  ∀ name ∈ passes, requirement name = some .hadamard → 2*d.h*d.h = 1
+  ∀ name ∈ passes, Fold.Laws d name
 
 theorem selected_laws (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (m : IR.Program)
     (coeff : p.flow.coefficients.model = .ok m) (declared : m.theory.isSome)
     (a : Assignment m R) : PassLaws a.data passes := by
-  intro name hn h
+  intro name hn f hf
   have selected := Optimize.selected p q passes ok hn
-  simp [Checked.defaultPasses, coeff, available, h, Option.isNone_iff_eq_none,
+  simp [Checked.defaultPasses, coeff, available, Option.isNone_iff_eq_none,
     Option.isSome_iff_ne_none.mp declared] at selected
-  exact (show HadamardLaw a.data.h from a.support selected.2).norm
+  have provided := selected.2 f hf
+  simp only [supplied, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at provided
+  rcases provided with h|h
+  · exact a.support h
+  · rw [h.1.2]
+    trivial
 
 private theorem call_name (ps : List String) (op : Op) (x : Call)
     (ok : op.asCall ps = .ok x) : x.gate.name = op.name := by
@@ -159,7 +165,8 @@ private theorem pair_law (d : Scalars R) (ps names : List String) (law : PassLaw
     rcases ok.1.1.1 with h|h
     · exact left.symm ▸ h
     · rw [← same, right]; exact h
-  exact law _ hn (by rcases uses with h|h <;> rw [h] <;> decide)
+  exact (show HadamardLaw d.h from law _ hn .hadamard
+    (by rcases uses with h|h <;> rw [h] <;> decide)).norm
 end
 
 private theorem empty_acts (θ : String → ℝ) (ps : List String) :
@@ -204,6 +211,7 @@ theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
     (undo : ∀ names, names ⊆ passes → Cancels eval names)
     (join : ∀ (x y z : Op), Joined p.flow.params x y z → ∀ s, eval (eval s x) y = eval s z)
     (identity : ∀ x, zeroRz p.flow.params x = true → ∀ s, eval s x = s)
+    (fold : ∀ pass ∈ passes, ∀ xs s, (Fold.run p.flow.params pass xs).foldl eval s = xs.foldl eval s)
     (i : ℕ) :
     let a := p.flow.blocks[i]?.getD {}
     let b := q.flow.blocks[i]?.getD {}
@@ -227,7 +235,7 @@ theorem optimized_block {σ : Type} (p q : Checked) (passes : List String)
       have hb : some {a with ops} = q.flow.blocks[i]? := Except.ok.inj h
       rw [← hb]
       exact ⟨rfl,rfl,rfl,rfl, pipeline_preserves eval p.flow.params join identity passes []
-        a.ops ops (by simpa using undo) hv⟩
+        a.ops ops fold (by simpa using undo) hv⟩
 
 private theorem rz_product {R : Type} [CommRing R] [StarRing R] (d : Scalars R)
     (width q : ℕ) (a b : Angle) :
@@ -284,6 +292,30 @@ private theorem zero_paths (θ : String → ℝ) (ps : List String) (op : Op)
   rw [show step θ ps op = fun p : Path n => [p] from funext each]
   simp
 
+private theorem fold_acts (θ : String → ℝ) (ps : List String) {x : Op}
+    {A : Fold.RegisterOp ℂ n} (e : Fold.Represents (standard θ) n ps x A) :
+    Acts θ ps [x] A := by
+  obtain ⟨hm,hr,_,c,hc,rfl⟩ := e
+  exact call_acts _ _ _ _ hm hr hc
+
+theorem fold_paths (θ : String → ℝ) (ps : List String) (pass : String)
+    (ops : List Op) (paths : List (Path n)) :
+    code θ ps (Fold.run ps pass ops) paths = code θ ps ops paths := by
+  have law : Fold.Laws (standard θ) pass := fun f _ => standard_supports θ f
+  refine Fold.preserves (fun xs x => xs.flatMap (step θ ps x)) ps pass ?_ ?_ ops paths
+  · intro x ok xs
+    have h := fold_acts θ ps (Fold.zero_sound (standard θ) n ps pass law x ok)
+    have each (p : Path n) : step θ ps x p = [p] := by
+      simpa [code] using h.same (empty_acts θ ps) p
+    rw [show step θ ps x = fun p : Path n => [p] from funext each]
+    simp
+  · intro x y z ok xs
+    obtain ⟨A,B,hx,hy,hz⟩ := Fold.join_sound (standard θ) n ps pass law x y z ok
+    have h := (fold_acts θ ps hx).append (fold_acts θ ps hy)
+    have each (p : Path n) : (step θ ps x p).flatMap (step θ ps y) = step θ ps z p := by
+      simpa [code] using h.same (fold_acts θ ps hz) p
+    simp only [List.flatMap_assoc, each]
+
 theorem optimize_preserves_walk (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (θ : String → ℝ)
     (fuel i : ℕ) (path : Path n) :
@@ -298,7 +330,8 @@ theorem optimize_preserves_walk (p q : Checked) (passes : List String)
   | zero => rfl
   | succ fuel ih =>
     obtain ⟨test,one,zero,out,eq⟩ := optimized_block p q passes ok eval (fun ns _ => undo ns)
-      (joined_paths θ p.flow.params) (zero_paths θ p.flow.params) i
+      (joined_paths θ p.flow.params) (zero_paths θ p.flow.params)
+      (fun name _ => fold_paths θ p.flow.params name) i
     rw [walk, walk]
     simp only [params, test, one, zero, out, ih, code]
     rw [eq]
@@ -337,6 +370,22 @@ private theorem join_segment (d : Scalars R) (ps : List String)
   obtain ⟨w,a,b,hx,hy,hz⟩ := ok
   simp [segment, hx.1, hy.1, hz.1, hx.2, hy.2, hz.2, ← Matrix.mul_assoc, rz_product]
 
+private theorem fold_action (d : Scalars R) (ps : List String) {x : Op}
+    {A : Fold.RegisterOp R n} (h : Fold.Represents d n ps x A) (s : Segments R n) :
+    segment d ps s x = (A * s.1, s.2) := by
+  obtain ⟨hm,hr,hb,c,hc,rfl⟩ := h
+  simp [segment, hm, hr, hb, hc]
+
+theorem fold_segments (d : Scalars R) (ps : List String) (pass : String)
+    (law : Fold.Laws d pass) (ops : List Op) (s : Segments R n) :
+    (Fold.run ps pass ops).foldl (segment d ps) s = ops.foldl (segment d ps) s := by
+  refine Fold.preserves (segment d ps) ps pass ?_ ?_ ops s
+  · intro x h r
+    rw [fold_action d ps (Fold.zero_sound d n ps pass law x h), Matrix.one_mul]
+  · intro x y z h r
+    obtain ⟨A,B,hx,hy,hz⟩ := Fold.join_sound d n ps pass law x y z h
+    rw [fold_action d ps hz, fold_action d ps hy, fold_action d ps hx, Matrix.mul_assoc]
+
 theorem optimize_using (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (d : Scalars R) (law : PassLaws d passes)
     (i : ℕ) (s : Segments R n) :
@@ -346,7 +395,8 @@ theorem optimize_using (p q : Checked) (passes : List String)
   exact (optimized_block p q passes ok (segment d p.flow.params)
     (fun ns sub => inverse_segment d p.flow.params ns (fun name hn => law name (sub hn)))
     (join_segment d p.flow.params)
-    (zero_segment d p.flow.params) i).2.2.2.2 s
+    (zero_segment d p.flow.params)
+    (fun name hn => fold_segments d p.flow.params name (law name hn)) i).2.2.2.2 s
 
 theorem optimize_declared (p q : Checked) (passes : List String)
     (ok : p.optimize passes = .ok q) (m : IR.Program)
@@ -357,11 +407,11 @@ theorem optimize_declared (p q : Checked) (passes : List String)
   optimize_using p q passes ok a.data (selected_laws p q passes ok m coeff declared a) i s
 
 theorem optimize_preserves_segments (p q : Checked) (passes : List String)
-    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : HadamardLaw d.h)
+    (ok : p.optimize passes = .ok q) (d : Scalars R) (law : ∀ f, d.supports f)
     (i : ℕ) (s : Segments R n) :
     (q.flow.blocks[i]?.getD {}).ops.foldl (segment d q.flow.params) s =
       (p.flow.blocks[i]?.getD {}).ops.foldl (segment d p.flow.params) s :=
-  optimize_using p q passes ok d (fun _ _ _ => law.norm) i s
+  optimize_using p q passes ok d (fun _ _ f _ => law f) i s
 end
 
 end LLVQM.Dynamic
@@ -393,9 +443,9 @@ theorem without_normalization :
     Dynamic.PassLaws d ["x"] ∧ ¬ Dynamic.PassLaws d ["h"] := by
   dsimp only
   constructor
-  · simp [Dynamic.PassLaws, Optimize.requirement]
+  · simp [Dynamic.PassLaws, Optimize.Fold.Laws, Optimize.requirements]
   · intro bad
-    have eq : (2:ℤ)*0*0 = 1 := bad "h" (by simp) rfl
+    have eq : (2:ℤ)*0*0 = 1 := (show HadamardLaw (0:ℤ) from bad "h" (by simp) .hadamard (by decide)).norm
     norm_num at eq
 
 end LLVQM.IR.Rule

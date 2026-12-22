@@ -50,7 +50,8 @@ class Core(unittest.TestCase):
         self.assertEqual(l.replay(ir, history), direct)
         self.assertNotIn("h", history[0]["pass"])
         for name, feature in (("h", "hadamard"), ("ch", "hadamard"), ("merge-rz", "phase"),
-                              ("cy", "phase"), ("t", "phase")):
+                              ("cy", "phase"), ("t", "phase"), ("fold-phase", "cyclotomic"),
+                              ("fold-rotations", "cyclotomic")):
             with self.assertRaisesRegex(l.Error, f"pass {name}.*{feature}"):
                 l.optimize(ir, ["x", name])
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,7 +416,7 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
                              ["x"] + ["measure"]*n)
             self.assertEqual(reduced["blocks"][0]["output"], list(reversed(range(n))))
             self.assertEqual(l.run(reduced, [.25]*n)["bits"], payload[::-1])
-            self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+10*n)
+            self.assertEqual(len(l.optimize(ir)["blocks"][0]["ops"]), 1+7*n)
             del ir["blocks"][0]["ops"][1]
             incomplete = l.kernel(ir, "projectivePreview")
             # A damaged first word cannot erase the valid words on other wires.
@@ -685,8 +686,69 @@ def wrong : Circuit Bool := do
             self.assertEqual(result, l.optimize(ir, pipeline))
             self.assertEqual(l.replay(ir, rows), result)
 
+    def test_exact_phase_folding(self):
+        source = """llq 1
+def merges : Circuit Bool := do
+  let q ← qubit
+  gate .h q
+  applyGate .rz [q] ["pi/4"]
+  applyGate .rz [q] ["pi/4"]
+  gate .t q
+  gate .t q
+  gate .sdg q
+  gate .h q
+  measure q
+#circuit merges with {coefficients := .dyadic 4}"""
+        ir = l.compile_source(source)
+        result, records = l.trace(ir)
+        self.assertEqual(result["coefficients"], ir["coefficients"])
+        self.assertEqual(result["blocks"][0]["ops"], [op("h", 0), op("rz", 0, angles=["pi/2"]),
+                                                       op("h", 0), op("measure", 0)])
+        self.assertEqual(result, l.optimize(ir))
+        self.assertEqual(l.replay(ir, records), result)
+        self.assertEqual([r["pass"] for r in records if r["changes"]], ["fold-phase", "fold-rotations"])
+        damaged = deepcopy(records)
+        damaged[0]["after"] = "0"*64
+        with self.assertRaises(l.Error):
+            l.replay(ir, damaged)
+        p = lambda angle: op("p", 0, angles=[angle])
+        for left, right, output in [
+                ("t", "t", "s"), ("tdg", "tdg", "sdg"), ("s", "s", "z"),
+                ("s", "tdg", "t"), ("sdg", "t", "tdg"), ("z", "s", "sdg")]:
+            data = flow(1, [block([op(left, 0), op(right, 0)])], 0)
+            self.assertEqual(l.optimize(data, ["fold-phase"])["blocks"][0]["ops"], [op(output, 0)])
+        ops = [p("theta+pi/8"), p("-theta+pi/8"), op("s", 0), op("h", 0),
+               p("pi/8"), p("pi/8+2*pi"), op("rz", 0, angles=["pi/2"])]
+        measure = op("measure", 0)
+        ir = flow(1, [block([op("h", 0)]+ops+[measure], [0])], 1, params=["theta"])
+        expected = [op("h", 0), p("3*pi/4"), ops[3], op("t", 0), ops[6], measure]
+        self.assertEqual(l.optimize(ir)["blocks"][0]["ops"], expected)
+        for sample in (.25, .75):
+            self.assertEqual(l.run(l.optimize(ir), [sample], bindings=[["theta", "pi/2"]])["bits"],
+                             l.run(ir, [sample], bindings=[["theta", "pi/2"]])["bits"])
+
+    def test_exact_rotation_periods_and_fences(self):
+        ops, kept = [op("id", 0)], []
+        for gate in ("p", "rx", "ry", "rz", "cp", "crx", "cry", "crz", "gphase"):
+            wires = [] if gate == "gphase" else [1, 0] if gate.startswith("c") else [0]
+            rotation = lambda a: op(gate, *wires, angles=[a])
+            period = 2 if gate in ("p", "cp", "gphase") else 4
+            ops.extend(map(rotation, ("0", f"{period}*pi", f"-{period*11}*pi",
+                                      "pi/4", "-pi/4", "theta+1/3", "-theta+-1/3")))
+            if period == 4:
+                kept.append(rotation("2*pi"))
+                ops.append(kept[-1])
+        test = flow(2, [block(ops)], 0, params=["theta"])
+        self.assertEqual(l.optimize(test)["blocks"][0]["ops"], kept)
+        a, b = op("cp", 0, 1, angles=["pi/4"]), op("cp", 1, 0, angles=["-pi/4"])
+        fence = [a, b, op("t", 1), op("barrier", 1), op("t", 1), op("reset", 1),
+                 op("tdg", 1), op("measure", 1), op("tdg", 1), op("s", 0)]
+        ir = flow(2, [block(fence, [0])], 1)
+        self.assertEqual(l.optimize(ir), ir)
+        self.assertEqual(l.optimize(test, []), test)
+
     def test_inverse_pairs(self):
-        from llvqm.core import PASSES
+        from llvqm.core import CANCELLATIONS, PASSES
         left = [op(g, 0) for g in ("h", "y", "z", "s", "t", "sdg", "tdg")]
         right = [op(g, 0) for g in ("h", "y", "z", "sdg", "tdg", "s", "t")]
         for g in ("cy", "cz", "ch", "swap", "cswap"):
@@ -696,7 +758,7 @@ def wrong : Circuit Bool := do
         left.append(op("swap", 1, 0))
         right.append(op("swap", 0, 1))
         cases = [flow(3, [block([a,b])], 0) for a, b in zip(left, right)]
-        self.assertEqual({row["registered"] for row in mine(cases)}, set(PASSES[3:-1]))
+        self.assertEqual({row["registered"] for row in mine(cases)}, set(CANCELLATIONS[3:]))
         ir = flow(3, [block(left + right[::-1])], 0)
         result, records = l.trace(ir, PASSES)
         self.assertEqual(l.optimize(ir), flow(3, [block([])], 0))
@@ -708,10 +770,11 @@ def wrong : Circuit Bool := do
                 op("cy", 0, 1), op("cy", 1, 0), op("cswap", 1, 0, 2), op("cswap", 0, 1, 2),
                 op("s", 0), op("s", 0), op("t", 1), op("barrier", 1), op("tdg", 1)]
         ir = flow(3, [block(keep)], 0)
-        self.assertEqual(l.optimize(ir), ir)
+        self.assertEqual(l.optimize(ir, CANCELLATIONS), ir)
+        self.assertEqual(l.optimize(ir)["blocks"][0]["ops"], keep[:8]+[op("z", 0)]+keep[10:])
 
     def test_zero_and_exposed_pairs(self):
-        from llvqm.core import PASSES
+        from llvqm.core import CANCELLATIONS, PASSES
         def rz(a, wire=0):
             return op("rz", wire, angles=[a])
         x = op("x", 2)
@@ -719,11 +782,14 @@ def wrong : Circuit Bool := do
                rz("-theta"), op("sdg", 0), rz("theta+-theta"), rz("0", 1), rz("2*pi", 2)]
         ir = flow(3, [block(ops)], 0, params=["theta"])
         timings = []
-        result, records = l.trace(ir, PASSES, timings=timings)
+        # Exercise the original cancellation/rotation fixpoint independently.
+        old = [*CANCELLATIONS, "merge-rz"]
+        result, records = l.trace(ir, old, timings=timings)
+        self.assertEqual(result, l.trace(ir, PASSES)[0])
         self.assertEqual(result["blocks"][0]["ops"], [ops[-1]])
         self.assertEqual(result, l.optimize(ir))
         self.assertEqual(l.replay(ir, records), result)
-        self.assertEqual([t["passes"] for t in timings], [list(PASSES[:-1]), ["merge-rz"]]*3)
+        self.assertEqual([t["passes"] for t in timings], [list(CANCELLATIONS), ["merge-rz"]]*3)
         self.assertEqual(l.optimize(ir, ["merge-rz"])["blocks"][0]["ops"],
                          [ops[i] for i in [0, 1, 2, 5, 6, 7, 10]])
 

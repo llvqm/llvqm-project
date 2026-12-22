@@ -316,7 +316,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, `qpy`, or explicitly request [CUDA-Q C++](Cudaq.md) with `--to cudaq`. |
-| `opt` | The standard order is `--passes x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
+| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -429,11 +429,25 @@ The kernel selects rules from the coefficient declaration. For a named
 model, `h` and `ch` require a normalized Hadamard witness. Its equation
 2h² = 1 suffices for cancellation. The `y`, `cy`, `s`, `t` and `merge-rz`
 rules use the phase character, supplied by `phase` or `cyclotomic`.
-The remaining rules use only ring operations. The checks for using a
+The other inverse rules use only ring operations. The checks for using a
 gate in the source still apply. For example, a T gate also requires
 the stated cyclotomic root. Requesting an unavailable pass explicitly
 fails even when there is no matching window. Use `p.defaultPasses` in Lean
 or `llvqm.kernel(ir, "passes")` in Python to see the available subset.
+
+`fold-phase` uses `cyclotomic` and `phase`. It sums adjacent `z`, `s`, `sdg`,
+`t`, `tdg` and `p` angles on the same wire. It emits a named gate when
+available, an exact `p` for other sums, and nothing for a full period.
+It handles `cp` with `cz` on the same ordered pair, and combines `gphase`
+only with `gphase`. It drops `id`. For example, `t` followed by `t` becomes
+`s` and a following `sdg` cancels it.
+
+`fold-rotations` also requires `hadamard` and `half`. It combines rotations
+about the same axis with identical wires and controls, including `crx`,
+`cry` and `crz`. The period is 4π. A 2π rotation contributes a sign which
+can be observed on a controlled branch. Both passes reparse the proposed
+gate and check all rational, π and free-parameter terms. The debugger
+lists the original instructions for every merged or erased word.
 
 Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. It adds adjacent Z rotations on each wire and drops exact zero angles, including symbolic sums that cancel. It retains a rotation of 2π because its global phase is −1. If a removal exposes another pair, the preceding cancellation group and rotation pass run again. Each retry appears in the trace.
 

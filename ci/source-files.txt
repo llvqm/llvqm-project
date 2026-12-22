@@ -106,6 +106,7 @@ proofs/LLVQMProofs/FieldImports.lean
 proofs/LLVQMProofs/FiniteField.lean
 proofs/LLVQMProofs/FiniteStage.lean
 proofs/LLVQMProofs/FlowSemantics.lean
+proofs/LLVQMProofs/Fold.lean
 proofs/LLVQMProofs/Forte.lean
 proofs/LLVQMProofs/Gates.lean
 proofs/LLVQMProofs/H2.lean

@@ -140,6 +140,11 @@ private def kernel (input : String) : LLVQM.Result String := do
         pure (List.replicate chunk.length j)
       pure rows.flatten
     return (toJson origins).compress
+  | "foldTrace" =>
+    let [pass] := r.passes.getD [] | throw "expected one folding pass"
+    unless Optimize.Fold.registered pass && p.defaultPasses.contains pass do
+      throw "unavailable folding pass"
+    return (toJson (p.flow.blocks.map fun b => Optimize.Fold.trace p.flow.params pass b.ops)).compress
   | "erased" =>
     let positions ← p.flow.blocks.mapM fun b =>
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
