@@ -2,6 +2,7 @@ import LLVQMProofs
 import LLVQM
 import Lean.Replay
 import Lean.Util.CollectAxioms
+import Lean.Util.FoldConsts
 
 open LLVQM
 
@@ -84,14 +85,62 @@ private def typeJSON : Expr → Json
   | .mdata _ b => typeJSON b
   | .proj n i s => .arr #[.str "proj", toJson n, toJson i, typeJSON s]
 
-private def statementHashes (env : Lean.Kernel.Environment) (targets : List Name) : IO Json := do
+/-- Follow uses in the statement, including structure projections, and
+then in each project's declaration type and computational body. Proof terms
+are replayed but not pinned. Ownership is by module, even for private names
+and declarations in namespaces shared with dependencies. -/
+private def definitionRows (src : Environment) (env : Lean.Kernel.Environment)
+    (targets : List Name) : IO (Array Json) := do
+  let mut pending := targets
+  let mut seen : NameSet := {}
+  let mut rows := #[]
+  while let n :: rest := pending do
+    pending := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some idx := src.getModuleIdxFor? n | continue
+    unless localModule src.header.moduleNames[idx.toNat]! do continue
+    let some info := env.find? n | throw <| IO.userError s!"unreplayed dependency {n}"
+    pending := info.type.getUsedConstants.toList ++ pending
+    let payload ← match info with
+      | .thmInfo _ => continue
+      | .defnInfo d =>
+        pending := d.value.getUsedConstants.toList ++ pending
+        pure <| Json.arr #[.str "def", typeJSON d.value]
+      | .opaqueInfo d =>
+        pending := d.value.getUsedConstants.toList ++ pending
+        pure <| Json.arr #[.str "opaque", typeJSON d.value]
+      | .inductInfo d =>
+        pending := d.all ++ d.ctors ++ pending
+        pure <| Json.arr #[.str "inductive", toJson d.numParams, toJson d.numIndices,
+          toJson d.all, toJson d.ctors, toJson d.numNested]
+      | .ctorInfo d =>
+        pending := d.induct :: pending
+        pure <| Json.arr #[.str "constructor", toJson d.induct, toJson d.cidx,
+          toJson d.numParams, toJson d.numFields]
+      | .recInfo d =>
+        pending := d.all ++ pending
+        let mut rules := #[]
+        for rule in d.rules do
+          pending := rule.ctor :: rule.rhs.getUsedConstants.toList ++ pending
+          rules := rules.push <| Json.arr #[toJson rule.ctor, toJson rule.nfields, typeJSON rule.rhs]
+        pure <| Json.arr #[.str "recursor", toJson d.all, toJson d.numParams, toJson d.numIndices,
+          toJson d.numMotives, toJson d.numMinors, toJson d.k, .arr rules]
+      | .axiomInfo _ | .quotInfo _ => throw <| IO.userError s!"unexpected project primitive {n}"
+    let content := Json.arr #[toJson info.levelParams, typeJSON info.type, payload]
+    rows := rows.push <| Json.arr #[toJson n, .str content.compress]
+  return rows
+
+private def auditHashes (src : Environment) (env : Lean.Kernel.Environment)
+    (targets : List Name) : IO Json := do
   let statements ← targets.mapM fun n => do
     let some info := env.find? n | throw <| IO.userError s!"missing result {n}"
     let statement := Json.arr #[toJson info.levelParams, typeJSON info.type]
     return Json.arr #[toJson n, .str statement.compress]
   let python := (← IO.getEnv "LLVQM_PYTHON").getD "python3"
+  let definitions ← definitionRows src env targets
   let output ← IO.Process.run {cmd := python, args := #["statement_hashes.py"]}
-    (some (toJson statements).compress)
+    (some (Json.mkObj [("statements",toJson statements), ("definitions",toJson definitions)]).compress)
   IO.ofExcept (Json.parse output)
 
 run_cmd do
@@ -199,7 +248,7 @@ run_cmd do
     unless unexpected.isEmpty do
       throwError "{thm} depends on unapproved axioms {unexpected}"
   let checked ← replayProject (← Lean.getEnv) targets
-  let hashes ← statementHashes checked targets
+  let hashes ← auditHashes (← Lean.getEnv) checked targets
   if let some path ← IO.getEnv "LLVQM_AUDIT_OUTPUT" then
     let record := Lean.Json.mkObj [
       ("schema", Lean.toJson "llvqm.audit/1"),
@@ -208,7 +257,8 @@ run_cmd do
       ("passes", Lean.toJson Optimize.registered),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
       ("kernelReplay", .str "Lean.Kernel.Environment.replay"),
-      ("statementHashes", hashes),
+      ("statementHashes", ← IO.ofExcept (hashes.getObjVal? "statements")),
+      ("definitionHashes", ← IO.ofExcept (hashes.getObjVal? "definitions")),
       ("results", Lean.toJson (targets.map (·.toString)))]
     IO.FS.writeFile path (record.compress ++ "\n")
   Lean.logInfo m!"Replayed and checked statements and dependencies of {targets.length} LLVQM results"

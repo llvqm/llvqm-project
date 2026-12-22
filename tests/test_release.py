@@ -163,6 +163,13 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.audit["results"], [name for name, _ in pinned])
         self.assertEqual(self.audit["statementHashes"], dict(pinned))
         self.assertEqual(len(pinned), len(dict(pinned)))
+        definitions = json.loads((ROOT/"proofs"/"definitions.json").read_text())
+        self.assertEqual(self.audit["definitionHashes"], dict(definitions))
+        self.assertEqual(len(definitions), len(dict(definitions)))
+        for name in ("Target.Check.Published", "Target.Check.executeProgram", "Target.Check.emittedBlocks",
+                     "Target.Native.dataFlow", "Target.Native.readWalk", "Routing.Transport.Matches",
+                     "Target.Phase.allocate", "Checked.optimize"):
+            self.assertRegex(self.audit["definitionHashes"]["LLVQM."+name], r"^[0-9a-f]{64}$")
         self.assertIn(search.THEOREM, self.audit["results"])
         for _, digest in pinned:
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
@@ -187,6 +194,20 @@ class Integration(unittest.TestCase):
                             [[search.THEOREM, "False → premise → result"], actual[1]]):
                 with self.assertRaises(ValueError):
                     pins.check(altered, root)
+                self.assertEqual((root/"statements.json").read_bytes(), baseline)
+
+            name = "LLVQM.Target.Check.Published"
+            terms = [[name, "Prop := predicate"], ["dep", "Nat := 1"]]
+            with self.assertRaisesRegex(ValueError, "definitions changed"):
+                pins.check(terms, root, "definitions")
+            path = root/"definitions.json"
+            original = (root/".lake"/"definitions.actual.json").read_bytes()
+            path.write_bytes(original)
+            self.assertEqual(len(pins.check(terms[::-1], root, "definitions")), 2)
+            for change in ([[name, "Prop := True"], terms[1]], terms[1:], terms + [["new", "Nat"]]):
+                with self.assertRaisesRegex(ValueError, "definitions changed"):
+                    pins.check(change, root, "definitions")
+                self.assertEqual(path.read_bytes(), original)
                 self.assertEqual((root/"statements.json").read_bytes(), baseline)
 
     def test_bell_and_physical_mutations(self):

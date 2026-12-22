@@ -144,13 +144,21 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
 | `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
-[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json). It allows only `propext`, `Classical.choice` and `Quot.sound` as axioms. It loads external dependencies into a separate environment, then uses `Lean.Kernel.Environment.replay` (the kernel check used by `leanchecker`) on the imported LLVQM and LLVQMProofs declarations. Each audited theorem must be absent before replay and present afterwards. The kernel skips unsafe and partial definitions. For every imported module outside those two roots, the audit resolves the
-compiled file and requires it to come from the Lean toolchain or the build
-directory of a Git dependency in the proof lockfile. A new local library
-root fails the audit until it is included in replay. The toolchain and
-external packages remain trusted.
+[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json) pins the ordered theorem list
+and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
+pins project declarations reachable from those types, recursively following
+the types and bodies of definitions and opaque values, structure projections,
+inductive types, constructors and recursor rules. Module ownership includes
+private names. The audit traverses theorem types and leaves proof terms to
+kernel replay. The toolchain and external dependency bodies stay outside
+this inventory.
 
-[statements.json](../proofs/statements.json) fixes the full ordered list and a SHA-256 digest of each replayed theorem’s type. The encoding includes implicit arguments, universe levels and qualified constants. It omits source metadata and binder display names. This checks the statement at the pinned Lean version. It does not freeze the definitions referenced by a statement. Review those changes separately. On a mismatch the audit fails and writes `proofs/.lake/statements.actual.json`. Review the changes in the corresponding Lean statements before replacing any pins.
+Both encodings include universe levels, implicit arguments and qualified
+constants. They omit source positions and binder display names. A mismatch
+fails the audit and writes the proposed inventory under `proofs/.lake/`
+as `statements.actual.json` or `definitions.actual.json`. Review the changed
+declarations before updating either tracked file. The audit record includes
+`statementHashes` and `definitionHashes` for independent comparison.
 
 The integration tests compare the entire list and all digests, match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
 

@@ -146,6 +146,7 @@ proofs/LLVQMProofs/Symbolic.lean
 proofs/LLVQMProofs/Toffoli.lean
 proofs/LLVQMProofs/Transport.lean
 proofs/LLVQMProofs/Verify.lean
+proofs/definitions.json
 proofs/lake-manifest.json
 proofs/lakefile.toml
 proofs/lean-toolchain

@@ -28,7 +28,7 @@ REQUIRED = TOP | EXECUTABLES | {
     "ci/linux/libuv/inet-license.txt", "ci/linux/libuv/tree-license.txt",
     INDEX, "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
     "python/requirements.txt", "python/requirements-h2.txt", "python/requirements-metrics.txt",
-    "proofs/statement_hashes.py", "proofs/statements.json",
+    "proofs/statement_hashes.py", "proofs/statements.json", "proofs/definitions.json",
     "proofs/Audit.lean", "proofs/lake-manifest.json", "proofs/lean-toolchain", "native/runtime.c",
     "python/llvqm/report.py", "python/llvqm/artifacts.py", "python/llvqm/build.py",
     "tests/test_package.py", "tests/test_release.py", "tests/ux/paths.json", "examples/order.llq", "examples/bell.llq",
