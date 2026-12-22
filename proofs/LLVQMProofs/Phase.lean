@@ -49,16 +49,16 @@ inductive AngleMeaning (params : List String) (θ : String → ℝ) :
       AngleMeaning params θ (s :: ss) ((q : ℝ) * (if x = "pi" then π else values θ x) + r)
 
 theorem ParsesAngle.meaning {params s a} (h : ParsesAngle params s a) (θ : String → ℝ) :
-    AngleMeaning params θ (s.splitOn "+") (angleValue θ (normalize a)) := by
+    AngleMeaning params θ (angleTerms s) (angleValue θ (normalize a)) := by
   rw [normalize_eval]
   unfold ParsesAngle at h
-  generalize s.splitOn "+" = parts at *
+  generalize angleTerms s = parts at *
   induction h with
   | nil => exact .nil
   | cons head _ ih => exact .cons head ih
 
 theorem angle_eval_sound {params s a} (h : angle? params s = some a) (θ : String → ℝ) :
-    AngleMeaning params θ (s.splitOn "+") (angleValue θ (normalize a)) :=
+    AngleMeaning params θ (angleTerms s) (angleValue θ (normalize a)) :=
   (angle_sound h).meaning θ
 
 def halfExp (t : ℝ) : ℂ := exp (↑(t / 2) * I)

@@ -74,9 +74,11 @@ def findGate (s : String) := Gate.all.find? (·.name == s)
 
 def parseAngle (params : List String) (s : String) : Result IR.Angle := do
   if let some a := IR.angle? params s then return a
-  -- A positive exponent may contain the '+' otherwise used to separate terms.
-  if let some r := IR.decimal? s then return [⟨r, ""⟩]
-  throw s!"invalid or undeclared angle '{s}' (use pi/2+-pi/4 for subtraction)"
+  let hint := if (IR.angleTerms s).any (fun t =>
+      ((t.trimAscii.drop 1).toString.replace "e-" "e").replace "E-" "E" |>.contains '-') then
+    "use pi/2+-pi/4 for subtraction"
+  else "declared parameters: " ++ (if params.isEmpty then "none" else String.intercalate ", " params)
+  throw s!"invalid or undeclared angle '{s}' ({hint})"
 
 def Op.asCall (op : Op) (params : List String) : Result IR.Call := do
   let some g := findGate op.name | throw s!"unknown gate {op.name}"
@@ -99,13 +101,23 @@ def Coefficients.model (c : Coefficients) : Result IR.Program := do
   if (IR.readTerm c.symbols 0 c.hadamard).isNone then throw "invalid Hadamard coefficient"
   return { theory := c.name, ops := c.symbols, imports, laws := c.equations, hTerm := c.hadamard }
 
+private def maxWidth := 100000
+
+-- Ordinary gates have at most three operands. Keep their small-list check
+-- reducible by the kernel, and use a set for register-wide barriers.
+private def distinctWires (wires : List Nat) : Bool :=
+  if wires.length ≤ 3 then decide wires.Nodup
+  else (Std.HashSet.ofList wires).size == wires.length
+
 private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := do
   if let some q := op.wires.find? (· >= c.qubits) then
     throw s!"{op.name}: operand {q} out of range for {c.qubits} qubits"
-  unless op.wires.Nodup do throw s!"{op.name}: repeated operand in {op.wires}"
+  unless distinctWires op.wires do
+    throw s!"{op.name}: repeated operand in {op.wires}"
   if op.name != "measure" && op.slot != 0 then throw "unexpected result slot"
   match op.name with
   | "measure" | "reset" =>
+    if op.slot >= maxWidth then throw s!"measurement ID must be below {maxWidth}"
     unless op.angles.isEmpty && op.wires.length == 1 do throw s!"invalid {op.name}"
   | "barrier" =>
     unless op.angles.isEmpty && !op.wires.isEmpty do throw "invalid barrier"
@@ -166,32 +178,43 @@ private def checkBlock (c : Flow) (model : IR.Program) (location : Nat → Nat �
 
 /-- Check closed parameters now and repeat after substitution. A free
     parameter cannot be used by a numerical or device realization. -/
-def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none) :
+def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := none)
+    (location : Nat → Nat → String := fun i j => s!"block {i}, instruction {j}") :
     Result Unit := do
   let some k ← c.coefficients.stage? | return ()
-  for b in c.blocks do
-    for op in b.ops do
+  for b in c.blocks, bi in [:c.blocks.size] do
+    for op in b.ops, oi in [:b.ops.length] do
       if !op.angles.isEmpty then
         let call ← op.asCall c.params
         for a in call.args, i in [:call.args.length] do
           if env.isNone && a.any (fun t => c.params.contains t.symbol) then continue
           let (rad, pi) ← IR.coefficients (env.getD []) a
-          unless rad == 0 && IR.inStage k (IR.turnsFor call.gate i pi) do
-            throw s!"{op.name} argument {i}: unsupported angle in dyadic stage {k}"
+          let turns := IR.turnsFor call.gate i pi
+          unless rad == 0 && IR.inStage k turns do
+            let angle := op.angles[i]?.getD "?"
+            let reason := if rad != 0 then
+                s!"a nonzero rational radian term ({rad}) is outside every dyadic stage"
+              else if turns.den == 2 ^ turns.den.log2 then
+                s!"{turns} turns requires dyadic stage {turns.den.log2} or higher"
+              else
+                s!"{turns} turns is outside every dyadic stage"
+            throw s!"{location bi oi}: {op.name} argument {i} ({angle}): unsupported angle in dyadic stage {k}. {reason}"
 
-private def Flow.checkHeader (c : Flow) : Result Unit := do
+private def Flow.checkHeader (c : Flow) (location : Nat → Nat → String) : Result Unit := do
   unless c.format == "llvqm.ir/1" do throw s!"unknown format {c.format}"
   if c.blocks.isEmpty then throw "missing entry block"
+  if c.qubits > maxWidth || c.width > maxWidth then
+    throw s!"IR qubit or output width exceeds {maxWidth}"
   unless c.params.Nodup && c.params.all (fun s => IR.ident s && s != "pi" && s != "π") do
     throw "duplicate or invalid parameter"
   unless (c.registers.map (·.name)).Nodup && c.registers.all (fun r => IR.ident r.name) do
     throw "invalid output register"
-  c.checkStage
+  c.checkStage none location
 
 /-- Visit blocks from the entry downwards and instructions in source order.
 The successful folds are also witnesses for the individual gate checks. -/
 def Flow.checkWith (c : Flow) (location : Nat → Nat → String) : Result Unit := do
-  c.checkHeader
+  c.checkHeader location
   let model ← c.coefficients.model
   let n := c.blocks.size
   let incoming := (Array.replicate n none).set! (n-1) (some {})

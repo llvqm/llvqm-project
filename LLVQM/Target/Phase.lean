@@ -110,6 +110,7 @@ def Pulse.emit (q : Nat) (pulse : Pulse) : Result Op := do
   return ⟨pulse.name,[q],[text],0⟩
 
 def pulses (device : Family) (a : Angle) : List Pulse :=
+  if a = zero then [] else
   match device with
   | .forte => [.gpi zero, .gpi (scaleAngle (-1) a)]
   | .kingston | .h2 => [.rz (scaleAngle (-2) a)]

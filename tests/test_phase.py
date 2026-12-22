@@ -49,6 +49,18 @@ class Phase(unittest.TestCase):
         with self.assertRaisesRegex(Error, "duplicate"):
             plan(u3("pi/2"), n=2, labels=[1, 1])
 
+    def test_zero_debt_runs_need_no_auxiliary_pulses(self):
+        from llvqm.native import lower
+        fence = op("barrier", 0)
+        gates = [op("t", 0), fence, op("x", 0), fence, op("s", 0), op("sdg", 0)]
+        for device, count in [("kingston", 1), ("forte", 2)]:
+            with self.subTest(device=device):
+                self.assertEqual(list(map(len, plan(*gates, device=device)["corrections"])),
+                                 [count, 0, 0])
+                ir = flow(1, [block(gates + [op("measure", 0)], [0])], 1)
+                phase = lower(ir, device)["phase"]
+                self.assertEqual((phase["runs"], phase["corrected"], phase["gates"]), (3, 1, count))
+
     def test_exact_thresholds(self):
         for device in ["kingston", "h2"]:
             self.assertIsNone(plan(u3("pi/2"), device=device)["allocation"]["wire"])

@@ -197,6 +197,10 @@ def _decode(data):
         if (s.annotations or not isinstance(s.type, a.BitType) or s.init_expression is not None
                 or key not in (MEM, OUT) or key in sizes):
             raise Error("unsupported bit declaration")
+        # Qiskit count keys list registers in reverse declaration order.
+        # readout() and qiskit_bits() rely on the writer declaring MEM first.
+        if key == MEM and OUT in sizes:
+            raise Error(f"expected {MEM} before {OUT} in bit declaration order")
         sizes[key] = literal(s.type.size)
         if not sizes[key]:
             raise Error("empty bit register")

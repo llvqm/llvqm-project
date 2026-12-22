@@ -235,6 +235,17 @@ def recheck(program, codec, path, receipt):
     data = path.read_bytes()
     if sha256(data) != receipt.get("sha256") or digest(program) != receipt.get("targetHash"):
         raise Error("stale artifact or target representation")
+    if codec.tools:
+        # Check before decoding bitcode with a potentially incompatible LLVM.
+        recorded = receipt.get("tools")
+        current = codec.tools()
+        if (not isinstance(recorded, dict) or recorded.keys() != current.keys()
+                or not all(isinstance(v, str) and v for v in recorded.values())):
+            raise Error("invalid tool versions in artifact receipt")
+        for tool, version in current.items():
+            if version != recorded[tool]:
+                raise UnknownCapability(
+                    f"{tool} version differs: recorded {recorded[tool]}, installed {version}")
     result = verify(program, codec, data)
     result["rounding"] = list(result["rounding"])
     compare(result, {k: v for k, v in receipt.items() if k != "file"})

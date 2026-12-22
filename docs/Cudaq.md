@@ -57,10 +57,16 @@ for k ≥ 3. The kernel validates the stage and bound angles before
 optimization. Only the declared passes run with their required laws
 (see [Verification](Verification.md)). The finite field realization is
 outside this simulator interface.
-Unconditional jumps are allowed. Feedback, reset, barriers and gates
+Unconditional jumps are allowed. Barriers fence LLVQM optimization and
+are omitted from the generated C++ because they have no operator.
+Feedback, reset and gates
 after measurement are rejected, including gates that could cancel in
 optimization. Supply every binding before export. Each closed angle is
-a sum of rational radians and a rational multiple of π. Both reduced
+a sum of rational radians and a rational multiple of π. Lean reduces the
+π coefficient exactly using each argument's phase-preserving period before
+C++ emission. In particular, controlled Rz has period 4π. If a nonzero π
+term remains, the rational radian part must have magnitude at most 16,
+to avoid losing the π term when adding large radians in C++. Both reduced
 coefficients, including any derived halves, must be dyadic with absolute
 numerator and denominator at most 2⁵³. Expressions retain those fractions
 and `M_PI` in C++. This excludes an implicit conversion of an arbitrary

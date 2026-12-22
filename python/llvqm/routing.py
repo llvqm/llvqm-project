@@ -6,8 +6,13 @@ from .profiles import UnknownCapability
 
 
 class RouteError(Error):
-    def __init__(self, code, message, block, instruction, lines=None):
+    def __init__(self, code, message, block, instruction, lines=None, *, stage=None):
         self.code = code
+        self.detail = message
+        if stage:
+            self.block = self.instruction = self.line = None
+            super().__init__(f"{stage} block {block}, instruction {instruction}: {message}")
+            return
         self.block = block
         self.instruction = instruction
         self.line = (lines or {}).get((block, instruction))

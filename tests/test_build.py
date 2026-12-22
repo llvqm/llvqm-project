@@ -54,6 +54,26 @@ class Batch(unittest.TestCase):
                     else:
                         self.assertIsNone(report["directory"])
 
+    def test_manifest_versions(self):
+        import hashlib
+        from llvqm.report import report_data
+        fixture = ROOT/"tests/fixtures/v0.1.0"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(hashlib.sha256((fixture/"forte.json").read_bytes()).hexdigest(),
+                         saved["devices"]["forte"]["artifact"]["sha256"])
+        self.assertNotIn("globalPhase", report_data(saved))
+        with self.assertRaisesRegex(llvqm.Error, "v0.1.0 verify-build"):
+            llvqm.recheck_build(saved, fixture)
+        with tempfile.TemporaryDirectory() as tmp:
+            current = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(current["schema"], "llvqm.build/2")
+            self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
+            # The v0.1.1 schema already includes phase evidence.
+            self.assertEqual(llvqm.recheck_build(dict(current, schema="llvqm.build/1"))["rechecked"], 1)
+            del current["globalPhase"]
+            with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
+                llvqm.recheck_build(current)
+
     def test_cli_api_and_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = EX/"rotations.llq"
@@ -172,6 +192,8 @@ class Batch(unittest.TestCase):
                 result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp, global_phase="projective")
                 self.assertEqual((result["status"], result["files"], result["directory"]), (1, [], None))
                 self.assertEqual(result["diagnostics"][0]["code"], "projective-scope")
+                self.assertEqual(result["diagnostics"][0]["severity"], "error")
+                self.assertEqual(result["devices"]["forte"]["verdict"], "error")
             with self.assertRaisesRegex(llvqm.Error, "global phase"):
                 llvqm.build(frozen, targets="forte", global_phase="auto", output_dir=tmp)
             self.assertFalse(list(Path(tmp).iterdir()))
@@ -267,6 +289,49 @@ class Batch(unittest.TestCase):
             for row in result["devices"]["kingston"]["search"]["candidates"]:
                 self.assertEqual(row["verdict"], "unverified")
                 self.assertNotIn("allocation", row)
+
+    def test_forte_rejection_uses_input_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"tof.llq"
+            source.write_text("""llq 1
+
+def tof : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  let c ← qubit
+  applyGate .ccx [a, b, c]
+  let x ← measure c
+  gate .h a
+  let y ← measure a
+  return (x, y)
+
+#run tof
+""")
+            ir = flow(2, [block([op("x", 0), op("x", 0), op("measure", 0),
+                                 op("h", 1), op("measure", 1, slot=1)], [0, 1])], 2)
+            for case, instruction, line in [(source, 2, 9), (ir, 3, None)]:
+                with self.subTest(instruction=instruction):
+                    result = llvqm.build(case, targets="forte", output_dir=tmp, budget=6)
+                    device = result["devices"]["forte"]
+                    diag, = device["diagnostics"]
+                    self.assertEqual(diag["code"], "mid-measure")
+                    self.assertEqual((diag["block"], diag["instruction"], diag.get("line")),
+                                     (0, instruction, line))
+                    self.assertEqual([row["diagnostic"] for row in device["search"]["candidates"]],
+                                     [diag]*6)
+
+    def test_fused_gate_rejection_has_no_spurious_input_link(self):
+        from llvqm.native import lower
+        from llvqm.routing import RouteError
+        from llvqm.search import diagnostic
+
+        rz = op("rz", 1, angles=["pi/3"])
+        ir = flow(2, [block([op("measure", 0), rz, rz, op("measure", 1, slot=1)], [0, 1])], 2)
+        with self.assertRaises(RouteError) as caught:
+            lower(ir, "forte", passes=["merge-rz"], lines={(0, 1): 7, (0, 2): 8})
+        diag = diagnostic(caught.exception, "route")
+        self.assertIn("expanded block 0, instruction 1", diag["message"])
+        self.assertTrue({"block", "instruction", "line"}.isdisjoint(diag))
 
     def test_rejected_proposal_diagnostics(self):
         from llvqm.native import require_checked
@@ -412,6 +477,19 @@ class Native(unittest.TestCase):
             with patch.object(module, "__version__", "0.0.1-stub", create=True):
                 with self.assertRaises(UnknownCapability):
                     llvqm.recheck_build(valid)
+            from llvqm import qir
+            run = qir.llvm_run
+
+            def other_version(args, *a, **kw):
+                if args[-1] == "--version" and Path(args[0]).name.startswith("llvm-dis"):
+                    return "LLVM version 99.1.2"
+                return run(args, *a, **kw)
+
+            with patch.object(qir, "llvm_run", side_effect=other_version):
+                with self.assertRaisesRegex(UnknownCapability, "llvm-dis version differs") as err:
+                    llvqm.recheck_build(valid)
+                self.assertIn(metadata["llvm-dis"], str(err.exception))
+                self.assertIn("99.1.2", str(err.exception))
             metadata["llvm-dis"] = "unknown"
             with self.assertRaises(llvqm.Error):
                 llvqm.recheck_build(valid)

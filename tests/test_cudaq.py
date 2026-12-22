@@ -104,6 +104,31 @@ class Source(unittest.TestCase):
         self.assertEqual(phase.count(b"r1("), 2)
         self.assertEqual(phase.count(b"x(q[0]);"), 2)
 
+    def test_exact_periods_before_cpp_emission(self):
+        def emit(gate, *angles):
+            wires = [0, 1] if gate in ("crz", "cu") else [0]
+            return l.export(circuit(op(gate, *wires, angles=angles)), "cudaq")
+
+        huge = f"{2**53}*pi"
+        for residual in ("0", "1"):
+            self.assertEqual(emit("rz", huge + "+" + residual), emit("rz", residual))
+        self.assertNotEqual(emit("crz", "2*pi"), emit("crz", "4*pi"))
+        self.assertEqual(emit("crz", "4*pi"), emit("crz", "0"))
+        self.assertEqual(emit("cu", "4*pi", "2*pi", "2*pi", "2*pi"),
+                         emit("cu", "0", "0", "0", "0"))
+        self.assertEqual(emit("u3", "2*pi", "4*pi", "4*pi"), emit("u3", "0", "0", "0"))
+        self.assertNotEqual(emit("u3", "0", "2*pi", "0"), emit("u3", "0", "0", "0"))
+        with self.assertRaisesRegex(l.Error, "large radians"):
+            emit("rz", f"{2**53}+pi")
+
+    def test_barriers_fence_optimization_but_emit_no_gate(self):
+        ir = circuit(op("x", 0), op("barrier", 0, 1), op("x", 0),
+                     op("measure", 0), op("barrier", 0), output=[0])
+        text = l.export(ir, "cudaq")
+        self.assertEqual(text.count(b"x(q[0]);"), 2)
+        self.assertIn(b"raw.at(0)", text)
+        self.assertNotIn(b"barrier", text)
+
     def test_refusals(self):
         named = circuit(op("x", 0))
         named["coefficients"]["name"] = "unspecified"
@@ -111,7 +136,6 @@ class Source(unittest.TestCase):
         for ir, reason in [(named, "complex"), (dynamic, "feedback"),
                            (circuit(n=0), "1 to 20"), (circuit(n=21), "1 to 20"),
                            (circuit(op("reset", 0)), "reset"),
-                           (circuit(op("barrier", 0)), "barrier"),
                            (circuit(op("measure", 0), op("x", 1), op("x", 1)), "terminal"),
                            (circuit(op("rz", 0, angles=["pi/3"])), "dyadic"),
                            (circuit(op("p", 0, angles=["1/18014398509481984"])), "dyadic")]:

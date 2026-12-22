@@ -56,8 +56,8 @@ def environment (p : Program) (bindings : Bindings) :
       let names := if p.params.isEmpty then "none" else String.intercalate ", " p.params
       throw s!"unknown parameter '{name}' (circuit parameters: {names})"
     if (env.lookup name).isSome then throw s!"duplicate binding for '{name}'"
-    let some a := angle? [] value <|> (decimal? value).map (fun r => [⟨r, ""⟩])
-      | throw s!"expected a closed IR angle for '{name}'"
+    let some a := angle? [] value
+      | throw s!"expected a closed IR angle for '{name}' (for example, 2*pi/3)"
     env := (name, ← coefficients [] a) :: env
   return env
 

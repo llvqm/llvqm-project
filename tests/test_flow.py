@@ -89,8 +89,12 @@ def body : Circuit Bool := do
             standard["coefficients"] = flow(0, [block([])], 0)["coefficients"]
             for sample in [.25, .75]:
                 self.assertEqual(l.run(ir, [sample]), l.run(standard, [sample]))
-        with self.assertRaisesRegex(l.Error, "unsupported angle"):
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: rz argument 0 \(pi/4\).*1/16 turns.*stage 4"):
             l.compile_source(source(3, "rz", "pi/4"))
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: p argument 0 \(0.3\).*radian.*outside every"):
+            l.compile_source(source(3, "p", "0.3"), "body with { coefficients := .dyadic 3 }")
+        with self.assertRaisesRegex(l.Error, r"input.llq:5:\d+: error: p argument 0 \(pi/3\).*1/6 turns.*outside every"):
+            l.compile_source(source(3, "p", "pi/3"))
         with self.assertRaisesRegex(l.Error, "stage k"):
             l.compile_source(source(2, "p", "pi/4"))
         ir = l.compile_source(source(4, "rz", "pi/4"))
@@ -120,10 +124,23 @@ def body : Circuit Unit := do
         for action in ("bind", "lower", "expand", "run"):
             with self.subTest(action=action):
                 l.kernel(ir, action, bindings=[["theta", "pi/2"]])
-                with self.assertRaisesRegex(l.Error, "unsupported angle"):
+                angle = "pi/4" if action == "bind" else "theta"
+                with self.assertRaisesRegex(l.Error, rf"block 0, instruction 0: rz argument 0 \({angle}\).*1/16 turns.*stage 4"):
                     l.kernel(ir, action, bindings=[["theta", "pi/4"]])
         with self.assertRaisesRegex(l.Error, "unbound angle"):
             l.kernel(ir, "lower")
+
+        for angle in ("theta", "theta+pi/4"):
+            ir["blocks"][0]["ops"][0]["angles"] = [angle]
+            with self.assertRaisesRegex(l.Error, "--bind"):
+                l.export(ir, "qasm")
+        self.assertIn(b"rz(", l.export(ir, "qasm", [["theta", "pi/4"]]))
+        ir["blocks"][0]["ops"][0]["angles"] = ["theta"]
+        with self.assertRaisesRegex(l.Error, "unsupported angle"):
+            l.export(ir, "qasm", [["theta", "pi/4"]])
+        self.assertIn(b"rz(", l.export(ir, "qasm", [["theta", "pi/2"]]))
+        ir["coefficients"] = self.bell["coefficients"]
+        self.assertIn(b"input float[64] theta", l.export(ir, "qasm"))
 
     def test_declared_segments_on_both_branches(self):
         ir = flow(2, [
@@ -254,6 +271,14 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
 #run chain [(0, 1)]"""
         self.assertEqual(word(l.run(l.compile_source(source), [.25, .25, .25])), "110")
 
+    def test_gate_abbreviations_can_be_shadowed(self):
+        names = "h x y z s t sx sdg tdg".split()
+        helpers = "".join(f"def {g} (q : Qubit) : Circuit Unit := gate .{g} q\n" for g in names)
+        calls = "".join(f"  {g} q\n" for g in names)
+        ir = l.compile_source("llq 1\n" + helpers + "def c : Circuit Bool := do\n"
+                              "  let q ← qubit\n" + calls + "  measure q\n#run c")
+        self.assertEqual([g["name"] for g in ir["blocks"][0]["ops"]], names + ["measure"])
+
     def test_generic_entry(self):
         self.assertEqual(word(l.run(l.load(EX / "dependent.llq"), [.25])), "0")
         self.assertEqual(word(l.run(l.load(EX / "choose.llq", "choose id"), [.25,.75])), "10")
@@ -284,7 +309,7 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         for request in ("request 2 #v[false]", "request 1 #v[2]", "request (-1) #v[]"):
             with self.subTest(request=request), self.assertRaises(l.Error):
                 l.load(path, f"loadV1.measured ({request})")
-        with self.assertRaisesRegex(l.Error, "readout width mismatch"):
+        with self.assertRaisesRegex(l.Error, "--entry: error: readout width mismatch"):
             l.load(path, "loadV1.measured (request 1 #v[true]) with outputConfig 2")
         from llvqm.forte import terminal
         from llvqm.profiles import profile
@@ -491,8 +516,33 @@ def wrong : Circuit Bool := do
         self.assertEqual(lower("theta", theta="0.5"), lower("1/2"))
         self.assertEqual(lower("theta", theta="-0.125+pi/4"), lower("pi/4+-1/8"))
         self.assertEqual(lower("1e+2"), lower("100"))
+        for expr, canonical in [("1e+3+pi", "1000+pi"), ("pi+2.5E+0", "pi+5/2"),
+                                ("2.5e+0+pi/2", "5/2+pi/2"), ("1e+2*pi", "100*pi"),
+                                ("(1/3)*pi", "pi/3"), ("2/3*pi", "2*pi/3"),
+                                ("pi*2/3", "2*pi/3"), ("π*0.5", "pi/2"),
+                                ("-0.5*pi", "-pi/2")]:
+            with self.subTest(expr=expr):
+                self.assertEqual(lower(expr), lower(canonical))
+                self.assertEqual(lower("theta", theta=expr), lower(canonical))
+        self.assertEqual(lower("e+3+rate", e="1", rate="2"), lower("6"))
+        self.assertEqual(lower("0.5*t+t*1/2", t="pi"), lower("pi"))
+        for expr in ("pi*theta", "1/0*pi", "1e++3", "1e+2e+3", "pi*"):
+            with self.assertRaises(l.Error):
+                lower(expr, theta="pi")
+        with self.assertRaisesRegex(l.Error, "declared parameters: phi"):
+            lower("theta", phi="1")
         with self.assertRaisesRegex(l.Error, r"pi/2\+-pi/4"):
             lower("pi/2 - pi/4")
+
+    def test_ir_width_and_qasm_literal_limits(self):
+        with self.assertRaisesRegex(l.Error, "width"):
+            l.kernel(flow(100001, [block([])], 0))
+        with self.assertRaisesRegex(l.Error, "measurement ID"):
+            l.kernel(flow(1, [block([op("measure", 0, slot=2**62)])], 0))
+        l.kernel(flow(100000, [block([op("measure", 99999, slot=99999)])], 0))
+        for angle in ("1e400", "1e4096"):
+            with self.assertRaisesRegex(l.Error, "binary64"):
+                l.export(flow(1, [block([op("rx", 0, angles=[angle])])], 0), "qasm")
 
     def test_bad_import_has_no_panic(self):
         with self.assertRaisesRegex(l.Error, "invalid import header") as ctx:

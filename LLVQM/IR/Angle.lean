@@ -55,15 +55,46 @@ def decimal? (s : String) : Option Rat := do
   let .ok (r, _) := parser.run t | none
   return if neg then -r else r
 
+/- A '+' after the exponent marker of a decimal belongs to that literal.
+   In particular e+2 and rate+2 can still start with a parameter. -/
+def angleTerms (s : String) : List String := Id.run do
+  let mut parts := []
+  let mut pending := ""
+  for token in s.splitOn "+" do
+    if (token.endsWith "e" || token.endsWith "E") && pending.isEmpty then
+      let mantissa := ((token.dropEnd 1).toString.splitOn "*").getLast?.getD ""
+      if (decimal? mantissa).isSome then
+        pending := token ++ "+"
+        continue
+    parts := (pending ++ token) :: parts
+    pending := ""
+  if !pending.isEmpty then parts := pending :: parts
+  return parts.reverse
+
+/-- Exact scalar factor on either side of a generator. -/
+def coefficient? (s : String) : Option Rat := do
+  let text := if s.startsWith "(" && s.endsWith ")" then
+    ((s.drop 1).dropEnd 1).toString else s
+  match text.splitOn "/" with
+  | [n, d] =>
+    let den ← d.toNat?
+    guard (0 < den)
+    return (← decimal? n) / den
+  | [n] => decimal? n
+  | _ => none
+
 inductive ParsesPiece (params : List String) (s : String) : Piece → Prop where
   | decimal {r} : decimal? s = some r → ParsesPiece params s ⟨r, ""⟩
+  | product {n x r} : (s.splitOn "*" = [n,x] ∨ s.splitOn "*" = [x,n]) →
+      coefficient? n = some r → (x = "pi" ∨ x = "π" ∨ x ∈ params) →
+      ParsesPiece params s ⟨r, if x = "π" then "pi" else x⟩
   | intro {num den k x} : Fraction (s.splitOn "/") num den →
       Numerator (num.splitOn "*") k x →
       (x = "" ∧ num.toInt?.isSome ∨ x = "pi" ∨ x = "π" ∨ x ∈ params) →
       ParsesPiece params s ⟨(k : Rat) / (den : Rat), if x = "π" then "pi" else x⟩
 
 def ParsesAngle (params : List String) (s : String) (a : Angle) : Prop :=
-  FieldsOf (ParsesPiece params) (s.splitOn "+") a
+  FieldsOf (ParsesPiece params) (angleTerms s) a
 
 private def fraction? : List String → Option (String × Nat)
   | [a] => some (a, 1)
@@ -123,11 +154,27 @@ private def rationalPiece? (params : List String) (s : String) : Option Piece :=
   guard (x = "" ∧ num.toInt?.isSome ∨ x = "pi" ∨ x = "π" ∨ x ∈ params)
   return ⟨(k : Rat) / (den : Rat), if x == "π" then "pi" else x⟩
 
+private def productPiece? (params : List String) (s : String) :
+    Option {p : Piece // ParsesPiece params s p} := do
+  match h : s.splitOn "*" with
+  | [a,b] =>
+    if ha : a = "pi" ∨ a = "π" ∨ a ∈ params then
+      match hr : coefficient? b with
+      | some _ => return ⟨_, .product (.inr h) hr ha⟩
+      | none => none
+    else if hb : b = "pi" ∨ b = "π" ∨ b ∈ params then
+      match hr : coefficient? a with
+      | some _ => return ⟨_, .product (.inl h) hr hb⟩
+      | none => none
+    else none
+  | _ => none
+
 def piece? (params : List String) (s : String) : Option Piece :=
-  rationalPiece? params s <|> (decimal? s).map (fun r => ⟨r, ""⟩)
+  rationalPiece? params s <|> (decimal? s).map (fun r => ⟨r, ""⟩) <|>
+    (productPiece? params s).map Subtype.val
 
 def angle? (params : List String) (s : String) : Option Angle :=
-  (s.splitOn "+").mapM (piece? params)
+  (angleTerms s).mapM (piece? params)
 
 private theorem rationalPiece_sound {params s p} (h : rationalPiece? params s = some p) :
     ParsesPiece params s p := by
@@ -156,7 +203,12 @@ theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece pa
     exact h ▸ rationalPiece_sound e
   | none =>
     cases d : decimal? s with
-    | none => simp [piece?, e, d] at h
+    | none =>
+      cases g : productPiece? params s with
+      | none => simp [piece?, e, d, g] at h
+      | some q =>
+        simp [piece?, e, d, g] at h
+        exact h ▸ q.property
     | some r =>
       simp [piece?, e, d] at h
       exact h ▸ ParsesPiece.decimal d

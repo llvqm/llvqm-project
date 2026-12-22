@@ -59,7 +59,10 @@ wire number identifies the operation. Shared blocks with conflicting sites,
 generated IR and inputs without positions use zero-based block and instruction
 indices. The terminator follows the last operation in its block. Pass a dictionary
 as `locations=` to `load` or `compile_source` to collect locations without changing
-the portable IR. These locations also help explain rejected build candidates.
+the portable IR. Rejected routing and device checks use these input positions
+after tracing gate expansion and optimization. When several instructions
+contribute to a gate, the message identifies the expanded position and the
+report omits the input link.
 
 This debugger observes a local floating-point simulation. A replay describes
 one sampled path and cannot establish equivalence across all possible inputs.

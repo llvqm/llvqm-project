@@ -70,6 +70,21 @@ def Checked.bindAngles (p : Checked) (bindings : IR.Bindings) : Result Checked :
     return {b with ops}
   Flow.validate { c with params, blocks }
 
+/-- Reduce only complete, closed gate arguments. This uses the same periods
+as numerical lowering but retains exact radians and multiples of π. -/
+def Checked.reducePeriods (p : Checked) : Result Checked := do
+  let c := p.flow
+  let blocks ← c.blocks.mapM fun b => do
+    let ops ← b.ops.mapM fun op => do
+      if op.angles.isEmpty then return op
+      let call ← op.asCall c.params
+      let angles ← call.args.zipIdx.mapM fun (a, i) => do
+        let (r,k) ← IR.coefficients [] a
+        return (IR.Angle.closed r (IR.reducePi call.gate i k)).render
+      return {op with angles}
+    return {b with ops}
+  Flow.validate { c with blocks }
+
 namespace Optimize
 
 /-- A call read from the actual IR, including its exact angle. -/

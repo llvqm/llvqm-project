@@ -120,6 +120,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
     env.pop("LLVQM_SOURCE_MAP", None)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
+        entry_line = body.count("\n") + 2
         body += f"\n#llvqm_entry {entry}\n"
     with tempfile.TemporaryDirectory() as d:
         target = Path(d) / "circuit.json"
@@ -137,6 +138,10 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             followup = re.search(r"(?m)^(?:<stdin>|stdin):\d+:\d+: error: Aborting evaluation since ", message)
             if followup and re.search(r": error\b", message[:followup.start()]):
                 message = message[:followup.start()].rstrip()
+            if entry is not None:
+                # The synthetic command and any continuation lines belong to --entry.
+                message = re.sub(r"(?m)^(?:<stdin>|stdin):(\d+):\d+:",
+                                 lambda m: "--entry:" if int(m[1]) >= entry_line else m[0], message)
             raise Error(re.sub(r"(?:<stdin>|stdin)(?=:)", lambda _: str(filename), message)) from e
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
@@ -146,6 +151,26 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             if map_path.is_file():
                 locations.update(_source_sites(ir, source, filename, json.loads(map_path.read_text())))
         return ir
+
+
+def build_successors(root):
+    """Drive a successor-first graph traversal without nesting Python calls.
+
+    A visitor yields a child generator and receives its returned block index.
+    Keep the suspended visitors on an explicit stack for long feedback chains.
+    """
+    stack = [root]
+    result = None
+    while stack:
+        try:
+            child = stack[-1].send(result)
+        except StopIteration as done:
+            stack.pop()
+            result = done.value
+        else:
+            stack.append(child)
+            result = None
+    return result
 
 
 def instruction(name, *wires, angles=(), slot=0):

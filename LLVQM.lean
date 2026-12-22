@@ -45,6 +45,7 @@ macro_rules
 
 -- Preserve the original term abbreviations without turning pattern
 -- variables such as (s, t) into constructor patterns.
+namespace LLVQM.GateNames
 abbrev h := LLVQM.Gate.h
 abbrev x := LLVQM.Gate.x
 abbrev y := LLVQM.Gate.y
@@ -54,3 +55,6 @@ abbrev t := LLVQM.Gate.t
 abbrev sx := LLVQM.Gate.sx
 abbrev sdg := LLVQM.Gate.sdg
 abbrev tdg := LLVQM.Gate.tdg
+end LLVQM.GateNames
+
+export LLVQM.GateNames (h x y z s t sx sdg tdg)

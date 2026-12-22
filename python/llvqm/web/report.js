@@ -78,6 +78,8 @@
       input.locations.find(p => p.line === issue.line && p.file === input.name)) : null;
     const p = point || (issue.block != null ? {block: issue.block, instruction: issue.instruction} : null);
     const limit = /requires at least (\d+) native correction gates \(limit (\d+)\)/.exec(issue.message);
+    const requirements = (issue.message + " " + issue.suggestion).match(/python\/requirements(?:-h2)?\.txt/);
+    const install = requirements ? requirements[0] + " の依存パッケージをインストールしてください。" : null;
     const translations = {
       "conditional-op": ["条件分岐内の測定またはリセットに制約があります。", "分岐内での操作に対応する H2 を試してください。"],
       "branch": ["この機種では条件分岐を使えません。", "H2 を試すか、測定結果による分岐を見直してください。"],
@@ -86,7 +88,9 @@
       "mid-measure": ["終端以外の測定には対応していません。", "動作を保てる場合は末尾で測定するか、H2 を試してください。"],
       direction: ["接続の向きが逆です。", "配置または機種を変更してください。"],
       disconnected: ["この配置では交換経路が見つかりません。", "配置または機種を変更してください。"],
-      adapter: ["Kingston の検証に必要な openqasm3 を読み込めません。", "python/requirements.txt の依存パッケージをインストールしてください。"],
+      adapter: [issue.message.includes("No module named 'openqasm3'") ?
+        "Kingston の検証に必要な openqasm3 を読み込めません。" : "検証用のアダプターを読み込めません。",
+        install || "検証に必要なパッケージを確認してください。"],
       tool: issue.message.includes("Lean") ?
         ["Lean を起動できません。", "指定の Lean をインストールするか、.llqir を使用してください。"] :
         ["LLVM ツールを起動できません。", "LLVM_BIN に必要なツールのあるディレクトリを指定してください。--jit には lli も必要です。"],
@@ -106,7 +110,7 @@
       input: ["入力を処理できません。", "ファイルの場所、形式、内容と読み取り権限を確認してください。"],
       output: ["出力を保存できません。", "保存先と書き込み権限を確認してください。"],
       optimization: ["最適化を完了できません。", "命令列と変換履歴を確認してください。"],
-      readback: ["機種別ファイルの照合を完了できません。", "読み戻した値、ツールとアダプターのバージョンを確認してください。"],
+      readback: ["機種別ファイルの照合を完了できません。", install || "読み戻した値、ツールとアダプターのバージョンを確認してください。"],
       device: ["機種の検査を完了できません。", "機種情報、アダプターと実行環境を確認してください。"],
       native: ["機種別命令への変換を完了できません。", "回路、パラメータと機種の制約を確認してください。"],
       report: ["レポートを生成できません。", "保存先と測定経路の指定を確認してください。"]
@@ -122,11 +126,10 @@
     document.title = source + " · LLVQM";
     const passed = data.files.length;
     const mixed = passed > 0 && passed < data.targets.length;
-    const decision = passed === data.targets.length ? {status: 0} : data;
-    const headline = mixed ? tr("Partial success", "一部成功") : verdict(decision);
+    const headline = mixed ? tr("Partial success", "一部成功") : verdict(data);
     const intro = box("intro",
       box("", span(tr("OFFLINE BUILD", "オフラインビルド"), "eyebrow"), el("h1", "", source)),
-      box("decision " + (mixed ? "partial" : tone(decision.status)),
+      box("decision " + (mixed ? "partial" : tone(data.status)),
           el("strong", "", headline), span(tr("Exit ", "終了コード ") + data.status),
           span(data.files.length + " / " + data.targets.length + tr(" devices checked", " 機種合格"))));
     const n = input.qubits;
@@ -386,7 +389,7 @@
                                                  "元の行を特定できないため、IR の位置を表示します。")));
     const point = data.paths[pathIndex]?.events.find(e => e.block === p.block && e.instruction === p.instruction);
     body.append(excerpt, box("line source-point", code("B"+p.block+" · #"+p.instruction),
-                             code(valueLabel(name)+" "+(op ? op.wires.map(q=>"q"+q).join(" ") : ""))));
+                             code((op && name !== "reset" ? name : valueLabel(name))+" "+(op ? op.wires.map(q=>"q"+q).join(" ") : ""))));
     if (point && "p1" in point) {
       body.append(el("p", "sample mono", "P(1) "+point.p1+" · u["+point.draws+"] "+point.sample+
                      " → "+Number(point.bit)));

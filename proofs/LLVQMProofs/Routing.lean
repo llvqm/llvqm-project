@@ -271,6 +271,88 @@ theorem specialize_preserves (c : Flow) (θ : String → ℝ) (fuel i : ℕ)
       cases he : r.bits b.test.toNat <;> simp only [ite_true, Bool.false_eq_true, ite_false] <;>
         exact ih _ r _ (record h he)
 
+/-- Execute the array returned by the kernel, starting from a node index. -/
+def executeNodes (c : Flow) (ns : Array Node) (θ : String → ℝ) :
+    Nat → Nat → Path n → List (Path n)
+  | 0, _, p => [finish [] p]
+  | fuel+1, j, p =>
+    let u := ns[j]?.getD default
+    let b := c.blocks[u.block]?.getD {}
+    (code θ c.params b.ops [p]).flatMap fun r =>
+      if u.test = -1 then [finish b.output r]
+      else executeNodes c ns θ fuel
+        (if u.test = -2 ∨ r.bits u.test.toNat then u.one else u.zero) r
+
+private theorem forgetFacts {f : Facts} {p : Path n} (h : Agrees f p)
+    (keep : Nat × Bool → Bool) : Agrees (f.filter keep) p := by
+  intro i b hb
+  exact h i b (List.mem_filter.mp hb).1
+
+private theorem memo_sound {c : Flow} {ns : Array Node} {memo : Memo} {live : Live}
+    (valid : memo.toList.all (nodeValid c ns memo live) = true)
+    (θ : String → ℝ) (fuel : Nat) {i j : Nat} {f : Facts} {p : Path n}
+    (link : memo[(i, f)]? = some j) (known : Agrees f p) :
+    executeNodes c ns θ fuel j p = walk c θ fuel i p := by
+  induction fuel generalizing i j f p with
+  | zero => rfl
+  | succ fuel ih =>
+    have ok := List.all_eq_true.mp valid ((i, f), j)
+      (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr link)
+    simp only [nodeValid, Bool.and_eq_true, beq_iff_eq] at ok
+    obtain ⟨⟨_, block⟩, edge⟩ := ok
+    rw [executeNodes, walk]
+    simp only [block]
+    generalize hb : c.blocks[i]?.getD {} = b at edge ⊢
+    by_cases ht : b.test = -1
+    · simp only [ht, ↓reduceIte, beq_iff_eq] at edge
+      simp only [edge, ht, ↓reduceIte]
+    simp only [ht, ↓reduceIte] at edge
+    apply flat_congr
+    intro r hr
+    have hr' := facts_preserved known hr
+    cases hd : decideBranch f b with
+    | some k =>
+      simp only [hd, Bool.and_eq_true, beq_iff_eq] at edge
+      obtain ⟨⟨jump, next⟩, _⟩ := edge
+      simp only [jump, ht, ↓reduceIte, true_or, known_edge hr' hd]
+      exact ih next (forgetFacts hr' _)
+    | none =>
+      have nj : b.test ≠ -2 := by
+        intro hj
+        simp [decideBranch, hj] at hd
+      simp only [hd, Bool.and_eq_true, beq_iff_eq] at edge
+      obtain ⟨⟨test, one⟩, zero⟩ := edge
+      simp only [test, ht, nj, false_or, ↓reduceIte]
+      cases bit : r.bits b.test.toNat
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        exact ih zero (forgetFacts (record hr' bit) _)
+      · simp only [↓reduceIte]
+        exact ih one (forgetFacts (record hr' bit) _)
+
+/-- Every successful compact view has the source's full ordered path semantics.
+    The certificate checks shared suffixes once, independent of path count. -/
+theorem structured_preserves {c : Flow} {ns : Array Node}
+    (ok : structuredFlow c = .ok ns) (θ : String → ℝ) (fuel : Nat) (p : Path n) :
+    executeNodes c ns θ fuel (ns.size-1) p = walk c θ fuel (c.blocks.size-1) p := by
+  unfold structuredFlow at ok
+  cases hq : c.validate with
+  | error => rw [hq] at ok; contradiction
+  | ok q =>
+    simp only [hq, bind, Except.bind, structured] at ok
+    cases hp : proposeView q with
+    | error => rw [hp] at ok; contradiction
+    | ok view =>
+      obtain ⟨nodes, memo, live⟩ := view
+      simp only [hp] at ok
+      cases hv : validView q.flow nodes memo live with
+      | false => rw [hv] at ok; contradiction
+      | true =>
+        simp only [hv, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at ok
+        subst nodes
+        rw [← (Flow.validate_sound hq).1]
+        simp only [validView, Bool.and_eq_true, beq_iff_eq] at hv
+        exact memo_sound hv.2 θ fuel hv.1 (by simp [Agrees])
+
 theorem preserves_walk {p : Checked} {d rev : String} {labels : List ℕ} {g : Graph}
     {hints : Array (List Hint)} {r : Routed}
     (ok : route p d rev labels g hints = .ok r) (θ : String → ℝ)

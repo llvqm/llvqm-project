@@ -24,7 +24,49 @@ def all_gates():
     return flow(3,[block(ops,[0,1,2])],3,[dict(name="flag",width=1),dict(name="value",width=2)])
 
 
+def feedback_chain(rounds):
+    blocks = [block([op("measure", 1, slot=rounds)], [rounds])]
+    for slot in reversed(range(rounds)):
+        join = len(blocks)-1
+        blocks.append(block([op("x", 1)], test=-2, one=join, zero=join))
+        blocks.append(block([op("h", 0), op("measure", 0, slot=slot)],
+                            test=slot, one=join+1, zero=join))
+    return flow(2, blocks, 1)
+
+
 class Targets(unittest.TestCase):
+    def test_long_feedback_roundtrip(self):
+        ir = feedback_chain(1000)
+        for fmt in ("qasm", "qpy"):
+            with self.subTest(fmt=fmt):
+                restored = l.kernel(read(l.export(ir, fmt), fmt))
+                self.assertEqual(restored["blocks"], ir["blocks"])
+
+    def test_repeated_bits_and_shared_assignments(self):
+        from unittest.mock import patch
+        header = "OPENQASM 3.0; qubit[12] q; bit[2] c; c[0] = measure q[0]; c[1] = 0;"
+        branch = "if (c[0]) { c[1] = 1; }"
+        ir = l.kernel(read((header + branch * 10 + "x q;").encode(), "qasm"))
+        self.assertEqual(len(ir["blocks"]), 3)
+        self.assertEqual(sum(len(b["ops"]) for b in ir["blocks"]), 25)
+        self.assertEqual({b["output"][1] for b in ir["blocks"] if b["test"] == -1}, {-1, -2})
+        shared = "if (c[0]) { c[1] = 1; } else { c[1] = 1; }"
+        ir = l.kernel(read((header + shared + "x q;").encode(), "qasm"))
+        self.assertEqual(sum(len(b["ops"]) for b in ir["blocks"]), 13)
+        # Small budget, distinct result paths. The common suffix must be
+        # charged for each path even though the AST produced it only once.
+        with patch("llvqm.qasm_static.EXPANSION_LIMIT", 90):
+            separate = "c[0] = measure q[0]; " + branch
+            with self.assertRaisesRegex(l.Error, "expansion limit"):
+                read((header + separate * 6 + "x q;").encode(), "qasm")
+
+    def test_wide_barrier_and_duplicate_operand(self):
+        ir = read(b"OPENQASM 3.0; qubit[40000] q; barrier q;", "qasm")
+        l.kernel(ir)
+        ir["blocks"][0]["ops"][0]["wires"] = [0, 1, 2, 3, 1]
+        with self.assertRaisesRegex(l.Error, "repeated operand"):
+            l.kernel(ir)
+
     def test_reserved_parameters(self):
         from qiskit import qasm3
 
@@ -64,6 +106,15 @@ class Targets(unittest.TestCase):
             with self.assertRaisesRegex(l.Error, "decimal literal"):
                 read(f"OPENQASM 3.0;\nqubit q; rx({value}) q;".encode(), "qasm")
 
+    def test_intermediate_angle_limit_and_rational_factors(self):
+        for expr in ("1e2048*1e2048*1e2048", "1e-2048*1e-2048*1e-2048"):
+            with self.assertRaisesRegex(l.Error, "intermediate angle"):
+                read(f"OPENQASM 3.0; qubit q; rx({expr}) q;".encode(), "qasm")
+        for angle in ("2/3*pi", "pi*2/3", "0.5*pi", "1e+3+pi"):
+            ir = flow(1, [block([op("rx", 0, angles=[angle])])], 0)
+            self.assertEqual(l.kernel(read(l.export(ir, "qasm"), "qasm"), "lower"),
+                             l.kernel(ir, "lower"))
+
     def test_digit_separators_force_real_division(self):
         from qiskit import qasm3
         for angle in ("1_0/4", "2_5/1_0", "-1_0/4", "pi/2+1_0/4"):
@@ -90,6 +141,56 @@ class Targets(unittest.TestCase):
         with self.assertRaisesRegex(l.Error, "pragma"):
             check_physical('OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[1] llvqm_out;\n'
                            'pragma foo\nllvqm_out[0] = 1;', TARGET)
+
+    def test_invalid_qasm_and_lazy_qpy_errors(self):
+        from qiskit.circuit.exceptions import CircuitError
+        from unittest.mock import patch
+        for source in (b"", b"// comment", b"OPENQASM 3.0;",
+                       b"OPENQASM 3.0; qubit q; bit c; c = foo q;"):
+            with self.subTest(source=source), self.assertRaises(l.Error):
+                read(source, "qasm")
+        payload = l.export(flow(1, [block([op("x", 0)])], 0), "qpy")
+        from llvqm.qpy import _decode
+        with patch("llvqm.qpy._convert", side_effect=CircuitError("invalid if_else width")):
+            with self.assertRaisesRegex(l.Error, "invalid QPY"):
+                _decode(payload, "private", "public")
+
+    def test_qpy_worker(self):
+        from unittest.mock import patch
+        from llvqm.qpy import _decode, _isolated, _limit_memory
+        import resource
+
+        ir = feedback_chain(2)
+        payload = l.export(ir, "qpy")
+        self.assertEqual(_isolated(payload, "llvqm_internal", "llvqm_out"),
+                         _decode(payload, "llvqm_internal", "llvqm_out"))
+        with patch("llvqm.qpy.subprocess.run") as run:
+            run.return_value.returncode = -9
+            with self.assertRaisesRegex(l.Error, "QPY reader.*memory"):
+                _isolated(payload, "private", "public")
+        unlimited = resource.RLIM_INFINITY
+        with patch.object(resource, "getrlimit", return_value=(unlimited, unlimited)), \
+                patch.object(resource, "setrlimit") as limit:
+            _limit_memory()
+            limit.assert_called_once_with(resource.RLIMIT_AS, (1024**3, unlimited))
+        with patch.object(resource, "getrlimit", return_value=(512*1024**2, unlimited)), \
+                patch.object(resource, "setrlimit") as limit:
+            _limit_memory()
+            limit.assert_not_called()
+
+    def test_multi_bit_conditions(self):
+        prefix = "OPENQASM 3.0; bit[2] c; c[0] = measure $0; c[1] = measure $1;\n"
+        for n in (1, 2):
+            src = prefix + f"if (c == {n}) {{ x $2; }}"
+            report = check_physical(src, TARGET)
+            self.assertEqual(report["status"], 3)
+            self.assertTrue(any(f["line"] == 2 and "multi-bit" in f["message"]
+                                for f in report["findings"]))
+            self.assertEqual(check_physical(src + " rzz(-pi/4) $1, $2;", TARGET)["status"], 1)
+        prefix = "OPENQASM 3.0; qubit[2] q; bit[2] c; bit[2] d; c = measure q;\n"
+        for stmt in ("if (c == 2) { x q[0]; }", "if (c == 1) { x q[0]; }", "d = c;"):
+            with self.assertRaisesRegex(l.Error, "line 2: expected a one-bit comparison"):
+                read((prefix + stmt).encode(), "qasm")
 
     def test_qpy_registers_and_header(self):
         from qiskit import qpy
@@ -428,6 +529,24 @@ class Targets(unittest.TestCase):
 
 
 class Backend(unittest.TestCase):
+    def test_long_feedback_qir(self):
+        from llvqm.qir import render
+        ir = feedback_chain(1000)
+        self.assertEqual(l.kernel(parse(render(ir)))["blocks"], ir["blocks"])
+
+    def test_result_expansion_charges_copied_operations(self):
+        from llvqm.qir import _ResultRead, _resolve_results
+        from unittest.mock import patch
+        shared = block([op("x", 0)] * 10 + [_ResultRead(1)], [10])
+        arm = block([op("measure", 1, slot=1)], test=-2)
+        start = block([op("measure", 0), _ResultRead(0)], test=1, one=1, zero=2)
+        nodes = [shared, arm, arm, start]
+        with patch("llvqm.qir.RESULT_EXPANSION_LIMIT", 25):
+            with self.assertRaisesRegex(l.Error, "expansion limit"):
+                _resolve_results(nodes, rename=True)
+        graph = _resolve_results(nodes, rename=True)
+        self.assertEqual({b["output"][0] for b in graph if b["test"] == -1}, {1, 2})
+
     @staticmethod
     def result_qir(body):
         return """define i64 @main() #0 {

@@ -1,15 +1,29 @@
 """Exercise the Linux assessment on the CI build or the retained v0.1.0 archive."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+import io
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from decision import RELEASES, ROOT, agent_review, package, read
+import linux_decision
 from linux_decision import (EVIDENCE, REFERENCE, REVIEW, SOURCE, check_logs, decide, linux)
 
 
 class PublishedEvidence(unittest.TestCase):
+    def test_command_selects_original_records(self):
+        stem = "v0.1.0-linux-x86_64"
+        args = ["linux_decision.py", "llvqm-0.1.0-linux-x86_64.tar.gz", "llvqm-0.1.0.tar.gz"]
+        with patch("sys.argv", args), redirect_stdout(io.StringIO()), patch.object(
+                linux_decision, "decide", return_value={"verdict": "pass"}) as assess:
+            self.assertEqual(linux_decision.main(), 0)
+        assess.assert_called_once_with(
+            read(RELEASES/(stem + "-candidate.json")), read(RELEASES/"v0.1.0-candidate.json"),
+            Path(args[1]), Path(args[2]), RELEASES/stem, RELEASES/(stem + "-review.json"), version="0.1.0")
+
     def test_original_record_and_transcripts(self):
         name = "v0.1.0-linux-x86_64"
         original = read(RELEASES/(name+"-candidate.json"))
@@ -69,6 +83,18 @@ class LinuxAssessment(unittest.TestCase):
             stale = decide(self.ref, self.source_ref, self.archive, self.source)
             self.assertEqual(stale["verdict"], "hold")
             self.assertNotIn("review", stale)
+
+    def test_layout_bound_to_version(self):
+        altered = dict(self.candidate, layout="external" if package.VERSION != "0.1.0" else "embedded")
+        result = decide(altered, self.identity, self.archive, self.source, self.folder)
+        self.assertEqual(result["gates"]["identity"], "unverified")
+        self.assertNotIn("review", result)
+
+    def test_size_limits(self):
+        for bound in ("MAX_MEMBER", "MAX_TOTAL"):
+            with self.subTest(bound=bound), patch.object(linux, bound, 1):
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    linux.inspect(self.archive, self.source, self.candidate["commit"])
 
     def test_source_and_bundle_are_separate(self):
         result = decide(self.candidate, self.identity, self.archive, self.source, self.folder,
