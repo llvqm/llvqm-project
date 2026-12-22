@@ -1,12 +1,215 @@
 {
   "target": "nvidia",
   "llvqm": "0.1.1",
-  "system": "Darwin",
-  "machine": "arm64",
+  "system": "Linux",
+  "machine": "x86_64",
   "tolerance": 1e-10,
   "shots": 1024,
-  "cases": [],
-  "compiler": "nvq++ Version  (https://github.com/NVIDIA/cuda-quantum 1750574c92c613ff76c52fdbaa9289d864a3d640)",
-  "status": "unavailable",
-  "reason": "nvq++ does not list nvidia on this host"
+  "cases": [
+    {
+      "name": "basis-00",
+      "maximumError": 0.0,
+      "samples": {
+        "00": 1024
+      },
+      "public": {
+        "00": "00"
+      },
+      "sourceSHA256": "cccb862f54b252f26b9fc1fae93d9c3d1b45dbf741cbb0e9fc0ad38341bb60e0"
+    },
+    {
+      "name": "basis-10",
+      "maximumError": 0.0,
+      "samples": {
+        "10": 1024
+      },
+      "public": {
+        "10": "10"
+      },
+      "sourceSHA256": "2181aee31cce32fbd383c9c2fc66d14473e36845838e2c142f0326d6e66caf9d"
+    },
+    {
+      "name": "basis-01",
+      "maximumError": 0.0,
+      "samples": {
+        "01": 1024
+      },
+      "public": {
+        "01": "01"
+      },
+      "sourceSHA256": "b404fcccba9fc2c774ea46d03fecf345eeae39c0611c259f17b991021afd48c0"
+    },
+    {
+      "name": "basis-11",
+      "maximumError": 0.0,
+      "samples": {
+        "11": 1024
+      },
+      "public": {
+        "11": "11"
+      },
+      "sourceSHA256": "ff4ae68a5a7c59b4b07b0a73aa346d57116be44708a3173754375268303caf85"
+    },
+    {
+      "name": "reversed",
+      "maximumError": 0.0,
+      "samples": {
+        "10": 1024
+      },
+      "public": {
+        "10": "01"
+      },
+      "sourceSHA256": "15549a5c576fe3c0f54b95ad9777966b7ddce45c4c0bc455d22772df3ebd2fe6"
+    },
+    {
+      "name": "cx-0-1",
+      "maximumError": 0.0,
+      "samples": {
+        "11": 1024
+      },
+      "public": {
+        "11": "11"
+      },
+      "sourceSHA256": "2d5e1cf4ed7d4eef7552e99bc16721cff2423fec87d4c324232bfb9d58941c2e"
+    },
+    {
+      "name": "cx-1-0",
+      "maximumError": 0.0,
+      "samples": {
+        "10": 1024
+      },
+      "public": {
+        "10": "10"
+      },
+      "sourceSHA256": "cb8d537c5ba50e57c697766072f66f192493020197b9e41bdeb7ea45730d50a7"
+    },
+    {
+      "name": "qft",
+      "maximumError": 1.1516640789849256e-16,
+      "samples": {
+        "00": 258,
+        "10": 253,
+        "01": 258,
+        "11": 255
+      },
+      "public": {
+        "00": "00",
+        "10": "10",
+        "01": "01",
+        "11": "11"
+      },
+      "sourceSHA256": "785a666243c7a821b11c196b830848f8a31853eb4c9b6f083e9043bb0be71abb"
+    },
+    {
+      "name": "wrong-sign",
+      "maximumError": 1.1516640789849256e-16,
+      "samples": {
+        "00": 230,
+        "10": 245,
+        "01": 274,
+        "11": 275
+      },
+      "public": {
+        "00": "00",
+        "10": "10",
+        "01": "01",
+        "11": "11"
+      },
+      "rejectedAsPositiveQFT": true,
+      "sourceSHA256": "9c9af54c1dbb4a040c0e5a80df6d1d07ac0c740233f738856316abfcfc7dc42f"
+    },
+    {
+      "name": "missing-swap",
+      "maximumError": 1.1516640789849256e-16,
+      "samples": {
+        "00": 240,
+        "10": 262,
+        "01": 255,
+        "11": 267
+      },
+      "public": {
+        "00": "00",
+        "10": "10",
+        "01": "01",
+        "11": "11"
+      },
+      "rejectedAsPositiveQFT": true,
+      "sourceSHA256": "ebaf181c1c29ca9ce8dd4e201f3d948fe1fb8705c30ed63481f405d28325e6aa"
+    },
+    {
+      "name": "phase-1",
+      "maximumError": 1.5700924586837752e-16,
+      "samples": {
+        "1": 1024
+      },
+      "public": {
+        "1": "1"
+      },
+      "sourceSHA256": "dad55b4e2c1f1f1eae4d19f535c967089f841c9579e54cfa9f58b8b87acc99d8"
+    },
+    {
+      "name": "phase-4",
+      "maximumError": 8.881784197001252e-16,
+      "samples": {
+        "1000": 1024
+      },
+      "public": {
+        "1000": "1000"
+      },
+      "sourceSHA256": "b8a0b0725fb92469e359d51cd5f6b0a1c06ce82517e6f209848e006b4cffae7c"
+    },
+    {
+      "name": "phase-8",
+      "maximumError": 1.7763568394002505e-15,
+      "samples": {
+        "10000000": 1024
+      },
+      "public": {
+        "10000000": "10000000"
+      },
+      "sourceSHA256": "ea3efcffd18a9d9924b6643232186b798dc87a10a1704db1da9a1a9461af262f"
+    },
+    {
+      "name": "controlled-4",
+      "maximumError": 7.850462293418876e-16,
+      "samples": {
+        "10000": 1024
+      },
+      "public": {
+        "10000": "1"
+      },
+      "sourceSHA256": "35da4f22ca80bbc915523a5b1c25e3c1bf88c393a713d6ca7d6658483143c2d4"
+    },
+    {
+      "name": "vocabulary",
+      "maximumError": 5.881301029635769e-16,
+      "samples": {
+        "000": 19,
+        "111": 35,
+        "100": 105,
+        "001": 17,
+        "110": 370,
+        "010": 347,
+        "101": 102,
+        "011": 29
+      },
+      "public": {
+        "000": "-",
+        "001": "-",
+        "010": "-",
+        "011": "-",
+        "100": "-",
+        "101": "-",
+        "110": "-",
+        "111": "-"
+      },
+      "sourceSHA256": "f7fe4517507ec58fc88f96f251c669d7a2d60e1c5369c3d12d11a1e31192720f"
+    }
+  ],
+  "compiler": "nvq++ Version 0.17.0 (https://github.com/NVIDIA/cuda-quantum )",
+  "precision": "fp64",
+  "gpu": true,
+  "coherentSHA256": "8050631d2ab15573f7eb82c810f47b0e6b6bf0d113830f83cf7a3f06c1233e47",
+  "externalControlError": 5.551115123125783e-16,
+  "status": "passed"
 }

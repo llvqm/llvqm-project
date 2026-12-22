@@ -117,15 +117,26 @@ Exit 0 denotes a pass, 1 a failed check or execution, and 3 an unavailable
 compiler or target. A missing target leaves the case list empty. No
 simulator is required by the ordinary test suite.
 
-The recorded runs used the Darwin arm64 SDK 0.17.0, compiler revision
-`1750574c92c613ff76c52fdbaa9289d864a3d640`. The JSON records include
-the SHA-256 of each compiled LLVQM source and the observed counts when
-available. Sample counts can vary between runs.
+## Recorded simulator runs
+
+Both runs used the [CUDA-Q 0.17.0 C++ SDK](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0)
+for CUDA 13 on Ubuntu 26.04.1 x86_64 with CUDA 13.5 and driver 620.70.10.
+The NVIDIA run used one A100 80GB PCIe. The external caller checked
+`state.get_precision()` and `state.is_on_gpu()` for each target.
+
+For [issue #112](https://github.com/llvqm/llvqm-project/issues/112), the
+[LLVQM source tree at 50b69b7](https://github.com/llvqm/llvqm-project/tree/50b69b7756a7d4f3ae642f5f26bcb4bf1db04ed6)
+generated the C++ and expected amplitudes on macOS arm64. A portable
+version of the runner read these inputs on Linux, compiled each translation
+unit with `nvq++` and ran the same numerical and readout checks there.
+The SHA-256 hashes of all 15 generated cases and the coherent kernel match
+the [earlier CPU record](https://github.com/llvqm/llvqm-project/blob/50b69b7756a7d4f3ae642f5f26bcb4bf1db04ed6/docs/cudaq/qpp-cpu.json).
+Sample counts can vary between runs.
 
 | Target and record | Precision | Absolute amplitude tolerance | Outcome |
 | --- | --- | --- | --- |
 | [qpp-cpu](cudaq/qpp-cpu.json) | FP64 verified | 10⁻¹⁰ | All 15 cases and external control passed. Maximum error 1.89 × 10⁻¹⁵. |
-| [nvidia](cudaq/nvidia.json) | FP64 requested | 10⁻¹⁰ | Unavailable on this host. No GPU case ran. |
+| [nvidia](cudaq/nvidia.json) | FP64 verified | 10⁻¹⁰ | All 15 cases and external control passed. Maximum error 1.78 × 10⁻¹⁵. |
 
 The checks compare ordered complex amplitudes without adjusting any
 phase. Each sampled circuit uses 1024 shots. Deterministic outcomes must
@@ -142,6 +153,8 @@ with each frequency strictly within 0.125 of 0.25.
 | Controlled C₄ on a plus control, measured in the X basis | Full key `10000` and public key `1`. The separate coherent caller must also end at index 1. |
 | All 29 source gates in one three-wire circuit | Match every amplitude of the original flow in the Lean executor. The raw samples have empty public output. |
 
-A successful CPU run leaves the GPU portion of
-[issue #112](https://github.com/llvqm/llvqm-project/issues/112) open until a
-supported NVIDIA host passes the same checks.
+Both targets rejected the wrong-sign and missing-SWAP circuits as the
+positive QFT. For controlled C₄, all 1024 shots produced `10000` with
+public result `1` on each target. The maximum amplitude error of the
+separate external control test was 6.66 × 10⁻¹⁶ on CPU and 5.55 × 10⁻¹⁶
+on GPU.
