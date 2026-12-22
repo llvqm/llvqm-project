@@ -268,6 +268,49 @@ class Batch(unittest.TestCase):
                 self.assertEqual(row["verdict"], "unverified")
                 self.assertNotIn("allocation", row)
 
+    def test_forte_rejection_uses_input_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"tof.llq"
+            source.write_text("""llq 1
+
+def tof : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  let c ← qubit
+  applyGate .ccx [a, b, c]
+  let x ← measure c
+  gate .h a
+  let y ← measure a
+  return (x, y)
+
+#run tof
+""")
+            ir = flow(2, [block([op("x", 0), op("x", 0), op("measure", 0),
+                                 op("h", 1), op("measure", 1, slot=1)], [0, 1])], 2)
+            for case, instruction, line in [(source, 2, 9), (ir, 3, None)]:
+                with self.subTest(instruction=instruction):
+                    result = llvqm.build(case, targets="forte", output_dir=tmp, budget=6)
+                    device = result["devices"]["forte"]
+                    diag, = device["diagnostics"]
+                    self.assertEqual(diag["code"], "mid-measure")
+                    self.assertEqual((diag["block"], diag["instruction"], diag.get("line")),
+                                     (0, instruction, line))
+                    self.assertEqual([row["diagnostic"] for row in device["search"]["candidates"]],
+                                     [diag]*6)
+
+    def test_fused_gate_rejection_has_no_spurious_input_link(self):
+        from llvqm.native import lower
+        from llvqm.routing import RouteError
+        from llvqm.search import diagnostic
+
+        rz = op("rz", 1, angles=["pi/3"])
+        ir = flow(2, [block([op("measure", 0), rz, rz, op("measure", 1, slot=1)], [0, 1])], 2)
+        with self.assertRaises(RouteError) as caught:
+            lower(ir, "forte", passes=["merge-rz"], lines={(0, 1): 7, (0, 2): 8})
+        diag = diagnostic(caught.exception, "route")
+        self.assertIn("expanded block 0, instruction 1", diag["message"])
+        self.assertTrue({"block", "instruction", "line"}.isdisjoint(diag))
+
     def test_rejected_proposal_diagnostics(self):
         from llvqm.native import require_checked
         from llvqm.core import Error

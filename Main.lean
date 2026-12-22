@@ -125,6 +125,17 @@ private def kernel (input : String) : LLVQM.Result String := do
     let some revision := r.revision | throw "missing revision"
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (← Placement.place p device revision labels capacity r.entries)).compress
+  | "expandOrigins" =>
+    -- Reuse exactly the gate expansion used for the routing preview.
+    let c := p.flow
+    let model : LLVQM.IR.Program := { (← c.coefficients.model) with params := c.params }
+    let env ← LLVQM.IR.environment model r.bindings
+    let origins ← c.blocks.mapM fun b => do
+      let rows ← b.ops.zipIdx.mapM fun (op, j) => do
+        let chunk ← LLVQM.OpenQASM.realize c.qubits env c.params op false
+        pure (List.replicate chunk.length j)
+      pure rows.flatten
+    return (toJson origins).compress
   | "erased" =>
     let positions ← p.flow.blocks.mapM fun b =>
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
