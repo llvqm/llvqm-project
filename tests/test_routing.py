@@ -2,7 +2,7 @@ import unittest
 
 from llvqm.core import ROOT, Error, block, flow, instruction as op, kernel, load, run
 from llvqm.profiles import UnknownCapability, profile
-from llvqm.routing import RouteError, check_control, graph, propose, route, schedule
+from llvqm.routing import RouteError, check_control, control_graph, graph, propose, route, schedule
 
 LINE = dict(device="test-line", revision="1", qubits=3,
             coupling=[[0, 1], [1, 0], [1, 2], [2, 1]])
@@ -86,6 +86,17 @@ class Routing(unittest.TestCase):
         self.assertEqual([b["slot"] for b in view if "slot" in b], list(reversed(range(17))))
 
     def test_retest_after_join_keeps_measurements_unconditional(self):
+        def trace(nodes, outcomes):
+            index = len(nodes)-1
+            path = []
+            while True:
+                node = nodes[index]
+                path.append(node.get("block", index))
+                slot = node["test"]
+                if slot == -1:
+                    return path
+                index = node["one" if slot == -2 or outcomes[slot] else "zero"]
+
         for rounds in (2, 17):
             blocks = [block([op("measure", 1, slot=rounds)], [rounds])]
             for gate in ("z", "x"):
@@ -96,6 +107,10 @@ class Routing(unittest.TestCase):
                     blocks.append(block(ops, test=slot, one=join+1, zero=join))
             ir = flow(2, blocks, 1)
             view = check_control(ir, profile("kingston"))
+            graph = control_graph(ir)
+            for pair in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                bits = pair * rounds
+                self.assertEqual(trace(graph, bits), trace(blocks, bits))
             self.assertEqual(len(view), 4*rounds+1)
             self.assertEqual(view[-1], dict(block=0))
             for k in range(2*rounds):

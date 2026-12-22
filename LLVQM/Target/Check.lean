@@ -30,7 +30,9 @@ inductive View where
   | h2 (image : H2.Image)
 
 def project (p : Program) : Phase.Family → Result View
-  | .kingston => .ok .kingston
+  | .kingston => do
+    let _ ← Routing.structuredFlow p.flow
+    return .kingston
   | .forte => do return .forte (← Forte.terminal p)
   | .h2 => do return .h2 (← H2.pack p)
 

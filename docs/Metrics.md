@@ -67,9 +67,19 @@ covers the same successful reconstruction. The [routing proof](../proofs/LLVQMPr
 compares the physical state to the embedded logical state after each
 operation, updates the embedding for each inserted exchange and checks
 its restoration before a join. The final list of paths agrees in order,
-public bits and probability for arbitrary logical inputs. The device cases
-include specialization of known tests, Forte's implicit readout and
-H2's result allocation. The proof audit replays project theorems and checks their statements and dependencies.
+public bits and probability for arbitrary logical inputs.
+
+For Kingston, the kernel checks a certificate for the shared branch graph.
+Each entry associates a block and its known measurement results with a
+graph node. At a join, the builder drops path-specific assumptions.
+[Routing.structured_preserves](../proofs/LLVQMProofs/Routing.lean) shows
+that executing the accepted graph from its entry gives the original
+ordered paths for every input state and step bound. This covers the
+compact graph consumed by the scheduler. Python's formatting of the graph
+as OpenQASM is checked separately by readback.
+
+The other device cases cover Forte's implicit readout and H2's result
+allocation. The proof audit replays project theorems and checks their statements and dependencies.
 Python separately checks the pinned constraints, replay of the proposed
 optimization and [the staged file](Artifacts.md).
 

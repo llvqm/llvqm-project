@@ -160,21 +160,46 @@ structure Node where
   zero : Nat := 0
   deriving Inhabited, BEq, Hashable, ToJson
 
+abbrev Live := Nat → (Nat × Bool) → Bool
+abbrev Memo := Std.HashMap (Nat × Facts) Nat
+
+/-- Check the builder's memo as a certificate. Each lookup connects a
+    source block under known facts to the actual index in the emitted graph.
+    A destination may forget facts, but cannot introduce assumptions. -/
+def nodeValid (c : Flow) (ns : Array Node) (memo : Memo) (live : Live)
+    (entry : (Nat × Facts) × Nat) : Bool :=
+  let ((i, f), j) := entry
+  let b := c.blocks[i]?.getD {}
+  let u := ns[j]?.getD default
+  let link := fun (target index : Nat) (facts : Facts) =>
+    memo[(target, facts.filter (live target))]? == some index
+  let keep := remaining f b.ops
+  decide (j < ns.size) && u.block == i &&
+    (if b.test == -1 then u.test == -1 else
+      match decideBranch f b with
+      | some k => u.test == -2 && link k u.one keep && u.zero == u.one
+      | none => u.test == b.test &&
+        link b.one u.one ((b.test.toNat, true) :: keep) &&
+        link b.zero u.zero ((b.test.toNat, false) :: keep))
+
+def validView (c : Flow) (ns : Array Node) (memo : Memo) (live : Live) : Bool :=
+  memo[(c.blocks.size-1, ([] : Facts))]? == some (ns.size-1) &&
+    memo.toList.all (nodeValid c ns memo live)
+
 private structure Builder where
   nodes : Array Node := #[]
   shared : Std.HashMap Node Nat := {}
-  memo : Std.HashMap (Nat × Facts) Nat := {}
+  memo : Memo := {}
   left : Nat := 100000
 
 /-- Forget path-specific facts at a join before looking up the suffix.
     Retaining an earlier result past its join could put a later unconditional
     measurement inside both arms. Re-tests in the same arm still specialize. -/
-private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) (joins : Std.HashSet Nat) :
+private def buildView (c : Flow) (live : Live) :
     Nat → Nat → Facts → StateT Builder Result Nat
   | 0, _, _ => throw "incomplete structured branch view"
   | fuel+1, i, incoming => do
-    let known := if joins.contains i then [] else
-      incoming.filter fun f => lastUse.getD f.1 c.blocks.size ≤ i
+    let known := incoming.filter (live i)
     if let some j := (← get).memo[(i, known)]? then return j
     if (← get).left == 0 then throw "structured branch view exceeds 100000 block visits"
     modify fun st => { st with left := st.left - 1 }
@@ -183,11 +208,11 @@ private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) (joins : Std.Ha
     let node : Node ← if b.test == -1 then pure { block := i } else do
       match decideBranch known b with
       | some j =>
-        let tail ← buildView c lastUse joins fuel j facts
+        let tail ← buildView c live fuel j facts
         pure { block := i, test := -2, one := tail, zero := tail }
       | none =>
-        let one ← buildView c lastUse joins fuel b.one ((b.test.toNat, true) :: facts)
-        let no ← buildView c lastUse joins fuel b.zero ((b.test.toNat, false) :: facts)
+        let one ← buildView c live fuel b.one ((b.test.toNat, true) :: facts)
+        let no ← buildView c live fuel b.zero ((b.test.toNat, false) :: facts)
         pure { block := i, test := b.test, one, zero := no }
     let st ← get
     let j := st.shared.getD node st.nodes.size
@@ -197,7 +222,7 @@ private def buildView (c : Flow) (lastUse : Std.HashMap Nat Nat) (joins : Std.Ha
     set { st with memo := st.memo.insert (i, known) j }
     return j
 
-def structured (p : Checked) : Result (Array Node) := do
+def proposeView (p : Checked) : Result (Array Node × Memo × Live) := do
   let n := p.flow.blocks.size
   let mut lastUse : Std.HashMap Nat Nat := {}
   let mut seen : Std.HashSet Nat := {}
@@ -211,7 +236,16 @@ def structured (p : Checked) : Result (Array Node) := do
       for target in (if b.test == -2 || b.one == b.zero then [b.one] else [b.one, b.zero]) do
         if seen.contains target then joins := joins.insert target
         seen := seen.insert target
-  let (_, st) ← buildView p.flow lastUse joins n (n-1) [] |>.run {}
-  return st.nodes
+  let live : Live := fun i f => !joins.contains i && lastUse.getD f.1 n ≤ i
+  let (_, st) ← buildView p.flow live n (n-1) [] |>.run {}
+  return (st.nodes, st.memo, live)
+
+def structured (p : Checked) : Result (Array Node) := do
+  let (ns, memo, live) ← proposeView p
+  unless validView p.flow ns memo live do throw "invalid structured branch certificate"
+  return ns
+
+def structuredFlow (c : Flow) : Result (Array Node) := do
+  structured (← c.validate)
 
 end LLVQM.Routing

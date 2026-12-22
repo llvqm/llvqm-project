@@ -51,6 +51,7 @@
   ["LLVQM.Routing.lower_sound", "0a77089445a1345c7ffe2b3abf799dfbe996be0a978e8df42386aa1e496eb5a4"],
   ["LLVQM.Routing.successful", "5155c67fbda3cc2bf9fb9261cca865af454450c2fc4c12d4f75fe3d9acf1d0c0"],
   ["LLVQM.Routing.specialize_preserves", "6658ef511c68d2a27d1910815d09f085f311b36d3049d9965fe9aa20dec66862"],
+  ["LLVQM.Routing.structured_preserves", "26d2bc0004ae8654d93ef491e63310c3fb2d5c033e465e57687b465578bafa44"],
   ["LLVQM.Routing.preserves_walk", "1895608186605c513f741df60fbc3db0216e4374ad3f7401152b5218397d5212"],
   ["LLVQM.Target.Exact.equal_sound", "59a947a7fdee2cd0d552d8f074bf6e011e8f47cfdfcde23d098fc852fcd72135"],
   ["LLVQM.Target.Exact.Pair.same_sound", "1e3915bb8ab6cd68a40023a889c4105b0a0cdba2a601cfc8dbe9a84e52647e41"],

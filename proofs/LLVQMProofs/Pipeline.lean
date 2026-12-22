@@ -14,9 +14,10 @@ open IR LLVQM.Dynamic
 
 def Published (p : Program) : Phase.Family → View → Prop
   | .kingston, .kingston =>
-    ∀ (θ : String → ℝ) (fuel i : ℕ) (path : Path p.flow.qubits),
-      Routing.executeTree p.flow θ (Routing.specialize p.flow fuel i []) path =
-        walk p.flow θ fuel i path
+    ∃ ns, Routing.structuredFlow p.flow = .ok ns ∧
+      ∀ (θ : String → ℝ) (fuel : ℕ) (path : Path p.flow.qubits),
+        Routing.executeNodes p.flow ns θ fuel (ns.size-1) path =
+          walk p.flow θ fuel (p.flow.blocks.size-1) path
   | .forte, .forte t =>
     Forte.straight p.flow ∧ t.pulses ++ t.measurements = Forte.sequence p.flow ∧
     (t.measurements.map Op.wires).Nodup ∧ (t.measurements.map Op.slot).Nodup ∧
@@ -46,9 +47,9 @@ theorem project_sound {p : Program} {f : Phase.Family} {v : View}
     (ok : project p f = .ok v) : Published p f v := by
   cases f with
   | kingston =>
-    cases ok
-    intro θ fuel i path
-    exact Routing.specialize_preserves _ _ _ _ _ _ (by simp [Routing.Agrees])
+    obtain ⟨ns, h, e⟩ := Exact.bind_ok ok
+    cases e
+    exact ⟨ns, h, Routing.structured_preserves h⟩
   | forte =>
     obtain ⟨t,h,r⟩ := Exact.bind_ok ok
     cases r
@@ -130,7 +131,8 @@ theorem program_sound {c : Native.Candidate} {v : View} {f : Phase.Family} (q : 
   dsimp only
   cases f with
   | kingston =>
-    cases ok
+    obtain ⟨_, _, e⟩ := Exact.bind_ok ok
+    cases e
     refine ⟨rfl, fun fuel i path => ?_⟩
     exact (Native.readWalk_standard (family := .kingston) (by decide)
       (Native.dataFlow c.native.program) rfl fuel i path).symm.trans (emitted _ _ _)

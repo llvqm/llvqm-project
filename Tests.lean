@@ -275,6 +275,12 @@ def main : IO Unit := do
   let bound ← IO.ofExcept (runTyped (projected >>= fun v => pure v[2]) draw)
   requireTest (direct == #v[false,true,true,false] && bound == direct[2]) "bound readout layout"
   let (feedback, sites) ← IO.ofExcept (compileWithSites adaptive)
+  let (nodes, memo, live) ← IO.ofExcept (Routing.proposeView feedback)
+  requireTest (Routing.validView feedback.flow nodes memo live) "structured view certificate"
+  let entry := nodes.size - 1
+  let forged := nodes.set! entry { nodes[entry]! with one := nodes.size }
+  requireTest (!Routing.validView feedback.flow forged memo live) "invalid branch destination"
+  requireTest (!Routing.validView feedback.flow nodes {} live) "missing branch certificate"
   requireTest (sites.size == feedback.flow.blocks.size) "source map block count"
   for b in feedback.flow.blocks, rows in sites do
     requireTest (rows.length == b.ops.length && rows.all (fun row => row.2.1 > 0 && row.2.2 > 0))

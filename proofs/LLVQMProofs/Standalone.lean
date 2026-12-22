@@ -86,7 +86,8 @@ theorem view_sound {r : Check.Output} {f : Phase.Family}
   change c.native.program.ancilla = none at aux
   cases f with
   | kingston =>
-    cases ok
+    obtain ⟨_, _, e⟩ := Exact.bind_ok ok
+    cases e
     refine ⟨rfl,aux,rfl,fun fuel i p => ?_⟩
     simp only [Check.executeProgram,Check.Output.program,Native.dataFlow_none aux]
     exact (Native.readWalk_standard (family:=.kingston) (by decide) _ rfl _ _ _).symm
