@@ -121,10 +121,20 @@ def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
     """Rebuild the selected proposal before publication and again during verification."""
     plan = winner["plan"]
     optimized, history = trace(ir, plan["passes"])
+    prefix = 0
+    if global_phase == "projective" and "residualScalar" not in winner:
+        # Older builds either kept every gate or removed a scalar suffix
+        # after a preparation of X gates and barriers, each expanding 1:1.
+        # This length is only a hint. Lean reconstructs every retained
+        # instruction and independently checks all omitted operations.
+        if winner["equivalence"]["residual"]["zeta8Exponent"] == 0:
+            prefix = len(optimized["blocks"][0]["ops"])
+        else:
+            prefix = sum(op["name"] != "measure" for op in candidate["expanded"]["blocks"][0]["ops"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
                     optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False),
-                    lookahead=plan.get("lookahead", False))
+                    lookahead=plan.get("lookahead", False), projective_prefix=prefix)
     rebuilt["trace"] = history
     compare(rebuilt, candidate)
     compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])

@@ -253,6 +253,30 @@ def single : Circuit Bool := do
             candidate = result["devices"]["forte"]["transformation"]
             self.assertEqual(candidate["equivalence"]["residual"]["zeta8Exponent"], 4)
             self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+            # Recheck a saved scalar suffix with a retained preparation.
+            del result["devices"]["forte"]["search"]["candidates"][0]["residualScalar"]
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
+    def test_replay_before_projective_subwords(self):
+        from llvqm.native import lower
+        gates = [op("h", 0)] + [op("z", 0), op("x", 0)]*2
+        ir = flow(1, [block(gates+[op("measure", 0)], [0])], 1)
+
+        def keep_original(*args, **kwargs):
+            return lower(*args, **dict(kwargs, projective_prefix=len(gates)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("llvqm.search.lower", keep_original), patch("llvqm.build.lower", keep_original):
+                old = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp,
+                                  global_phase="projective")
+            device = old["devices"]["forte"]
+            row = device["search"]["candidates"][0]
+            self.assertEqual(row["equivalence"]["residual"]["zeta8Exponent"], 0)
+            del row["residualScalar"]
+            self.assertEqual(llvqm.recheck_build(old)["rechecked"], 1)
+            device["transformation"]["expanded"]["blocks"][0]["ops"].pop(1)
+            with self.assertRaises(llvqm.Error):
+                llvqm.recheck_build(old)
 
     def test_projective_scope(self):
         from llvqm.native import lower

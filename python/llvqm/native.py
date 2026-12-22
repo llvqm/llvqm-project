@@ -171,7 +171,7 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact",
-          phase_spare=False, lookahead=False):
+          phase_spare=False, lookahead=False, projective_prefix=0):
     theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
@@ -182,7 +182,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         # decoder used by the reconstructed pipeline, even for an empty pass list.
         optimized = kernel(ir, "opt", passes=passes)
     if global_phase == "projective":
-        preview = kernel(optimized, "projectivePreview", bindings=bindings)
+        preview = kernel(optimized, "projectivePreview", bindings=bindings, projectivePrefix=projective_prefix)
         expanded = preview["expanded"]
         action = "projectivePipeline"
     else:
@@ -199,7 +199,8 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     try:
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
-                        hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare)
+                        hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare,
+                        projectivePrefix=projective_prefix)
     except Error as exc:
         if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc

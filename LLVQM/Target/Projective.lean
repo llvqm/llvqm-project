@@ -62,8 +62,12 @@ def shortenAux (n : Nat) : Nat → List Op → List Op × Nat
       let r := shortenAux n fuel xs
       (x :: r.1,r.2)
 
-def shorten (n : Nat) (body : List Op) : List Op × Nat :=
-  shortenAux n body.length body
+/-- During replay a proposal can keep a longer prefix, including the
+    whole original body. All removed words still require exact certificates. -/
+def shorten (n : Nat) (body : List Op) (keep : Nat := 0) : List Op × Nat :=
+  let tail := body.drop keep
+  let r := shortenAux n tail.length tail
+  (body.take keep ++ r.1, r.2)
 
 structure Reduction where
   source : Slice
@@ -74,17 +78,17 @@ structure Reduction where
 def replaceBody (g : Flow) (s : Slice) (xs : List Op) : Flow :=
   {g with blocks := #[{s with body := xs}.block]}
 
-def reduce (p : Checked) : Result Reduction := do
+def reduce (p : Checked) (keep : Nat := 0) : Result Reduction := do
   let s ← eligible p.flow
-  let r := shorten p.flow.qubits s.body
+  let r := shorten p.flow.qubits s.body keep
   let q ← (replaceBody p.flow s r.1).validate
   return ⟨s,r.1,r.2,q⟩
 
 /-- Internal routing preview. The final checker always reconstructs the
     reduction and the scalar from the original, exact checked input. -/
-def preview (p : Checked) (bindings : IR.Bindings) : Result Lean.Json := do
+def preview (p : Checked) (bindings : IR.Bindings) (keep : Nat := 0) : Result Lean.Json := do
   Check.checkSource p bindings
-  let r ← reduce p
+  let r ← reduce p keep
   let e ← OpenQASM.kingston r.reduced bindings false
   return Lean.Json.mkObj [("mode", Lean.toJson "projective"),
     ("zeta8Exponent", Lean.toJson r.exponent),

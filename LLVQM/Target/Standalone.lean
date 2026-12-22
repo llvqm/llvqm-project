@@ -36,12 +36,12 @@ structure Output where
 
 def Output.angle (o : Output) := nativeAngle o.result.candidate.native
 
-def rebuild (p : Checked) (s : Check.Proposal) : Result Output := do
+def rebuild (p : Checked) (s : Check.Proposal) (keep : Nat := 0) : Result Output := do
   let f ← Phase.family s.device
   Check.checkSource p s.bindings
   let _ ← eligible p.flow
   let q ← p.optimize s.passes
-  let r ← reduce q
+  let r ← reduce q keep
   let expanded ← OpenQASM.kingston r.reduced s.bindings false
   let routed ← Routing.route expanded s.device s.revision s.placement s.graph s.hints
   let out ← lower (Check.backend s.alternate f) s.graph routed.program

@@ -54,6 +54,7 @@ private structure Request where
   entries : Option (List (List Nat)) := none
   initialZero : Option Bool := none
   phaseSpare : Option Bool := none
+  projectivePrefix : Option Nat := none
   graph : Option Routing.Graph := none
   alternate : Option Bool := none
   hints : Option (Array (List Routing.Hint)) := none
@@ -102,7 +103,7 @@ private def kernel (input : String) : LLVQM.Result String := do
       initialZero := r.initialZero.getD false }
     if r.action == "projectivePipeline" then
       if s.phaseSpare then throw "projective output cannot allocate a phase wire"
-      return (← Target.Projective.rebuild p s).json.compress
+      return (← Target.Projective.rebuild p s (r.projectivePrefix.getD 0)).json.compress
     return (← Target.Check.rebuild p s).json.compress
   | "route" =>
     let some labels := r.placement | throw "missing placement"
@@ -151,7 +152,7 @@ private def kernel (input : String) : LLVQM.Result String := do
     return (toJson positions).compress
   | "passes" => return (toJson p.defaultPasses).compress
   | "opt" => return (← p.optimize (r.passes.getD p.defaultPasses)).render
-  | "projectivePreview" => return (← Target.Projective.preview p r.bindings).compress
+  | "projectivePreview" => return (← Target.Projective.preview p r.bindings (r.projectivePrefix.getD 0)).compress
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render

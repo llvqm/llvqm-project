@@ -81,6 +81,9 @@ the recorded IR and checks the existing bytes, without regenerating
 the files or executing the original DSL. Use `--directory` or the
 `directory` argument if the files have moved. Rechecking a partial result
 keeps its original failure status. It does not retest rejected candidates.
+For older projective builds, replay retains the prefix kept by the
+original compiler. The kernel checks every omitted scalar word even when
+the current compiler could shorten a larger part of the circuit.
 
 | Code | Meaning |
 | --- | --- |
