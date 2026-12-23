@@ -23,7 +23,8 @@ jobs:
           elan toolchain install "$(cat lean-toolchain)"
       - name: Install Python adapters
         if: matrix.suite == 'interop' || matrix.suite == 'all'
-        run: python -m pip install --require-hashes --only-binary=:all: -r python/requirements.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r python/requirements.txt
       - name: Install native backend
         if: matrix.suite == 'native' || matrix.suite == 'all'
         run: |
