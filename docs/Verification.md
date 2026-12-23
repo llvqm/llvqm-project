@@ -144,7 +144,7 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 
 ## Continuous integration
 
-[GitHub Actions](../.github/workflows/check.yml) runs six jobs on Ubuntu 24.04 with Python 3.12. The native and combined jobs select LLVM 18 and Clang 18. The root build uses Lean 4.36.0 and has no Lake dependencies. The proof project pins mathlib separately.
+[GitHub Actions](../.github/workflows/check.yml) runs six jobs on Ubuntu 24.04 with Python 3.12. The native and combined jobs select LLVM 18 and Clang 18. The root build uses Lean 4.36.0 and has no Lake dependencies. The proof project pins mathlib separately. The Python requirement files lock every package, including transitive dependencies, with SHA-256 hashes. CI installs them with `--require-hashes --only-binary=:all:`.
 
 | Job | What must pass |
 | --- | --- |

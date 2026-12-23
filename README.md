@@ -22,6 +22,8 @@ bin/llvqm build examples/bell.llq --target all --jit --samples .25,.25 \
 bin/llvqm verify-build bell.json
 ```
 
+The requirement files lock every Python package, including transitive dependencies, with SHA-256 hashes, so pip installs them in hash-checking mode. To change a version, edit the matching `.in` file and regenerate the `.txt` file with the `pip-compile` command in its header.
+
 The Bell example returns `11` on these draws. Open `bell.html` offline to inspect each candidate, the chosen route, measurements and validation results. Keep `bell.json` next to the run directory named in it. Each invocation uses a fresh directory under `llvqm-build/`.
 
 | Profile | Accepted file | Constraint examples |

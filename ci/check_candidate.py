@@ -28,7 +28,9 @@ def assess(archive, out):
     adapters = {}
     for path in sorted((BASE/"python").glob("requirements*.txt")):
         for line in path.read_text().splitlines():
-            if not line.strip() or line.startswith("#"):
+            # A locked pin continues over indented hash options and comments.
+            line = line.split("#", 1)[0].strip().removesuffix("\\").strip()
+            if not line or line.startswith("--"):
                 continue
             package, expected = line.split("==")
             key = package.split("[", 1)[0]
