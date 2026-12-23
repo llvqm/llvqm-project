@@ -1,4 +1,4 @@
-import LLVQM
+import LLVQM.ClassicalFrontend
 import LLVQM.IR.Rules
 import LLVQM.ISA
 import LLVQM.Target
@@ -27,14 +27,20 @@ private partial def visit (mod : Name) (chain : String) (stdlib : System.FilePat
     done ← visit imp.module path stdlib done
   return done
 
-private def preflight (source file : String) : IO Unit := do
+private def preflight (source file : String) (classical := false) : IO Unit := do
   let sysroot ← findSysroot
   initSearchPath sysroot
-  let (header, _, messages) ← Parser.parseHeader (Parser.mkInputContext source file)
+  let (header, state, messages) ← Parser.parseHeader (Parser.mkInputContext source file)
   if messages.hasErrors then throw (IO.userError s!"{file}: invalid import header")
   let mut done : NameSet := {}
   for imp in Lean.Elab.headerToImports header do
     done ← visit imp.module file (← getLibDir sysroot) done
+
+  if classical then
+    -- Retain the parsed imports, including multiline comments. No source
+    -- command is executed by the unrestricted outer Lean frontend.
+    let imports := String.Pos.Raw.extract source 0 state.pos
+    IO.println s!"{imports}\n#llc_file {repr source}"
 
 private structure Request where
   action : String
@@ -87,6 +93,7 @@ private def kernel (input : String) : LLVQM.Result String := do
   let p ← r.flow.validate
   match r.action with
   | "check" => return p.render
+  | "checkClassical" => return (← LLC.checkIR p).render
   | "structure" => return (toJson (← Routing.structured p)).compress
   | "native" | "pipeline" | "projectivePipeline" =>
     let some placement := r.placement | throw "missing placement"
@@ -176,6 +183,9 @@ def main (args : List String) : IO UInt32 := do
     match args with
     | ["--check-imports", file] =>
       preflight (← (← IO.getStdin).readToEnd) file
+      return 0
+    | ["--prepare-llc", file] =>
+      preflight (← (← IO.getStdin).readToEnd) file true
       return 0
     | ["--isa"] =>
       let doc ← IO.ofExcept (Json.parse (← (← IO.getStdin).readToEnd))

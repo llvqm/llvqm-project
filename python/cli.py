@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import __version__, load, run, export, trace, replay
-from llvqm.core import EXPORT_PHASE_HINT, PASSES, run_samples, run_shots
+from llvqm.core import EXPORT_PHASE_HINT, PASSES, input_format, run_samples, run_shots
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -49,9 +49,9 @@ def _path_samples(text):
     return values
 
 
-def _source(parser):
+def _source(parser, formats=FORMATS):
     parser.add_argument("input", help="source file or - for standard input")
-    parser.add_argument("--from", dest="fmt", choices=FORMATS)
+    parser.add_argument("--from", dest="fmt", choices=formats)
     parser.add_argument("--entry", help="Lean expression, optionally followed by with { ... }")
     parser.add_argument("-I", "--include", action="append", default=[], help="built Lean modules")
 
@@ -333,7 +333,7 @@ Circuit tools
   inspect       Show gate counts and depth
   opt           Optimize a circuit and optionally save a trace
   replay        Reapply a saved optimization trace
-  run           Simulate or use the local LLVM JIT
+  run           Evaluate .llc in Lean, simulate .llq or use the local LLVM JIT
   qjit          Keep a typed .llq family open for JSON requests and ORC execution
   export        Write Lean source, QIR, OpenQASM, QPY, IR or CUDA-Q C++
 
@@ -361,9 +361,10 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
     p = argparse.ArgumentParser(prog="llvqm", allow_abbrev=False, description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm " + __version__)
     commands = p.add_subparsers(dest="command", required=True)
+    inputs = {"run": ("llc",), "compile": ("llc",), "verify": ("llc", "llcir")}
     for name in ("compile", "verify", "inspect", "opt", "run", "export", "replay", "check-isa"):
         sub = commands.add_parser(name, allow_abbrev=False)
-        _source(sub)
+        _source(sub, FORMATS + inputs.get(name, ()))
         if name in ("verify", "check-isa"):
             target = sub.add_mutually_exclusive_group(required=name == "check-isa")
             target.add_argument("--isa", type=Path)
@@ -374,7 +375,7 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             sub.add_argument("--passes", type=_passes,
                              help="comma-separated passes from " + ", ".join(PASSES))
         if name in ("compile", "opt", "replay", "export"):
-            formats = FORMATS + ("cudaq",) if name == "export" else FORMATS
+            formats = FORMATS + {"export": ("cudaq",), "compile": ("llcir",)}.get(name, ())
             sub.add_argument("--to", dest="dst", choices=formats)
             if name == "export":
                 sub.add_argument("--global-phase", type=_export_phase, choices=("exact",), default="exact",
@@ -397,6 +398,17 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             sub.add_argument("--counts", action="store_true", help="group results by bitstring")
             sub.add_argument("--max-qubits", type=_natural, default=20)
     a = p.parse_args()
+    source = input_format(a.input, a.fmt)
+    if source == "llcir" and a.command != "verify":
+        p.error("LLCIR 1 stores an evaluated result. Use verify or run the .llc source")
+    if source in ("llc", "llcir"):
+        if a.command not in inputs or getattr(a, "target", None) or getattr(a, "isa", None):
+            p.error("LLC 1 supports run, compile and verify without a quantum target")
+        if getattr(a, "bind", None):
+            p.error("LLC 1 takes its arguments in #run")
+        if a.command == "run" and (a.samples is not None or a.samples_file or a.seed is not None
+                                   or a.shots is not None or a.counts or a.jit):
+            p.error("LLC 1 has no sampling or quantum JIT options")
     if a.command == "run":
         if a.samples_file and a.shots is not None:
             p.error("--samples-file cannot be combined with --shots")
@@ -424,7 +436,11 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         return 0
     if a.command == "run":
         options = dict(bindings=a.bind, seed=a.seed, jit=a.jit, max_qubits=a.max_qubits)
-        if a.samples_file:
+        if source == "llc":
+            # The checked LLCIR return block contains only false (-1) and
+            # true (-2). Lean has already evaluated the entire computation.
+            results = [dict(bits=[v == -2 for v in ir["blocks"][0]["output"]])]
+        elif a.samples_file:
             results = run_samples(ir, _sample_rows(a.samples_file, ir), bindings=a.bind,
                                   jit=a.jit, max_qubits=a.max_qubits)
         elif a.shots == 1:
@@ -454,7 +470,12 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
                 a.trace.write_text(json.dumps(history, indent=2) + "\n")
         if a.command == "replay":
             ir = replay(ir, json.loads(a.trace.read_text()))
-        fmt = a.dst or (Path(a.output).suffix[1:] if a.output else None) or "llqir"
+        suffix = Path(a.output).suffix[1:] if a.output else None
+        fmt = a.dst or suffix or ("llcir" if source == "llc" else "llqir")
+        if source == "llc" and fmt not in ("llcir", "llqir", "json", "ir"):
+            p.error("compile .llc to .llcir or compatible LLQIR only")
+        if suffix == "llcir" and fmt != "llcir":
+            p.error("an .llcir output requires LLCIR 1 validation")
         if fmt == "cudaq" and a.dst is None:
             raise ValueError("select CUDA-Q explicitly with export --to cudaq")
         data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,

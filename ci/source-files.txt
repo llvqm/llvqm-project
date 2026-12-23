@@ -2,6 +2,8 @@
 LICENSE
 LLVQM.lean
 LLVQM/Amplitude.lean
+LLVQM/Classical.lean
+LLVQM/ClassicalFrontend.lean
 LLVQM/DSL.lean
 LLVQM/Family.lean
 LLVQM/Flow.lean
@@ -78,11 +80,13 @@ examples/dependent.llq
 examples/family.llq
 examples/feedback.llq
 examples/order.llq
+examples/parity.llc
 examples/phase-cost.llq
 examples/phase-family.llq
 examples/physical.qasm
 examples/rotations.llq
 examples/runtime-family.llq
+examples/select.llc
 examples/wide.llq
 lake-manifest.json
 lakefile.toml
@@ -204,6 +208,7 @@ tests/fixtures/v0.1.0/manifest.json
 tests/report_browser.cjs
 tests/test_artifacts.py
 tests/test_build.py
+tests/test_classical.py
 tests/test_cudaq.py
 tests/test_debug.py
 tests/test_flow.py

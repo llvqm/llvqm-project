@@ -1,3 +1,4 @@
+import LLVQM.Classical
 import LLVQM.Interference
 import LLVQM.Readout
 import LLVQM.Optimize

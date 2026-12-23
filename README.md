@@ -46,6 +46,23 @@ assert llvqm.recheck_build(result)["rechecked"] == 3
 
 Use [the debugger](docs/Debugging.md) to stop before a measurement, step back, compare the first differing event or shrink a reproducer. The [report walkthrough](docs/Reports.md) follows three different paths through one circuit. See [costs and search](docs/Metrics.md) for the worst-path two-qubit objective and [verification](docs/Verification.md) for proof and numerical boundaries.
 
+## Run classical control on its own
+
+[LLC 1](docs/Guide.md#llc-1-classical-control) is the classical subset of LLQ 1.
+Evaluate the same Lean circuit from a `.llc` file or with `#eval LLVQM.runClassical`.
+After `lake build`, try the [XOR example](examples/parity.llc) and a
+[conditional with a custom result type](examples/select.llc).
+
+```sh
+bin/llvqm run examples/parity.llc
+bin/llvqm run examples/select.llc
+bin/llvqm compile examples/parity.llc -o parity.llcir
+bin/llvqm verify parity.llcir
+```
+
+Both examples print `1`. The `.llcir` file records the evaluated output in LLQIR 1
+format. Change the inputs in `#run` and evaluate the source again to get a new result.
+
 ## Build and run your first circuit
 
 The root Lake project has no external package dependencies. With Python 3.12 on the path, these local commands work without the device adapters. The `.llq` format is a Lean DSL. Each file starts with `llq 1`. See [migration](docs/Guide.md#migration-to-010) for older input and package versions.
