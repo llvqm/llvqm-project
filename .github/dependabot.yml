@@ -1,0 +1,11 @@
+# Version updates for the pinned GitHub Actions only.
+#
+# Python has no entry on purpose: the requirement files pin exact versions and
+# change deliberately. Dependabot security updates are enabled separately in
+# the repository settings.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
