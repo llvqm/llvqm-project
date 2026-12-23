@@ -9,6 +9,98 @@ Check `bin/llvqm --version` after `lake build` and `llvqm.__version__` in Python
 - Preserve the existing `u3` scalar phase in imported or hand-written gates. See [phase corrections](Phase.md). Bind all free parameters before a device build. The compiler can use one initially zero auxiliary wire for exact phase correction. If both strategies are available, `--objective` ranks them by cost and ties favor fewer wires. Use `--budget 1` to keep the baseline that allocates a wire only for a determinant obstruction.
 - For older Lean or Python integrations, migrate to the [typed linking example](../examples/Linked.lean) or the [public build API](Build.md). A successful simulator run alone gives no verdict on physical files.
 
+## LLC 1 classical control
+
+Use LLC 1 to test control logic before connecting it to quantum measurements.
+An LLC program uses the LLQ version with the same number. In the
+[XOR example](../examples/parity.llc), changing only the header to `llq 1`
+makes the file an LLQ 1 program with the same public bits.
+
+```lean
+llc 1
+
+def parity (a b : Bool) : Circuit Bool := do
+  return a ^^ b
+
+#run parity true false
+```
+
+After `lake build`, run these commands from the project root.
+
+```sh
+bin/llvqm run examples/parity.llc
+bin/llvqm run examples/parity.llc --json
+bin/llvqm verify examples/parity.llc
+bin/llvqm compile examples/parity.llc -o parity.llcir
+bin/llvqm verify parity.llcir
+bin/llvqm verify parity.llcir --from llqir
+```
+
+The first run prints `1`. JSON output contains `{"bits":[true]}`.
+Use `--from llc` to read source from standard input. A file has one
+`#run` expression of type `Circuit α` with a [readout](#define-a-readout).
+Use `#run (pure true : Circuit Bool)` to return a constant. Supply inputs in
+the expression itself. LLC 1 does not use `--entry`, angle bindings, samples,
+shots or the simulator.
+
+### Evaluate in Lean
+
+In a `.lean` file, import `LLVQM` and reuse the definition directly.
+
+```lean
+import LLVQM
+
+def parity (a b : Bool) : Circuit Bool := do
+  return a ^^ b
+
+#eval LLVQM.runClassical (parity true false)  -- Except.ok true
+#eval LLVQM.runClassical (parity true true)   -- Except.ok false
+```
+
+The `LLVQM.runClassical` term checks the argument and its dependencies before
+evaluation. It returns a typed `Result α`, propagating `Circuit.fail`.
+The [selection example](../examples/select.llc) takes the Boolean argument
+that [dependent.llq](../examples/dependent.llq) obtains by measuring a qubit.
+With the example's index and rule, `false` returns `Flag.on` (bit 1) and
+`true` returns `Flag.off` (bit 0).
+
+### Source checks
+
+The `.llc` frontend checks the whole file, including unused declarations,
+unselected branches, referenced instances and declarations after `#run`.
+It follows dependencies into imported helpers. An unrelated quantum
+definition in an imported module is fine. Quantum allocation, gates
+(including zero-wire `gphase`), measurement, reset, barriers and direct
+quantum circuit constructors are forbidden. The selected entry is held
+until all checks succeed. An error leaves the output file untouched.
+
+Use definitions, abbreviations, inductive types, structures, instances,
+theorems, namespaces, sections, variables, `open` and `deriving`.
+Other top-level commands, including `#eval` and `#circuit`, are rejected
+in `.llc` files. Keep interactive evaluation in a `.lean` file.
+Only use trusted Lean code and imports. The checks concern the circuit DSL
+and do not sandbox elaboration or module initialization.
+
+### LLCIR 1
+
+A `.llcir` file stores the result for one set of inputs. To change the result,
+edit the source and evaluate it again. The data is a strict subset of
+[LLQIR 1](#standalone-ir). Existing LLQIR readers can read the same JSON.
+`LLVQM.LLC.readIR` additionally checks the classical restrictions.
+
+| Field | LLCIR 1 requirement |
+| --- | --- |
+| `format` | `llvqm.ir/1` |
+| `qubits`, `params`, `coefficients` | Zero qubits, no parameters, default LLQIR coefficients |
+| `blocks` | One return block with empty `ops`, `test = -1` and both targets zero |
+| `output` | Constants only, with `-1` for false and `-2` for true |
+| `registers` | LLQIR register order and widths, default name `out` |
+
+The example returns `[-2]`. With both arguments true it returns `[-1]`.
+`Unit` has width zero and returns `[]`. Use the original `Readout α` to
+recover a custom type. IR validation alone cannot certify unused declarations
+in the source. Use `verify` for `.llcir` and `run` for `.llc`.
+
 ## From build to diagnosis
 
 With the [full dependencies](../README.md#compile-for-three-devices), use the same draws to compare the original and optimized circuit with LLVM. These commands also exercise a feedback circuit that H2 accepts.

@@ -102,16 +102,18 @@ def _source_sites(ir, source, filename, sites):
     return result
 
 
-def lean_source(source, filename, paths):
+def lean_source(source, filename, paths, *, classical=False):
     first, _, rest = source.partition("\n")
-    if first.strip() != "llq 1":
-        hint = " (for IR on stdin use --from llqir)" if str(filename) == "-" else ""
-        raise Error(f"{filename}:1: expected 'llq 1' (Lean DSL){hint}")
+    language = "llc" if classical else "llq"
+    if first.strip() != f"{language} 1":
+        hint = f" (for IR on stdin use --from {language}ir)" if str(filename) == "-" else ""
+        raise Error(f"{filename}:1: expected '{language} 1' (Lean DSL){hint}")
     if not shutil.which("lean"):
         toolchain = (ROOT / "lean-toolchain").read_text().strip().split(":v")[-1]
-        raise ToolUnavailable(f".llq input requires Lean {toolchain} on PATH, .llqir needs no Lean installation")
+        raise ToolUnavailable(f".{language} input requires Lean {toolchain} on PATH, .{language}ir needs no Lean installation")
     # Keep source line numbers intact. Use Lean's parser for imports and terms.
-    body = "import LLVQM\n" + rest
+    module = "LLVQM.ClassicalFrontend" if classical else "LLVQM"
+    body = f"import {module}\n" + rest
     env = os.environ.copy()
     env["ELAN_TOOLCHAIN"] = (ROOT / "lean-toolchain").read_text().strip()
     search = [str(BUILD / "lib/lean"), *map(str, paths)]
@@ -125,8 +127,13 @@ def lean_source(source, filename, paths):
     return body, env
 
 
-def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None):
-    body, env = lean_source(source, filename, paths)
+def compile_source(source, entry=None, filename="input.llq", paths=(), *, locations=None, family=None,
+                   classical=None):
+    if classical is None:
+        classical = Path(filename).suffix == ".llc" or source.partition("\n")[0].strip() == "llc 1"
+    if classical and entry is not None:
+        raise Error("LLC 1 uses the file's #run, --entry is unsupported")
+    body, env = lean_source(source, filename, paths, classical=classical)
     if entry is not None:
         env["LLVQM_OVERRIDE"] = "1"
         entry_line = body.count("\n") + 2
@@ -142,8 +149,12 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
         if locations is not None:
             env["LLVQM_SOURCE_MAP"] = str(map_path)
         try:
-            invoke([KERNEL, "--check-imports", str(filename)], body, env)
-            invoke(["lean", "--stdin"], body, env)
+            if classical:
+                body = invoke([KERNEL, "--prepare-llc", str(filename)], body, env)
+                invoke(["lean", "-DElab.async=false", "--stdin"], body, env)
+            else:
+                invoke([KERNEL, "--check-imports", str(filename)], body, env)
+                invoke(["lean", "--stdin"], body, env)
         except Error as e:
             # Prefer the DSL operation's site over the generated #eval command.
             message = re.sub(r"(?m)^(?:<stdin>|stdin):\d+:\d+: error: ((?:<stdin>|stdin):\d+:\d+:)",
@@ -158,7 +169,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             raise Error(re.sub(r"(?:<stdin>|stdin)(?=:)", lambda _: str(filename), message)) from e
         if not target.is_file():
             raise Error(f"{filename}: missing #run or --entry")
-        ir = kernel(json.loads(target.read_text()))
+        ir = kernel(json.loads(target.read_text()), "checkClassical" if classical else "check")
         if family is not None and family_path.is_file():
             family.update(json.loads(family_path.read_text()))
         if locations is not None:
@@ -351,18 +362,28 @@ def run_shots(ir, shots, *, bindings=(), seed=None, jit=False, max_qubits=20):
     yield from run_samples(ir, samples(), bindings=bindings, jit=jit, max_qubits=max_qubits)
 
 
+def input_format(path, fmt=None):
+    suffix = "llq" if str(path) == "-" else Path(path).suffix[1:]
+    if suffix == "llc" and fmt not in (None, "llc"):
+        raise Error("an .llc file requires LLC 1 source checks")
+    return fmt or suffix
+
+
 def load(path, entry=None, fmt=None, paths=(), *, locations=None, family=None):
     import sys
     if family is not None:
         family.clear()
     if locations is not None:
         locations.clear()
-    fmt = fmt or ("llq" if str(path) == "-" else Path(path).suffix[1:])
+    fmt = input_format(path, fmt)
     data = sys.stdin.buffer.read() if str(path) == "-" else Path(path).read_bytes()
-    if fmt == "llq":
-        return compile_source(data.decode(), entry, path, paths, locations=locations, family=family)
+    if fmt in ("llq", "llc"):
+        return compile_source(data.decode(), entry, path, paths, locations=locations, family=family,
+                              classical=fmt == "llc")
     if entry is not None:
         raise Error("--entry requires Lean DSL input")
+    if fmt == "llcir":
+        return kernel(json.loads(data), "checkClassical")
     if fmt in ("llqir", "json", "ir"):
         return kernel(json.loads(data))
     if fmt in ("ll", "qir"):
@@ -392,11 +413,15 @@ def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, g
         ir = kernel(ir, "kingston", bindings=bindings)
         bindings = ()
         consumer = consumer or "ibm-composer-v1"
-    if bindings and fmt in ("llq", "llqir", "ir", "json"):
+    if fmt == "llcir":
+        if bindings:
+            raise Error("LLCIR 1 has no parameter bindings")
+        ir = kernel(ir, "checkClassical")
+    elif bindings and fmt in ("llq", "llqir", "ir", "json"):
         ir = kernel(ir, "bind", bindings=bindings)
     else:
         ir = kernel(ir)
-    if fmt in ("llqir", "ir", "json"):
+    if fmt in ("llqir", "llcir", "ir", "json"):
         return (json.dumps(ir, ensure_ascii=False, indent=2) + "\n").encode()
     if fmt == "llq":
         from .source import render

@@ -1,0 +1,17 @@
+llc 1
+
+inductive Flag where
+  | off | on
+  deriving DecidableEq
+
+instance : Readout Flag where
+  width := 1
+  encode a := #v[decide (a = .on)]
+  decode v := some (if v[0] then .on else .off)
+
+-- The rule from dependent.llq, with an explicit classical input.
+def select (α : Type) (n : Nat) (xs : Vector α n) (i : Fin n)
+    (rule : α → Bool → Bool) (b : Bool) : Circuit Flag := do
+  return if rule xs[i] b then .on else .off
+
+#run select Nat 3 #v[0, 1, 2] 1 (fun k b => b ^^ (k % 2 == 1)) false

@@ -1,0 +1,6 @@
+llc 1
+
+def parity (a b : Bool) : Circuit Bool := do
+  return a ^^ b
+
+#run parity true false

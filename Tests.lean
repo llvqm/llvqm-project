@@ -248,7 +248,54 @@ private def testPassLaws : IO Unit := do
   let q ← IO.ofExcept p.optimize
   requireTest (q.flow.blocks == #[{ops := [m], output := [0]}]) "X cancellation or readout"
 
+private def parity (a b : Bool) : Circuit Bool := do
+  return a ^^ b
+
+private def foldParity (xs : List Bool) : Circuit Bool := do
+  let mut p := false
+  for bit in xs do
+    if bit then p := !p
+  return p
+
+private def checkClassicalValue {α} [Readout α] [BEq α] (v : α) (bits : List Bool) : IO Unit := do
+  let c : Circuit α := pure v
+  let typed ← IO.ofExcept (LLVQM.runClassical c)
+  requireTest (typed == v && Readout.bits typed == bits) "classical readout"
+  let p ← IO.ofExcept (LLC.compile c)
+  let ordinary ← IO.ofExcept (compile c)
+  requireTest (p.flow == ordinary.flow) "LLC changed constant lowering"
+  let checked ← IO.ofExcept (LLC.readIR p.render)
+  let q ← IO.ofExcept (readIR p.render)
+  requireTest (checked.flow == q.flow && q.flow.registers == [⟨"out", bits.length⟩])
+    "LLCIR register layout"
+  requireTest (q.flow.blocks[0]!.output == bits.map (fun b => if b then -2 else -1))
+    "LLCIR constant encoding"
+
+private def testClassical : IO Unit := do
+  for a in [false, true] do
+    for b in [false, true] do
+      let v ← IO.ofExcept (LLVQM.runClassical (parity a b))
+      requireTest (v == (a != b)) "classical XOR"
+      checkClassicalValue v [a != b]
+  let empty ← IO.ofExcept (LLVQM.runClassical (foldParity []))
+  let odd ← IO.ofExcept (LLVQM.runClassical (foldParity [true,false,true,true]))
+  requireTest (!empty && odd) "classical loop"
+  checkClassicalValue () []
+  checkClassicalValue (true, false) [true, false]
+  checkClassicalValue #v[true, false, true] [true, false, true]
+  checkClassicalValue (none : Option Bool) [false, false]
+  checkClassicalValue (some false) [true, false]
+  checkClassicalValue (some true) [true, true]
+  checkClassicalValue Flag.low [false]
+  checkClassicalValue Flag.high [true]
+  let .error "failure" := LLVQM.runClassical (Circuit.fail "failure" : Circuit Bool)
+    | throw (IO.userError "lost classical error")
+  requireTest (!(LLC.compile adaptive).isOk) "accepted a quantum constructor"
+  let quantum ← IO.ofExcept (compile adaptive)
+  requireTest (!(LLC.readIR quantum.render).isOk) "accepted quantum IR"
+
 def main : IO Unit := do
+  testClassical
   testPassLaws
   testFamily
   testGateSupport
