@@ -1,0 +1,4 @@
+# Direct dependency of the memory sampler.
+# Edit this file, then regenerate requirements-metrics.txt with the command in its header.
+-c requirements.txt
+psutil==7.2.2

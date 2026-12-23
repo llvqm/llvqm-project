@@ -23,17 +23,18 @@ jobs:
           elan toolchain install "$(cat lean-toolchain)"
       - name: Install Python adapters
         if: matrix.suite == 'interop' || matrix.suite == 'all'
-        run: python -m pip install -r python/requirements.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r python/requirements.txt
       - name: Install native backend
         if: matrix.suite == 'native' || matrix.suite == 'all'
         run: |
           sudo apt-get install -y clang-18 llvm-18
-          python -m pip install -r python/requirements-h2.txt
+          python -m pip install --require-hashes --only-binary=:all: -r python/requirements-h2.txt
           echo LLVM_BIN=/usr/lib/llvm-18/bin >> "$GITHUB_ENV"
       - name: Install metrics adapter and check combined dependencies
         if: matrix.suite == 'all'
         run: |
-          python -m pip install -r python/requirements-metrics.txt
+          python -m pip install --require-hashes --only-binary=:all: -r python/requirements-metrics.txt
           python -m pip check
       - name: Package and extract the candidate
         if: matrix.suite == 'all'

@@ -195,8 +195,11 @@ python/llvqm/source.py
 python/llvqm/web/report.css
 python/llvqm/web/report.html
 python/llvqm/web/report.js
+python/requirements-h2.in
 python/requirements-h2.txt
+python/requirements-metrics.in
 python/requirements-metrics.txt
+python/requirements.in
 python/requirements.txt
 tests/Native.lean
 tests/browser_reports.py
