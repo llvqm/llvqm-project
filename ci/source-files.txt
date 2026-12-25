@@ -32,6 +32,7 @@ LLVQM/Target.lean
 LLVQM/Target/Check.lean
 LLVQM/Target/Exact.lean
 LLVQM/Target/Forte.lean
+LLVQM/Target/ForteFile.lean
 LLVQM/Target/H2.lean
 LLVQM/Target/Kingston.lean
 LLVQM/Target/Model.lean
@@ -120,6 +121,7 @@ proofs/LLVQMProofs/FiniteStage.lean
 proofs/LLVQMProofs/FlowSemantics.lean
 proofs/LLVQMProofs/Fold.lean
 proofs/LLVQMProofs/Forte.lean
+proofs/LLVQMProofs/ForteFile.lean
 proofs/LLVQMProofs/Gates.lean
 proofs/LLVQMProofs/H2.lean
 proofs/LLVQMProofs/Interference.lean

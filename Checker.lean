@@ -1,6 +1,7 @@
 import LLVQM.Request
 import LLVQM.ClassicalIR
 import LLVQM.ISA
+import LLVQM.Target.ForteFile
 import LLVQM.Target.Standalone
 
 /-! The checker accepts data only. Its operations either decide a verdict or
@@ -82,12 +83,24 @@ private def checkISA (input : String) : LLVQM.Result String := do
   let rows ← doc.getObjValAs? (List LLVQM.OpenQASM.ISA.Row) "rows"
   return (← LLVQM.OpenQASM.ISA.inspect (← doc.getObjVal? "target") rows).compress
 
+/-- The text of an IonQ file, its numbers in order, and the exact target. -/
+private structure IonQFile where
+  program : Target.Program
+  angles : List String
+  text : String
+  deriving FromJson
+
+private def checkIonQ (input : String) : LLVQM.Result String := do
+  let r : IonQFile ← fromJson? (← Json.parse input)
+  return (toJson (← Target.Forte.File.check r.program r.angles r.text)).compress
+
 def main (args : List String) : IO UInt32 := do
   try
     let run ← match args with
       | [] => pure check
       | ["--isa"] => pure checkISA
-      | _ => throw (IO.userError "usage: llvqm-checker [--isa] < request.json")
+      | ["--ionq"] => pure checkIonQ
+      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq] < request.json")
     IO.println (← IO.ofExcept (run (← (← IO.getStdin).readToEnd)))
     return 0
   catch e =>

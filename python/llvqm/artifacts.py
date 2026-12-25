@@ -176,6 +176,7 @@ class Codec:
     read: Callable
     check: Callable
     readout: Callable | None = None
+    exact: Callable | None = None
     tools: Callable | None = None
 
 
@@ -208,6 +209,8 @@ def verify(program, codec, data):
     expected = codec.expected(copy.deepcopy(program), rounding)
     actual = codec.read(data)
     compare(expected, actual)
+    if codec.exact:
+        codec.exact(program, data, actual)
     checks = codec.check(data, copy.deepcopy(actual))
     if not isinstance(checks, dict) or not checks:
         raise UnknownCapability("missing device checks")
