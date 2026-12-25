@@ -108,6 +108,7 @@ proofs/LLVQMProofs/Category.lean
 proofs/LLVQMProofs/Certification.lean
 proofs/LLVQMProofs/Closed.lean
 proofs/LLVQMProofs/Coefficients.lean
+proofs/LLVQMProofs/Compile.lean
 proofs/LLVQMProofs/Controlled.lean
 proofs/LLVQMProofs/ControlledPhase.lean
 proofs/LLVQMProofs/Dynamic.lean
@@ -155,6 +156,9 @@ proofs/LLVQMProofs/Routing.lean
 proofs/LLVQMProofs/Rules.lean
 proofs/LLVQMProofs/RuntimeFamily.lean
 proofs/LLVQMProofs/Semantics.lean
+proofs/LLVQMProofs/Source.lean
+proofs/LLVQMProofs/SourceFlow.lean
+proofs/LLVQMProofs/SourcePlan.lean
 proofs/LLVQMProofs/StageOperators.lean
 proofs/LLVQMProofs/Standalone.lean
 proofs/LLVQMProofs/Symbolic.lean

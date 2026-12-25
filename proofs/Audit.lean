@@ -297,7 +297,11 @@ run_cmd do
     ``Target.Projective.h2_matrix, ``Target.Projective.view_sound,
     ``Target.Projective.program_json, ``Target.Projective.logical,
     ``Target.Projective.combine, ``Target.Projective.matched_readout,
-    ``Target.Projective.rebuild_sound]
+    ``Target.Projective.rebuild_sound,
+    ``Source.compile_sound, ``Source.compile_walk, ``Source.compile_output,
+    ``Source.direct_vector, ``Source.direct_log, ``Source.direct_bind,
+    ``Source.denote_vector, ``Source.denote_log, ``Source.denote_bind,
+    ``Source.restore_value, ``Source.rebuild_source, ``Source.rebuild_source_projective]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let projective := ``Target.Projective.rebuild_sound
   unless targets.contains projective && Target.Projective.theoremName == projective.toString do

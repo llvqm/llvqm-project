@@ -72,6 +72,40 @@ definitions that the checker calls. They do not cover `Checker.lean`
 itself, JSON decoding, the Lean compiler or the runtime. The Python readers
 of the final device files are also [separate](Artifacts.md).
 
+## From the source circuit to the IR
+
+[Source](../proofs/LLVQMProofs/Source.lean) gives each `Circuit α` a meaning
+without the IR. `Source.denote` returns one entry for each path of
+measurement outcomes, with its unnormalized state, the wires in use and the
+Lean value returned. `Source.denote_bind` shows that this meaning is
+compositional: a sequence of two circuits runs the second on every result
+of the first.
+
+[Compile](../proofs/LLVQMProofs/Compile.lean) then covers the function
+`compile` that builds the IR. For each accepted circuit, `Source.compile_sound`
+matches the paths of the checked flow one to one, and in order, with the
+results of the source. The states are equal, and the public bits encode the
+returned value. The qubit count is the largest number of wires in use on any
+path. This holds for every initial density matrix and every value of the
+angle parameters. `Source.compile_output` adds the paths with the same
+public word. `Source.restore_value` recovers the value for the readouts of
+`Unit`, `Bool`, vectors, products and `Option`.
+
+`Source.rebuild_source` and `Source.rebuild_source_projective` compose this
+with the two device pipelines. They relate the source circuit directly to
+the operations of the published device program.
+
+The theorems have one assumption, `Direct`. A terminal measurement publishes
+its vector one bit at a time without calling `Readout.encode`. The two agree
+for the readout supplied by LLVQM (`Source.direct_vector`). They can differ
+only if a source file declares another `Readout (Vector Bool n)` instance.
+Sequencing preserves the assumption.
+
+The starting point is the value of type `Circuit α`. Elaboration by Lean,
+including the notation of the DSL and the rewriting of [readout loops](../LLVQM/Readout.lean),
+comes before it. A parameter that fails validation or a circuit that exceeds
+a branch limit gives an error, and the theorems say nothing about it.
+
 ## Coverage of legacy features
 
 ### Circuit execution and proofs
