@@ -45,6 +45,68 @@ bits and their weights. `four` checks the C₄ instance with residual −1.
 branch by an overall scalar. `test_projective_boundary` also checks the
 generated controlled circuit, an incomplete pattern and reversed readout.
 
+## Separate checker executable
+
+`lake build` produces two executables. Verdicts come from
+`.lake/build/bin/llvqm-checker`, built from [Checker.lean](../Checker.lean).
+
+| Executable | Operations |
+| --- | --- |
+| `llvqm-checker` | Validate IR, optimize, bind and lower angles, place, route, reconstruct device programs and check a physical ISA |
+| `llvqm` | Start the CLI, check source imports, simulate, preview proposals and validate rule syntax |
+
+The checker reads one JSON request from standard input and writes one JSON
+value. It never reads Lean source. Each operation exists in only one of the
+two, so the driver cannot answer for the checker. A preview from the driver
+is a proposal, and the checker reconstructs it from the original circuit.
+
+The project modules imported by the checker leave out the circuit DSL, the
+source frontends, the simulator and qJIT. Outside the project they import
+`Std` and `Lean.Data.Json` only. `test_import_closure` fails if that changes.
+This is a boundary between source modules. Any import from `Lean` makes the
+toolchain link and initialize its entire library, so both files are about
+the same size and the checker still contains that library.
+
+The theorems and the [audit](../proofs/Audit.lean) speak about the
+definitions that the checker calls. They do not cover `Checker.lean`
+itself, JSON decoding, the Lean compiler or the runtime. The checker also
+rebuilds the text of an IonQ file. The Python readers of the other two
+device files are [separate](Artifacts.md#what-lean-checks-in-an-ionq-file).
+
+## From the source circuit to the IR
+
+[Source](../proofs/LLVQMProofs/Source.lean) gives each `Circuit α` a meaning
+without the IR. `Source.denote` returns one entry for each path of
+measurement outcomes, with its unnormalized state, the wires in use and the
+Lean value returned. `Source.denote_bind` shows that this meaning is
+compositional: a sequence of two circuits runs the second on every result
+of the first.
+
+[Compile](../proofs/LLVQMProofs/Compile.lean) then covers the function
+`compile` that builds the IR. For each accepted circuit, `Source.compile_sound`
+matches the paths of the checked flow one to one, and in order, with the
+results of the source. The states are equal, and the public bits encode the
+returned value. The qubit count is the largest number of wires in use on any
+path. This holds for every initial density matrix and every value of the
+angle parameters. `Source.compile_output` adds the paths with the same
+public word. `Source.restore_value` recovers the value for the readouts of
+`Unit`, `Bool`, vectors, products and `Option`.
+
+`Source.rebuild_source` and `Source.rebuild_source_projective` compose this
+with the two device pipelines. They relate the source circuit directly to
+the operations of the published device program.
+
+The theorems have one assumption, `Direct`. A terminal measurement publishes
+its vector one bit at a time without calling `Readout.encode`. The two agree
+for the readout supplied by LLVQM (`Source.direct_vector`). They can differ
+only if a source file declares another `Readout (Vector Bool n)` instance.
+Sequencing preserves the assumption.
+
+The starting point is the value of type `Circuit α`. Elaboration by Lean,
+including the notation of the DSL and the rewriting of [readout loops](../LLVQM/Readout.lean),
+comes before it. A parameter that fails validation or a circuit that exceeds
+a branch limit gives an error, and the theorems say nothing about it.
+
 ## Coverage of legacy features
 
 ### Circuit execution and proofs
@@ -140,7 +202,7 @@ clean-carrier restoration. `packed_data_walk` handles the H2 result
 addresses. `program_json` proves equality of the program field in the
 kernel JSON value with the encoding of the same program.
 
-The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
+The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. For IonQ files `Forte.File.check_sound` also proves what an accepted text contains. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
 
 ## Continuous integration
 
@@ -149,11 +211,11 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | Job | What must pass |
 | --- | --- |
 | `core` | Lean build, `lake test` and empty root dependency list |
-| `proofs` | Proof build, registered rule checks, kernel replay, axiom audit and statement checks |
+| `proofs` | Proof build, registered rule checks, kernel replay, axiom audit, statement checks and attempts to evade the audit |
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
-| `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
+| `all` | The preceding suites, with the audit evasion tests counted among the [integration tests](../tests/test_release.py), and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
 [Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json) pins the ordered theorem list
 and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
@@ -170,6 +232,31 @@ fails the audit and writes the proposed inventory under `proofs/.lake/`
 as `statements.actual.json` or `definitions.actual.json`. Review the changed
 declarations before updating either tracked file. The audit record includes
 `statementHashes` and `definitionHashes` for independent comparison.
+
+### Which code the audit trusts
+
+The audit replays the modules of the two project packages and trusts the
+toolchain and the Git dependencies. Three checks keep that division.
+
+- **Origin.** Every `LLVQM` or `LLVQMProofs` module must come from the output
+  directory of its own package, and every other module from the toolchain or
+  a Git dependency. A project output directory that overlaps a trusted one,
+  another local package and a `lakefile.lean` are rejected.
+- **Build configuration.** [configuration.json](../proofs/configuration.json)
+  pins the lakefile, the lockfile and the toolchain file of the proof project.
+  A change is reported like a changed statement, and the record includes
+  `configurationHashes`.
+- **Compiled code.** A theorem about a definition says nothing if the compiler
+  runs another body. The audit rejects `implemented_by`, `extern`, `init`,
+  `export` and `csimp` on project declarations, and any theorem in `LLVQM`
+  that equates two constants and could serve as a local `csimp` rule. It
+  allows the `ctorIdx` helpers that Lean generates. For recursive functions
+  the pin of the definition also covers the companion that is compiled.
+
+[The audit tests](../tests/test_audit.py) try each of these in a temporary
+copy of the build. The checks compare the files on this machine. They do not
+detect a modified compiler or a modified dependency build, and they do not
+prove that Lean compiles a definition correctly.
 
 The integration tests compare the entire list and all digests, match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
 
@@ -238,5 +325,5 @@ Each changed archive needs a fresh review. The recipe and CI do not publish anyt
 
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
-- **Formal guarantees.** The proofs apply to the definitions in Lean. They do not establish end-to-end correctness for external parsers, file conversion, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
+- **Formal guarantees.** The proofs apply to the definitions in Lean. They cover the text of an IonQ file. They do not establish end-to-end correctness for external parsers, other file conversions, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
 - **Distribution.** [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) supply a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc, Python 3.12 and the additional requirements for Lean source, JIT execution and device adapters. The source distribution requires building the executable.

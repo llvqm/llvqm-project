@@ -19,7 +19,12 @@ from time import perf_counter_ns
 ROOT = Path(os.getenv("LLVQM_ROOT", Path(__file__).resolve().parents[2]))
 VERSION = tomllib.loads((ROOT / "lakefile.toml").read_text())["version"]
 BUILD = ROOT / ".lake/build"
-KERNEL = BUILD / "bin/llvqm"
+DRIVER = BUILD / "bin/llvqm"
+CHECKER = BUILD / "bin/llvqm-checker"
+# A verdict or an output file relies on these results without another check.
+# The driver simulates and previews proposals, and refuses these operations.
+CHECKED = frozenset(("check", "checkClassical", "structure", "native", "pipeline", "projectivePipeline",
+                     "route", "targetIR", "place", "opt", "kingston", "bind", "reducePeriods", "lower"))
 CANCELLATIONS = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t")
 FOLD_PASSES = ("fold-phase", "fold-rotations")
 PASSES = (*FOLD_PASSES, *CANCELLATIONS, "merge-rz")
@@ -66,11 +71,21 @@ def invoke(args, text="", env=None):
     return p.stdout
 
 
+def check(request, *flags):
+    """Send data to the separate checker executable. It never reads Lean source."""
+    try:
+        return json.loads(invoke([CHECKER, *flags], json.dumps(request, allow_nan=False)))
+    except FileNotFoundError as exc:
+        raise Error(f"missing checker {CHECKER}, run lake build") from exc
+
+
 def kernel(flow, action="check", **options):
     options = {"samples": [], "bindings": [], "maxQubits": 20, **options}
-    request = json.dumps(dict(flow=flow, action=action, **options), allow_nan=False)
+    request = dict(flow=flow, action=action, **options)
+    if action in CHECKED:
+        return check(request)
     try:
-        return json.loads(invoke([KERNEL, "--kernel"], request))
+        return json.loads(invoke([DRIVER, "--assist"], json.dumps(request, allow_nan=False)))
     except Error as exc:
         if action in ("run", "runMany", "observe") and str(exc).startswith("state-vector capacity exceeded"):
             raise LocalLimit(str(exc)) from exc
@@ -150,10 +165,10 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             env["LLVQM_SOURCE_MAP"] = str(map_path)
         try:
             if classical:
-                body = invoke([KERNEL, "--prepare-llc", str(filename)], body, env)
+                body = invoke([DRIVER, "--prepare-llc", str(filename)], body, env)
                 invoke(["lean", "-DElab.async=false", "--stdin"], body, env)
             else:
-                invoke([KERNEL, "--check-imports", str(filename)], body, env)
+                invoke([DRIVER, "--check-imports", str(filename)], body, env)
                 invoke(["lean", "--stdin"], body, env)
         except Error as e:
             # Prefer the DSL operation's site over the generated #eval command.

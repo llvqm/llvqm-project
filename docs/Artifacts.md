@@ -37,8 +37,9 @@ result stays unverified. The absolute error bound is rounded upward in
 the output unit, after any declared axis reduction.
 
 A successful comparison covers the encoded value. It gives no bound on
-the device's analog implementation or noise. The serialized forms are
-individually inspected outside the Lean proof boundary.
+the device's analog implementation or noise. The OpenQASM and QIR forms are
+individually inspected outside the Lean proof boundary. The
+[IonQ form](#what-lean-checks-in-an-ionq-file) is also checked inside it.
 
 ## IonQ native input
 
@@ -56,6 +57,28 @@ the measurement records. Use `llvqm.ionq.decode(program, path, receipt,
 raw, encoding="wire-order")` to recheck these together, or pass
 `encoding="decimal"` for decimal histogram keys. A wire-order string
 begins at wire zero. Decoding in the absence of an encoding is unverified.
+
+### What Lean checks in an IonQ file
+
+After the Python reader accepts a file, the [checker](../LLVQM/Target/ForteFile.lean)
+receives the exact target, the text of the file and the list of numbers in it.
+It writes the expected text from the target, with only those numbers inserted,
+and compares it with the file character by character. No JSON parser takes part,
+so an extra key, a repeated field or a different gate cannot pass unnoticed.
+Lean reads each number as an exact decimal and compares it with the exact angle,
+using the rational bounds on π from Mathlib.
+
+[`Forte.File.check_sound`](../proofs/LLVQMProofs/ForteFile.lean) proves that an
+accepted text consists of the pulses of the target in the same order, with the
+same gates and wires. In turns, a written angle differs from the exact one by at
+most 2⁻⁵² + |r|·2⁻⁷⁰, where r is the rational number of radians in the angle.
+This allows whole turns for the periodic axes and none for ZZ. `phase_error`
+turns the bound into one on the phase factor.
+
+The Python check is stricter about numbers: it requires the nearest binary64
+value. Three steps remain outside the proof. Python passes the target program
+and the text to the checker, the JSON request is decoded, and IonQ interprets the
+file. A file with the same content but other spacing is rejected.
 
 ## H2 bitcode
 

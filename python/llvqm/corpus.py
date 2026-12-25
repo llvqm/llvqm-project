@@ -3,11 +3,11 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
-from .core import KERNEL, Error, digest, inverse_rule, invoke, load, replay, trace
+from .core import DRIVER, Error, digest, inverse_rule, invoke, load, replay, trace
 
 
 def validate_rule(candidate):
-    return json.loads(invoke([KERNEL, "--rule"], json.dumps(candidate)))
+    return json.loads(invoke([DRIVER, "--rule"], json.dumps(candidate)))
 
 
 def mine(circuits):

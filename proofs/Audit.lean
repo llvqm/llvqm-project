@@ -9,24 +9,65 @@ open LLVQM
 private def localModule (name : Lean.Name) : Bool :=
   (`LLVQM).isPrefixOf name || (`LLVQMProofs).isPrefixOf name
 
-/-- Only the toolchain and the Git dependencies in the proof lockfile
-    may supply modules outside the two replayed namespace roots. -/
+/-- Trust belongs to a package, not to a module name or the place of a file.
+    Lake chooses one output directory per package. The two project packages
+    must keep theirs, apart from every trusted one. Any other module they
+    build, under any name, then lies outside the trusted directories. -/
 private def checkModuleOrigins (env : Lean.Environment) : IO Unit := do
+  for dir in ["..", "."] do
+    if ← (System.FilePath.mk dir / "lakefile.lean").pathExists then
+      throw <| IO.userError s!"unexpected {dir}/lakefile.lean, a build program can write any module"
   let manifest ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "lake-manifest.json"))
   let packages ← IO.ofExcept (manifest.getObjValAs? (Array Lean.Json) "packages")
   let lib ← Lean.getLibDir (← Lean.findSysroot)
   let mut roots := #[(← IO.FS.realPath lib).toString ++ "/"]
   for pkg in packages do
+    let name ← IO.ofExcept (pkg.getObjValAs? String "name")
     if (← IO.ofExcept (pkg.getObjValAs? String "type")) == "git" then
-      let name ← IO.ofExcept (pkg.getObjValAs? String "name")
       let dir := System.FilePath.mk ".lake/packages" / name / ".lake/build/lib/lean"
       if ← dir.isDir then
         roots := roots.push ((← IO.FS.realPath dir).toString ++ "/")
+    else unless name == "llvqm" && (pkg.getObjValAs? String "dir").toOption == some ".." do
+      throw <| IO.userError s!"unexpected local package {name}"
+  let output (dir : System.FilePath) := IO.FS.realPath (dir / ".lake/build/lib/lean")
+  let library ← output ".."
+  let proofs ← output "."
+  for dir in [library, proofs] do
+    let dir := dir.toString ++ "/"
+    if roots.any fun root => dir.startsWith root || root.startsWith dir then
+      throw <| IO.userError s!"project modules share a directory with a trusted package: {dir}"
   for name in env.header.moduleNames do
-    unless localModule name do
-      let path ← IO.FS.realPath (← Lean.findOLean name)
-      unless roots.any (fun root => path.toString.startsWith root) do
-        throw <| IO.userError s!"module {name} is outside the replay roots and trusted packages: {path}"
+    let path ← IO.FS.realPath (← Lean.findOLean name)
+    if localModule name then
+      let dir := if (`LLVQMProofs).isPrefixOf name then proofs else library
+      unless path == Lean.modToFilePath dir name "olean" do
+        throw <| IO.userError s!"project module {name} is outside its own build directory: {path}"
+    else unless roots.any (fun root => path.toString.startsWith root) do
+      throw <| IO.userError s!"module {name} is outside the replay roots and trusted packages: {path}"
+
+/-- Theorems speak about kernel terms. Reject each attribute that gives a
+    project declaration other compiled code. An attribute `local csimp`
+    leaves no entry in the `.olean` file, so in modules that reach an
+    executable reject the only form of theorem that it accepts. -/
+private def checkCompiledCode (env : Lean.Environment) : IO Unit := do
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    unless localModule name do continue
+    for info in data.constants do
+      let n := info.name
+      let replaced := match Lean.Compiler.implementedByAttr.getParam? env n, n with
+        | none, _ => false
+        -- Lean generates this constant-time tag for each inductive type.
+        | some impl, .str parent "ctorIdx" =>
+          !(impl == .str n "_impl" && (env.find? parent).any (·.isInductive))
+        | some _, _ => true
+      if replaced || Lean.isExtern env n || Lean.hasInitAttr env n || (Lean.getExportNameFor? env n).isSome then
+        throw <| IO.userError s!"{n} has compiled code other than its kernel term"
+      if Lean.Compiler.hasCSimpAttribute env n then
+        throw <| IO.userError s!"{n} replaces constants in compiled code"
+      if info.isTheorem && (`LLVQM).isPrefixOf name then
+        if let some (_, .const f _, .const g _) := info.type.eq? then
+          if f != g then
+            throw <| IO.userError s!"{n} can replace {f} by {g} in compiled code"
 
 /-- The same kernel replay operation as leanchecker, run once over the
 project's declarations. The starting environment contains only dependencies. -/
@@ -88,7 +129,11 @@ private def typeJSON : Expr → Json
 /-- Follow uses in the statement, including structure projections, and
 then in each project's declaration type and computational body. Proof terms
 are replayed but not pinned. Ownership is by module, even for private names
-and declarations in namespaces shared with dependencies. -/
+and declarations in namespaces shared with dependencies.
+
+The compiler prefers a companion `f._unsafe_rec` to the kernel term of `f`.
+Lean generates one for recursive definitions, but a source file can declare
+the name first. Pin the body of each companion with its definition. -/
 private def definitionRows (src : Environment) (env : Lean.Kernel.Environment)
     (targets : List Name) : IO (Array Json) := do
   let mut pending := targets
@@ -102,14 +147,18 @@ private def definitionRows (src : Environment) (env : Lean.Kernel.Environment)
     unless localModule src.header.moduleNames[idx.toNat]! do continue
     let some info := env.find? n | throw <| IO.userError s!"unreplayed dependency {n}"
     pending := info.type.getUsedConstants.toList ++ pending
+    let mut compiled := #[]
+    if let some body := (src.find? (Compiler.mkUnsafeRecName n)).bind (·.value? (allowOpaque := true)) then
+      compiled := #[typeJSON body]
+      pending := body.getUsedConstants.toList.map (fun c => (Compiler.isUnsafeRecName? c).getD c) ++ pending
     let payload ← match info with
       | .thmInfo _ => continue
       | .defnInfo d =>
         pending := d.value.getUsedConstants.toList ++ pending
-        pure <| Json.arr #[.str "def", typeJSON d.value]
+        pure <| Json.arr (#[.str "def", typeJSON d.value] ++ compiled)
       | .opaqueInfo d =>
         pending := d.value.getUsedConstants.toList ++ pending
-        pure <| Json.arr #[.str "opaque", typeJSON d.value]
+        pure <| Json.arr (#[.str "opaque", typeJSON d.value] ++ compiled)
       | .inductInfo d =>
         pending := d.all ++ d.ctors ++ pending
         pure <| Json.arr #[.str "inductive", toJson d.numParams, toJson d.numIndices,
@@ -145,6 +194,7 @@ private def auditHashes (src : Environment) (env : Lean.Kernel.Environment)
 
 run_cmd do
   checkModuleOrigins (← Lean.getEnv)
+  checkCompiledCode (← Lean.getEnv)
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
   let rules := [("fold-phase", ``Dynamic.fold_segments), ("fold-rotations", ``Dynamic.fold_segments)] ++
@@ -247,7 +297,13 @@ run_cmd do
     ``Target.Projective.h2_matrix, ``Target.Projective.view_sound,
     ``Target.Projective.program_json, ``Target.Projective.logical,
     ``Target.Projective.combine, ``Target.Projective.matched_readout,
-    ``Target.Projective.rebuild_sound]
+    ``Target.Projective.rebuild_sound,
+    ``Source.compile_sound, ``Source.compile_walk, ``Source.compile_output,
+    ``Source.direct_vector, ``Source.direct_log, ``Source.direct_bind,
+    ``Source.denote_vector, ``Source.denote_log, ``Source.denote_bind,
+    ``Source.restore_value, ``Source.rebuild_source, ``Source.rebuild_source_projective,
+    ``Target.Forte.File.enclosure_sound, ``Target.Forte.File.check_sound,
+    ``Target.Forte.File.phase_error]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let projective := ``Target.Projective.rebuild_sound
   unless targets.contains projective && Target.Projective.theoremName == projective.toString do
@@ -270,6 +326,7 @@ run_cmd do
       ("passes", Lean.toJson Optimize.registered),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
       ("kernelReplay", .str "Lean.Kernel.Environment.replay"),
+      ("configurationHashes", ← IO.ofExcept (hashes.getObjVal? "configuration")),
       ("statementHashes", ← IO.ofExcept (hashes.getObjVal? "statements")),
       ("definitionHashes", ← IO.ofExcept (hashes.getObjVal? "definitions")),
       ("results", Lean.toJson (targets.map (·.toString)))]

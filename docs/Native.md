@@ -6,7 +6,8 @@ IBM profile, preserves private result slots, and emits the ordered physical
 operands of each CZ. Wire labels index the chip. They need not start at zero.
 The physical span is one plus the largest address in use.
 
-The kernel reconstructs each candidate in this order.
+The kernel, a [separate checker executable](Verification.md#separate-checker-executable),
+reconstructs each candidate in this order.
 
 1. Bind the source and reduce it to the common gate vocabulary using the
    existing exact Composer decomposition. This keeps the LLVQM phase of
@@ -57,6 +58,8 @@ walk on data. Forte uses the physical pulse interpretation and its
 terminal readout contract. `program_json` binds the `program` field of the
 kernel's JSON value to the audited representation. JSON text encoding,
 file codecs, hardware observations and rounding are outside this proof.
+A [separate theorem](Artifacts.md#what-lean-checks-in-an-ionq-file) covers the
+text and the rounded angles of an IonQ file.
 The file checks decode the staged bytes separately.
 
 ## Physical OpenQASM 3.0

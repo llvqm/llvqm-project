@@ -179,6 +179,9 @@ class Integration(unittest.TestCase):
         definitions = json.loads((ROOT/"proofs"/"definitions.json").read_text())
         self.assertEqual(self.audit["definitionHashes"], dict(definitions))
         self.assertEqual(len(definitions), len(dict(definitions)))
+        configuration = json.loads((ROOT/"proofs"/"configuration.json").read_text())
+        self.assertEqual(self.audit["configurationHashes"], dict(configuration))
+        self.assertEqual(set(dict(configuration)), {"lake-manifest.json", "lakefile.toml", "lean-toolchain"})
         for name in ("Target.Check.Published", "Target.Check.executeProgram", "Target.Check.emittedBlocks",
                      "Target.Native.dataFlow", "Target.Native.readWalk", "Routing.Transport.Matches",
                      "Target.Phase.allocate", "Checked.optimize"):

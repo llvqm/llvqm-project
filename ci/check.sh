@@ -25,10 +25,13 @@ case "$suite" in
     (cd proofs && lake build && lake env lean Audit.lean)
     test -s "$LLVQM_AUDIT_OUTPUT"
     printf 'Proof audit %s\n' "$LLVQM_AUDIT_OUTPUT"
+    if [ "$suite" = proofs ]; then
+      "$LLVQM_PYTHON" -m unittest -v test_audit
+    fi
     ;;
 esac
 case "$suite" in
-  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_classical test_qjit.Contracts test_cudaq test_package test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking test_build.Batch test_debug.Steps test_debug.Differential test_debug.Reduction test_report.Reports ;;
+  all|python) "$LLVQM_PYTHON" -m unittest -v test_flow.Core test_checker test_classical test_qjit.Contracts test_cudaq test_package test_ux.Protocol test_profiles.Contracts test_placement test_artifacts test_ionq test_h2_files.Contract test_metrics test_search.Ranking test_build.Batch test_debug.Steps test_debug.Differential test_debug.Reduction test_report.Reports ;;
 esac
 case "$suite" in
   all|interop) "$LLVQM_PYTHON" -m unittest -v test_flow.Interop test_targets.Targets test_profiles.IBM test_phase test_routing test_kingston test_kingston_codec test_forte test_search.IBM test_build.IBM test_report.IBM ;;
@@ -41,5 +44,6 @@ case "$suite" in
     ;;
 esac
 if [ "$suite" = all ]; then
-  "$LLVQM_PYTHON" -m unittest -v test_release
+  # The candidate check reads one test summary for each of the four suites.
+  "$LLVQM_PYTHON" -m unittest -v test_audit test_release
 fi

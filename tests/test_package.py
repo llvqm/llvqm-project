@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -54,6 +56,31 @@ class Distribution(unittest.TestCase):
                 (root/"profiles/forte.json").write_text("{}")
                 with self.assertRaisesRegex(ValueError, "mismatch"):
                     package.check(archive)
+
+    def test_suite_summaries(self):
+        """The candidate and release checks read one test summary for each of four suites."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in ("ci", "proofs", ".lake", "stub"):
+                (root/name).mkdir()
+            shutil.copy(ROOT/"ci/check.sh", root/"ci/check.sh")
+            for name, body in (("lake", 'test "$*" != "env lean Audit.lean" || echo record > "$LLVQM_AUDIT_OUTPUT"'),
+                               ("python", 'case "$*" in "-m unittest "*) echo "$*" ;; esac')):
+                (root/"stub"/name).write_text(f"#!/bin/sh\n{body}\n")
+                (root/"stub"/name).chmod(0o755)
+            env = dict(os.environ, PATH=f"{root/'stub'}{os.pathsep}{os.environ['PATH']}",
+                       LLVQM_PYTHON=str(root/"stub/python"))
+
+            def suites(name):
+                output = subprocess.check_output([root/"ci/check.sh", name], env=env, text=True)
+                return [line.split() for line in output.splitlines() if line.startswith("-m unittest ")]
+            runs = suites("all")
+            self.assertEqual(len(runs), 4)
+            for run, name in zip(runs, ("test_flow.Core", "test_flow.Interop", "test_flow.Native", "test_release")):
+                self.assertIn(name, run)
+            self.assertIn("test_audit", runs[-1])
+            [run] = suites("proofs")
+            self.assertIn("test_audit", run)
 
     def test_git_archive_without_generated_manifest(self):
         names = package.source_names()

@@ -1,8 +1,17 @@
-"""Check theorem statements and the bodies of their project dependencies."""
+"""Check the proof project's build inputs, theorem statements and definition bodies."""
 import hashlib
 import json
 from pathlib import Path
 import sys
+
+
+# The lakefile decides what is built and where. The lockfile and toolchain
+# decide which other code the audit trusts without replaying it.
+CONFIGURATION = ("lake-manifest.json", "lakefile.toml", "lean-toolchain")
+
+
+def configuration(root):
+    return [(name, (root/name).read_bytes().decode("utf-8")) for name in CONFIGURATION]
 
 
 def check(items, root, inventory="statements"):
@@ -27,9 +36,11 @@ def check(items, root, inventory="statements"):
 if __name__ == "__main__":
     data = json.load(sys.stdin)
     checked, errors = {}, []
-    for key in ("statements", "definitions"):
+    root = Path(__file__).resolve().parent
+    data["configuration"] = configuration(root)
+    for key in ("configuration", "statements", "definitions"):
         try:
-            checked[key] = check(data[key], Path(__file__).resolve().parent, key)
+            checked[key] = check(data[key], root, key)
         except ValueError as exc:
             errors.append(str(exc))
     if errors:

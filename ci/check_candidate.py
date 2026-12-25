@@ -63,11 +63,13 @@ def assess(archive, out):
             and audit["projectivePipeline"] != audit["pipeline"], "missing distinct projective proof")
     definitions = json.loads((BASE/"proofs"/"definitions.json").read_text())
     pins = json.loads((BASE/"proofs"/"statements.json").read_text())
+    configuration = json.loads((BASE/"proofs"/"configuration.json").read_text())
     require(audit["results"] == [name for name, _ in pins]
             and audit["statementHashes"] == dict(pins)
             and audit["definitionHashes"] == dict(definitions)
+            and audit["configurationHashes"] == dict(configuration)
             and audit["kernelReplay"] == "Lean.Kernel.Environment.replay",
-            "proof inventory, statements or kernel replay differ")
+            "proof inventory, statements, configuration or kernel replay differ")
 
     def cli(*args):
         return subprocess.check_output([BASE/"bin/llvqm", *args], cwd=BASE, env=env, text=True).strip()

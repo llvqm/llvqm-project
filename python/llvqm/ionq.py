@@ -3,8 +3,8 @@ from fractions import Fraction
 import json
 import math
 
-from .artifacts import Codec, coefficients, quantize, recheck, strict_json
-from .core import Error, instruction, width
+from .artifacts import Codec, coefficients, compare, quantize, recheck, strict_json
+from .core import Error, check as kernel_check, instruction, width
 from .forte import logical_bits, terminal
 from .native import require_checked
 from .profiles import UnknownCapability, inspect, profile
@@ -102,7 +102,21 @@ def readout(program):
                               for u in tape["measurements"]])
 
 
-CODEC = Codec("forte", ".json", write, expected, read, check, readout)
+def exact(program, data, observed):
+    """Let the Lean checker rebuild the complete text from the exact target.
+
+    The angles only propose the numbers it should find. Lean reads them as
+    exact decimals and compares every character of the file.
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError as exc:
+        raise Error(f"invalid IonQ text: {exc}") from exc
+    angles = [json.dumps(u["turns"]) for u in observed["pulses"]]
+    compare(terminal(program), kernel_check(dict(program=program, angles=angles, text=text), "--ionq"))
+
+
+CODEC = Codec("forte", ".json", write, expected, read, check, readout, exact)
 
 
 def decode(program, path, receipt, raw, *, encoding):
