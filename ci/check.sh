@@ -25,6 +25,7 @@ case "$suite" in
     (cd proofs && lake build && lake env lean Audit.lean)
     test -s "$LLVQM_AUDIT_OUTPUT"
     printf 'Proof audit %s\n' "$LLVQM_AUDIT_OUTPUT"
+    "$LLVQM_PYTHON" -m unittest -v test_audit
     ;;
 esac
 case "$suite" in

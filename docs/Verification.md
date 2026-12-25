@@ -176,7 +176,7 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | Job | What must pass |
 | --- | --- |
 | `core` | Lean build, `lake test` and empty root dependency list |
-| `proofs` | Proof build, registered rule checks, kernel replay, axiom audit and statement checks |
+| `proofs` | Proof build, registered rule checks, kernel replay, axiom audit, statement checks and attempts to evade the audit |
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
@@ -197,6 +197,31 @@ fails the audit and writes the proposed inventory under `proofs/.lake/`
 as `statements.actual.json` or `definitions.actual.json`. Review the changed
 declarations before updating either tracked file. The audit record includes
 `statementHashes` and `definitionHashes` for independent comparison.
+
+### Which code the audit trusts
+
+The audit replays the modules of the two project packages and trusts the
+toolchain and the Git dependencies. Three checks keep that division.
+
+- **Origin.** Every `LLVQM` or `LLVQMProofs` module must come from the output
+  directory of its own package, and every other module from the toolchain or
+  a Git dependency. A project output directory that overlaps a trusted one,
+  another local package and a `lakefile.lean` are rejected.
+- **Build configuration.** [configuration.json](../proofs/configuration.json)
+  pins the lakefile, the lockfile and the toolchain file of the proof project.
+  A change is reported like a changed statement, and the record includes
+  `configurationHashes`.
+- **Compiled code.** A theorem about a definition says nothing if the compiler
+  runs another body. The audit rejects `implemented_by`, `extern`, `init`,
+  `export` and `csimp` on project declarations, and any theorem in `LLVQM`
+  that equates two constants and could serve as a local `csimp` rule. It
+  allows the `ctorIdx` helpers that Lean generates. For recursive functions
+  the pin of the definition also covers the companion that is compiled.
+
+[The audit tests](../tests/test_audit.py) try each of these in a temporary
+copy of the build. The checks compare the files on this machine. They do not
+detect a modified compiler or a modified dependency build, and they do not
+prove that Lean compiles a definition correctly.
 
 The integration tests compare the entire list and all digests, match the theorem named by each candidate to the audit and reject missing evidence, changed wires, angles or branches. They check all-success, partial, failed and unverified runs in separate output directories. Removing a device from the requested set changes the question being checked.
 
