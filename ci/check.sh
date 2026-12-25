@@ -25,7 +25,9 @@ case "$suite" in
     (cd proofs && lake build && lake env lean Audit.lean)
     test -s "$LLVQM_AUDIT_OUTPUT"
     printf 'Proof audit %s\n' "$LLVQM_AUDIT_OUTPUT"
-    "$LLVQM_PYTHON" -m unittest -v test_audit
+    if [ "$suite" = proofs ]; then
+      "$LLVQM_PYTHON" -m unittest -v test_audit
+    fi
     ;;
 esac
 case "$suite" in
@@ -42,5 +44,6 @@ case "$suite" in
     ;;
 esac
 if [ "$suite" = all ]; then
-  "$LLVQM_PYTHON" -m unittest -v test_release
+  # The candidate check reads one test summary for each of the four suites.
+  "$LLVQM_PYTHON" -m unittest -v test_audit test_release
 fi

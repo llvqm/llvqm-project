@@ -215,7 +215,7 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
-| `all` | The preceding suites plus [integration tests](../tests/test_release.py) and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
+| `all` | The preceding suites, with the audit evasion tests counted among the [integration tests](../tests/test_release.py), and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
 [Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json) pins the ordered theorem list
 and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
