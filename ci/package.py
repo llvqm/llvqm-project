@@ -19,7 +19,7 @@ NAME = ROOT + ".tar.gz"
 MANIFEST = "SOURCE.json"
 INDEX = "ci/source-files.txt"
 EXECUTABLES = {"bin/llvqm", "ci/check.sh"}
-TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Tests.lean", "README.md",
+TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Checker.lean", "Tests.lean", "README.md",
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml"}
 FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
 REQUIRED = TOP | EXECUTABLES | {

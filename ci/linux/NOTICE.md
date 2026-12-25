@@ -1,6 +1,6 @@
 # LLVQM Linux x86_64 third-party notices
 
-LLVQM uses Lean 4.36.0. The Linux executable includes the Lean runtime,
+LLVQM uses Lean 4.36.0. The Linux executables include the Lean runtime,
 GMP, libuv, mimalloc, CaDiCaL and LLVM runtime libraries. The system
 provides glibc. See `lean/LICENSE` and `lean/LICENSES` in the bundle
 for the notices supplied with the Lean toolchain.
@@ -20,7 +20,8 @@ for the notices supplied with the Lean toolchain.
 Use the exact LLVQM source archive and commit identified in `BUNDLE.json`.
 Install Python 3.12 and the [Lean toolchain](https://github.com/leanprover/lean4/releases/tag/v4.36.0)
 specified in `lean-toolchain`. In a fresh source extraction run `lake build`.
-Lake compiles the Lean modules and links `.lake/build/bin/llvqm`. Keep
+Lake compiles the Lean modules and links `llvqm` and `llvqm-checker` in
+`.lake/build/bin`. Keep
 the build tree for the generated C, object files and linker response file.
 Use `lake -v build` for the compiler and linker commands.
 

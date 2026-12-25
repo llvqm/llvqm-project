@@ -3,12 +3,12 @@ import json
 from pathlib import Path
 import sys
 
-from .core import KERNEL, Error, compile_source, instruction, invoke, kernel, load
+from .core import Error, check, compile_source, instruction, kernel, load
 from .qiskit_io import angle, parse_qasm, read
 
 
 def _inspect(target, rows):
-    return json.loads(invoke([KERNEL, "--isa"], json.dumps(dict(target=target, rows=rows))))
+    return check(dict(target=target, rows=rows), "--isa")
 
 
 def _unplaced(target):

@@ -26,7 +26,8 @@ def check_logs(ref, folder):
         }
         require(checksum(folder/"README-linux.md") == ref["files"]["README.md"], "bundle README differs")
     else:
-        tests = {linux.SMOKE_LOG: (ref["archive"], ref["files"][linux.KERNEL],
+        binaries = [ref["files"][p] for p in (linux.KERNEL, linux.CHECKER) if p in ref["files"]]
+        tests = {linux.SMOKE_LOG: (ref["archive"], *binaries,
                                   "passed without Lean or Lake on PATH",
                                   "Four examples reproduced", "Bell JIT, report and three device readbacks passed")}
     require(set(ref["logs"]) == tests.keys(), "incomplete smoke test inventory")

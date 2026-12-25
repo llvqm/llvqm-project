@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from . import qir
-from .core import KERNEL, Error, digest, invoke, kernel, lean_source, samples_for, width
+from .core import DRIVER, Error, digest, invoke, kernel, lean_source, samples_for, width
 
 _PROTOCOL = "llvqm.qjit/1"
 
@@ -52,7 +52,7 @@ class FamilySession:
         body, env = lean_source(source.decode(), self.path, self.paths)
         env["LLVQM_OVERRIDE"] = "1"
         body += "\n#llvqm_host qjit\n"
-        invoke([KERNEL, "--check-imports", self.path], body, env)
+        invoke([DRIVER, "--check-imports", self.path], body, env)
         self._directory = tempfile.TemporaryDirectory()
         self._driver = Path(self._directory.name)/"Host.lean"
         try:

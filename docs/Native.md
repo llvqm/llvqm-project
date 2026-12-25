@@ -6,7 +6,8 @@ IBM profile, preserves private result slots, and emits the ordered physical
 operands of each CZ. Wire labels index the chip. They need not start at zero.
 The physical span is one plus the largest address in use.
 
-The kernel reconstructs each candidate in this order.
+The kernel, a [separate checker executable](Verification.md#separate-checker-executable),
+reconstructs each candidate in this order.
 
 1. Bind the source and reduce it to the common gate vocabulary using the
    existing exact Composer decomposition. This keeps the LLVQM phase of

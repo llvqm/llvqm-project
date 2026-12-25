@@ -45,6 +45,33 @@ bits and their weights. `four` checks the C₄ instance with residual −1.
 branch by an overall scalar. `test_projective_boundary` also checks the
 generated controlled circuit, an incomplete pattern and reversed readout.
 
+## Separate checker executable
+
+`lake build` produces two executables. Verdicts come from
+`.lake/build/bin/llvqm-checker`, built from [Checker.lean](../Checker.lean).
+
+| Executable | Operations |
+| --- | --- |
+| `llvqm-checker` | Validate IR, optimize, bind and lower angles, place, route, reconstruct device programs and check a physical ISA |
+| `llvqm` | Start the CLI, check source imports, simulate, preview proposals and validate rule syntax |
+
+The checker reads one JSON request from standard input and writes one JSON
+value. It never reads Lean source. Each operation exists in only one of the
+two, so the driver cannot answer for the checker. A preview from the driver
+is a proposal, and the checker reconstructs it from the original circuit.
+
+The project modules imported by the checker leave out the circuit DSL, the
+source frontends, the simulator and qJIT. Outside the project they import
+`Std` and `Lean.Data.Json` only. `test_import_closure` fails if that changes.
+This is a boundary between source modules. Any import from `Lean` makes the
+toolchain link and initialize its entire library, so both files are about
+the same size and the checker still contains that library.
+
+The theorems and the [audit](../proofs/Audit.lean) speak about the
+definitions that the checker calls. They do not cover `Checker.lean`
+itself, JSON decoding, the Lean compiler or the runtime. The Python readers
+of the final device files are also [separate](Artifacts.md).
+
 ## Coverage of legacy features
 
 ### Circuit execution and proofs

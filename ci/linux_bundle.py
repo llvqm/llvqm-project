@@ -21,7 +21,8 @@ NAME = ROOT + ".tar.gz"
 MANIFEST = "BUNDLE.json"
 RECIPE = "ci/linux_bundle.py"
 KERNEL = ".lake/build/bin/llvqm"
-EXECUTABLES = {KERNEL, "bin/llvqm"}
+CHECKER = ".lake/build/bin/llvqm-checker"
+EXECUTABLES = {KERNEL, CHECKER, "bin/llvqm"}
 EXAMPLES = ("bell", "order", "adaptive", "choose")
 NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-license.txt",
            "libuv/inet-license.txt", "mimalloc/LICENSE")
@@ -67,6 +68,11 @@ def payload_paths(sources):
     return copied, modules
 
 
+def binaries(sources):
+    """Releases up to 0.1.2 had the checker inside the main executable."""
+    return [KERNEL, CHECKER] if "Checker.lean" in sources else [KERNEL]
+
+
 def identity(commit, source_hash, inventory, sources, version=package.VERSION):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "expected a full Git commit")
     return dict(schema="llvqm.linux/1", version=version, platform="linux-x86_64",
@@ -80,7 +86,7 @@ def inspect(archive, source, commit, *, version=package.VERSION):
     root = f"llvqm-{version}-linux-x86_64"
     inventory, sources = index(source, version)
     copied, modules = payload_paths(sources)
-    expected = copied | modules | {KERNEL, "README.md"}
+    expected = copied | modules | {*binaries(sources), "README.md"}
     expected.update(f"examples/{case}.llqir" for case in EXAMPLES)
     expected.update("third-party/lean/" + path for path in LEAN_LICENSES)
     if not historical:
@@ -109,7 +115,7 @@ def inspect(archive, source, commit, *, version=package.VERSION):
                     files[name] = package.sha(data)
                 else:
                     digest = hashlib.sha256()
-                    if name == KERNEL:
+                    if name in (KERNEL, CHECKER):
                         header = stream.read(20)
                         require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00",
                                 "expected a little-endian x86_64 ELF executable")
@@ -152,8 +158,9 @@ def assemble(root, work, manifest, sources):
     files["README.md"] = ((root/"ci/linux/README.md").read_text().replace("@LEAN@", lean)
                           .replace("@VERSION@", package.VERSION).replace("@SOURCE@", manifest["sourceArchive"])
                           .replace("@COMMIT@", manifest["commit"]).encode())
-    subprocess.run(["strip", "--strip-debug", "-o", work/"llvqm", root/KERNEL], check=True)
-    files[KERNEL] = (work/"llvqm").read_bytes()
+    for path in binaries(sources):
+        subprocess.run(["strip", "--strip-debug", "-o", work/"stripped", root/path], check=True)
+        files[path] = (work/"stripped").read_bytes()
     for case in EXAMPLES:
         path = work/(case + ".llqir")
         subprocess.run(["bin/llvqm", "export", f"examples/{case}.llq", "-o", path],
@@ -244,7 +251,7 @@ def build(source, commit, output, adapters=False):
         digest = package.sha(staged.read_bytes())
         line = digest + "  " + NAME
         (work/checksum.name).write_text(line + "\n")
-        log = [line, files[KERNEL] + "  " + KERNEL, *log]
+        log = [line, *(files[path] + "  " + path for path in binaries(sources)), *log]
         (work/SMOKE_LOG).write_text("\n".join(log) + "\n")
         record = dict(schema="llvqm.linux-reference/1", version=package.VERSION, layout="embedded",
                       archive=digest, commit=commit, sourceArchive=source_hash, sourceInventory=inventory,

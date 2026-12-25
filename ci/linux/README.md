@@ -72,10 +72,11 @@ for the coefficient models and the Python session API.
 ## Distribution
 
 Built for Linux x86_64 with Lean @LEAN@. The launcher
-`bin/llvqm` uses the ELF executable `.lake/build/bin/llvqm`. The package
-includes compiled LLVQM modules, Python code, report assets, runtime C
-source, profiles and examples. Python, the Lean toolchain, LLVM, Clang
-and third-party Python adapters are external dependencies.
+`bin/llvqm` uses the ELF executables `llvqm` and `llvqm-checker` in
+`.lake/build/bin`. The package includes compiled LLVQM modules, Python
+code, report assets, runtime C source, profiles and examples. Python, the
+Lean toolchain, LLVM, Clang and third-party Python adapters are external
+dependencies.
 
 Built by [ci/linux_bundle.py](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/ci/linux_bundle.py)
 from commit `@COMMIT@`. The source archive

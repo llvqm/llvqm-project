@@ -1,6 +1,6 @@
 name = "llvqm"
 version = "0.1.2"
-defaultTargets = ["LLVQM", "llvqm"]
+defaultTargets = ["LLVQM", "llvqm", "llvqm-checker"]
 testDriver = "tests"
 
 [[lean_lib]]
@@ -9,6 +9,11 @@ name = "LLVQM"
 [[lean_exe]]
 name = "llvqm"
 root = "Main"
+needs = ["llvqm-checker"]
+
+[[lean_exe]]
+name = "llvqm-checker"
+root = "Checker"
 
 [[lean_exe]]
 name = "tests"
