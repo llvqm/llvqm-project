@@ -258,6 +258,12 @@
   ["LLVQM.Target.Forte.File.enclosure_sound", "8536ee083aba6b7fc64bfd74d65edc829e80b0306c7eabd244c6e5dba9b601f4"],
   ["LLVQM.Target.Forte.File.check_sound", "9903ef049a7da2c87e4cfa06a35a503de29c7a49e33cb8812b106c647b4c66c2"],
   ["LLVQM.Target.Forte.File.phase_error", "a332588daded7402ee81d05ee3c3036e3071f88e48ed8aac57a198bbf92ed169"],
+  ["LLVQM.Target.Kingston.File.document_sound", "216f3a4c6a6de1fd9dc2e93c71d1223155e3692b5b4783bc438c72f1e2ae7123"],
+  ["LLVQM.Target.Kingston.File.publish_sound", "d8c80a6ab1e7ec7f6dcff27b0e764c099b250ecc281edec03dfb491e6964b724"],
+  ["LLVQM.Target.Kingston.File.follow_sound", "69a707d89d2fdc45ad4e93046fe8bf9a0469420303a85e3587e6c49761148526"],
+  ["LLVQM.Target.Kingston.File.enclosure_sound", "f86c42b57f8e21d348a69b8f98a2a0e829bdbedeffa660ac512b7f5ead40ac62"],
+  ["LLVQM.Target.Kingston.File.check_sound", "4b17588141236c53985498039b71099cea9984ac313d2bbf10fee36846720485"],
+  ["LLVQM.Target.Kingston.File.phase_error", "ccca798e815e31447938b443bf98c4c7054d0ea0090937d1dd31a9a6ef6610e8"],
   ["LLVQM.Dynamic.fold_segments", "18a81069fc2e1a26759de4b57e07a2c4d6716af752de254395e16cb25cd3f5fa"],
   ["LLVQM.Dynamic.inverse_product", "5ac8f8f0e58f46575dccef6858f29e5d812ee2c18bd69e90b69137a53767ed7e"],
   ["LLVQM.IR.Rule.collectedRz", "6c8c73e5ea48e0bebfe4fa38f9e8cebd916e519a63ba5d43e0b29d2c453578a1"]

@@ -305,7 +305,10 @@ run_cmd do
     ``Source.denote_vector, ``Source.denote_log, ``Source.denote_bind,
     ``Source.restore_value, ``Source.rebuild_source, ``Source.rebuild_source_projective,
     ``Target.Forte.File.enclosure_sound, ``Target.Forte.File.check_sound,
-    ``Target.Forte.File.phase_error]
+    ``Target.Forte.File.phase_error,
+    ``Target.Kingston.File.document_sound, ``Target.Kingston.File.publish_sound,
+    ``Target.Kingston.File.follow_sound, ``Target.Kingston.File.enclosure_sound,
+    ``Target.Kingston.File.check_sound, ``Target.Kingston.File.phase_error]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let projective := ``Target.Projective.rebuild_sound
   unless targets.contains projective && Target.Projective.theoremName == projective.toString do

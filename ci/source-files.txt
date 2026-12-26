@@ -35,6 +35,7 @@ LLVQM/Target/Forte.lean
 LLVQM/Target/ForteFile.lean
 LLVQM/Target/H2.lean
 LLVQM/Target/Kingston.lean
+LLVQM/Target/KingstonFile.lean
 LLVQM/Target/Merge.lean
 LLVQM/Target/Model.lean
 LLVQM/Target/Native.lean
@@ -131,6 +132,7 @@ proofs/LLVQMProofs/Kingston/Decompose.lean
 proofs/LLVQMProofs/Kingston/Flow.lean
 proofs/LLVQMProofs/Kingston/Realize.lean
 proofs/LLVQMProofs/Kingston/Wire.lean
+proofs/LLVQMProofs/KingstonFile.lean
 proofs/LLVQMProofs/Lawvere.lean
 proofs/LLVQMProofs/Map.lean
 proofs/LLVQMProofs/MathImports.lean

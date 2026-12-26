@@ -42,9 +42,10 @@ result stays unverified. The absolute error bound is rounded upward in
 the output unit, after any declared axis reduction.
 
 A successful comparison covers the encoded value. It gives no bound on
-the device's analog implementation or noise. The OpenQASM and QIR forms are
-individually inspected outside the Lean proof boundary. The
-[IonQ form](#what-lean-checks-in-an-ionq-file) is also checked inside it.
+the device's analog implementation or noise. The QIR form is inspected
+outside the Lean proof boundary. The [IonQ](#what-lean-checks-in-an-ionq-file)
+and [Kingston](#what-lean-checks-in-a-kingston-file) forms are also checked
+inside it.
 
 ## IonQ native input
 
@@ -84,6 +85,63 @@ The Python check is stricter about numbers: it requires the nearest binary64
 value. Three steps remain outside the proof. Python passes the target program
 and the text to the checker, the JSON request is decoded, and IonQ interprets the
 file. A file with the same content but other spacing is rejected.
+
+## Kingston OpenQASM
+
+[Native.md](Native.md#physical-openqasm-30) describes the statements, the two
+registers and the order of the public bits. The Python reader parses the file
+with `openqasm3`, rebuilds the branch graph and passes each statement to the
+check of the device constraints.
+
+### What Lean checks in a Kingston file
+
+After the reader accepts a file, the [checker](../LLVQM/Target/KingstonFile.lean)
+receives the exact target, the text of the file and a decimal for each exact
+angle. From the target it derives the register layout and the nested
+conditionals, and writes the expected text with only those decimals inserted.
+It compares this text with the file character by character. No OpenQASM parser
+takes part, so an extra statement, a comment or an exchanged branch cannot pass
+unnoticed. A wrong decimal in the list, or one that is not in the file, fails.
+
+[`Kingston.File.check_sound`](../proofs/LLVQMProofs/KingstonFile.lean) proves
+the following for an accepted text.
+
+- Its gates, wires, resets, barriers and measurements are those of the target.
+  Different measurements use different bits inside the declared registers.
+- `Document.run` gives the statements a meaning in the order of the text,
+  including the conditionals and the assignments at a return. With the exact
+  angles, it yields the same paths and states as the target, in the same order.
+  At the end the public register holds the public bits in their order.
+- A written angle v differs from the exact angle r + kπ by at most
+  2⁻⁵²·|v| + 10⁻²⁰·|k| + 2⁻¹⁰⁷⁴ radians. No whole turn is removed. `phase_error`
+  halves this bound for the two phases in the matrix of RZ.
+
+The nesting comes from a search for the nearest common continuation. The proof
+does not rely on that search. The checker follows the result through the
+[checked branch graph](../proofs/LLVQMProofs/Routing.lean) and refuses it unless
+both arms arrive at the same place. It also returns its register layout, and
+the build compares it with the layout behind the receipt's `readout`.
+
+The branch structure follows the rules of the release that wrote the build, as
+the schema of its manifest records them. The theorem holds for every version of
+these rules. The checker refuses a version that it does not know, and a file
+whose structure belongs to another version.
+
+These parts remain outside Lean.
+
+- **Device constraints.** The coupling map and the limits on conditionals are
+  checked on the statements that `openqasm3` and the Python reader extract.
+- **Transfer.** Python passes the target program and the text to the checker,
+  and the JSON request is decoded.
+- **Meaning.** `Document.run` states how LLVQM understands OpenQASM 3.0 and the
+  gates `x`, `sx`, `rz` and `cz` of `stdgates.inc`. That IBM's importer and
+  the device agree with it is an assumption.
+- **Results.** `logical_bits` and `qiskit_bits` decode measured bits in Python.
+
+The Python check is stricter about numbers: it requires the nearest binary64
+value. A file with the same content but other spacing is rejected. Files that
+need classical output assignments pass this check, but the pinned ISA does not
+establish support for them, so the build still withholds them.
 
 ## H2 bitcode
 

@@ -7,8 +7,8 @@ import math
 import re
 import warnings
 
-from .artifacts import Codec, radians
-from .core import Error, instruction, width
+from .artifacts import Codec, compare, radians
+from .core import Error, check as kernel_check, instruction, width
 from .native import require_checked
 from .profiles import UnknownCapability, inspect, profile
 from .qir import slots
@@ -346,9 +346,31 @@ def check(data, observed):
     return dict(openqasm="checked", isa="checked", control="checked")
 
 
-CODEC = Codec("kingston", ".qasm", write, expected, read, check, readout)
+def exact(program, data, observed, rules=None):
+    """Let the Lean checker rebuild the complete text from the exact target.
+
+    The decimals are only proposals. Lean compares each one with its exact
+    angle, and then every character of the file. It also returns the register
+    layout, which the readout and the counts decoder rely on. An earlier
+    version of the rules reproduces the branch structure of an older build.
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError as exc:
+        raise Error(f"invalid physical OpenQASM: {exc}") from exc
+    ir = program["flow"]
+    angles = {t: repr(radians(t)) for b in ir["blocks"] for op in b["ops"] for t in op["angles"]}
+    name, addresses, count = _layout(ir)
+    layout = dict(memory=count, direct=name == OUT, slots=sorted(addresses, key=addresses.get))
+    request = dict(program=program, angles=list(angles.items()), text=text)
+    if rules is not None:
+        request["rules"] = rules
+    compare(layout, kernel_check(request, "--kingston"))
+
+
+CODEC = Codec("kingston", ".qasm", write, expected, read, check, readout, exact)
 
 
 def codec(rules):
     """Compare a file with the branch structure of the release that wrote it."""
-    return replace(CODEC, expected=partial(expected, rules=rules))
+    return replace(CODEC, expected=partial(expected, rules=rules), exact=partial(exact, rules=rules))
