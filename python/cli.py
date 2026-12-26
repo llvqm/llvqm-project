@@ -73,17 +73,31 @@ def qjit_command(argv):
     draws = p.add_mutually_exclusive_group()
     draws.add_argument("--samples", type=_path_samples)
     draws.add_argument("--seed", type=_natural)
+    p.add_argument("--shots", type=int, help="run each instance several times in one batch")
+    p.add_argument("--counts", action="store_true", help="group the shots by decoded value")
     a = p.parse_args(argv)
+    if a.counts and a.shots is None:
+        p.error("--counts requires --shots")
+    if a.shots is not None and a.shots < 1:
+        p.error("--shots must be positive")
+    if a.shots is not None and a.samples is not None:
+        p.error("--samples requires a single shot, use --seed with --shots instead")
     status = 0
     with FamilySession(a.input, paths=a.include, max_qubits=a.max_qubits) as session:
-        for line in a.request if a.request is not None else sys.stdin:
+        # Decode each line on its own. An invalid byte belongs to one request.
+        for line in a.request if a.request is not None else sys.stdin.buffer:
             try:
-                request = strict_json(line.encode())
-                record = session.run(request, samples=a.samples, seed=a.seed)
-            except (ValueError, LookupError) as exc:
+                request = strict_json(line.encode() if isinstance(line, str) else line)
+                record = session.run(request, samples=a.samples, seed=a.seed, shots=a.shots)
+                if a.counts:
+                    values = Counter(json.dumps(s["decoded"], sort_keys=True) for s in record.pop("shots"))
+                    record["counts"] = [dict(decoded=json.loads(key), count=n, fraction=n/a.shots)
+                                        for key, n in sorted(values.items())]
+                text = json.dumps(record, allow_nan=False)
+            except (ValueError, LookupError, RecursionError) as exc:
                 status = 1
-                record = {"error": str(exc)}
-            print(json.dumps(record, allow_nan=False), flush=True)
+                text = json.dumps({"error": str(exc)})
+            print(text, flush=True)
     return status
 
 

@@ -1119,13 +1119,25 @@ void __quantum__rt__initialize(Handle h) {
         self.assertEqual({row["draws"] for row in shared}, {5})
 
     def test_jit_incomplete_shot(self):
-        from llvqm.qir import execute_batches
+        from unittest.mock import patch
+        from llvqm.qir import execute_batches, llvm_run
 
         ir = flow(1, [block([op("measure", 0), op("measure", 0, slot=1)], [1])], 1)
+        # Every path needs two draws, so Python rejects the row before lli runs.
+        with patch("llvqm.qir.llvm_run", wraps=llvm_run) as tool:
+            with self.assertRaisesRegex(l.Error, "^qJIT: need at least 2 draws on this path, got 1$"):
+                list(execute_batches(ir, [[[.25], [.75, .25]]], 20))
+            self.assertNotIn("lli", [Path(c.args[0][0]).name for c in tool.call_args_list])
         # invoke appends stdout to stderr on failure. No JSON prefix or suffix
         # may leak, and the next row must not supply the missing second draw.
-        with self.assertRaisesRegex(l.Error, "^qJIT: invalid draw$"):
-            list(execute_batches(ir, [[[.25], [.75, .25]]], 20))
+        branch = flow(1, [block([], [0]), block([op("measure", 0, slot=1)], [1]),
+                          block([op("h", 0), op("measure", 0)], test=0, one=1, zero=0)], 1)
+        for circuit in (ir, branch):
+            with patch("llvqm.qir._fewest_draws", return_value=0), \
+                    self.assertRaisesRegex(l.Error, "^qJIT: need at least 2 draws on this path, got 1$"):
+                list(execute_batches(circuit, [[[.25], [.75, .25]]], 20))
+        with self.assertRaisesRegex(l.Error, r"^qJIT: invalid draw, expected a number in \[0,1\)$"):
+            list(execute_batches(ir, [[[.25, 1.5]]], 20))
 
     def test_jit_zero_draws(self):
         from llvqm.core import run_shots

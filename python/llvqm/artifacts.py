@@ -142,7 +142,7 @@ def strict_json(data):
         doc = json.loads(data.decode("utf-8"), object_pairs_hook=keys, parse_constant=reject)
         json.dumps(doc, allow_nan=False)
         return doc
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, UnicodeError, RecursionError) as exc:
         raise Error(f"invalid JSON artifact: {exc}") from exc
 
 

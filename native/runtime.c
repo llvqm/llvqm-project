@@ -31,6 +31,10 @@ void llvqm_enter(uint64_t block) {
 #endif
 
 static void fail(const char *s) { fprintf(stderr, "qJIT: %s\n", s); exit(2); }
+static void need_draws(size_t need) {
+    fprintf(stderr, "qJIT: need at least %zu draws on this path, got %zu\n", need, available);
+    exit(2);
+}
 static size_t mask(Handle q) {
     if ((uintptr_t)q >= width) fail("invalid wire");
     return (size_t)1 << (uintptr_t)q;
@@ -112,8 +116,9 @@ void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {
 }
 static bool measure(Handle q, Handle r, bool reset) {
     double sample;
-    if (draws >= available || scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1))
-        fail("invalid draw");
+    if (draws >= available) need_draws(draws + 1);
+    if (scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1))
+        fail("invalid draw, expected a number in [0,1)");
     ++draws;
     size_t bit = mask(q);
     double p[2] = {0,0};
@@ -217,10 +222,11 @@ static void sample_terminal(size_t shots) {
     draws = measured;
     for (size_t s = 0; s < shots; ++s) {
         if (scanf("%zu", &available) != 1) fail("missing draw count");
-        if (available < measured) fail("invalid draw");
+        if (available < measured) need_draws(measured);
         for (size_t d = 0; d < measured; ++d) {
             double u;
-            if (scanf("%lf", &u) != 1 || !(u >= 0 && u < 1)) fail("invalid draw");
+            if (scanf("%lf", &u) != 1 || !(u >= 0 && u < 1))
+                fail("invalid draw, expected a number in [0,1)");
             data[s * measured + d].sample = u;
         }
         discard_unused();
