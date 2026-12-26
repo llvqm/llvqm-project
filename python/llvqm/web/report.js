@@ -152,11 +152,13 @@
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
     if (input.family) {
-      const checked = input.family.status === "reference-checked";
+      // verify-build does not run the Lean source again, so this status is
+      // what the build recorded. Do not style it like a completed check.
+      const recorded = input.family.status === "reference-checked";
       const kind = input.family.entry === "coherent" ? tr("Coherent", "コヒーレント") : tr("Measured", "測定付き");
-      const label = checked ? tr("Family matches reference graph", "回路族は参照グラフと一致") :
+      const label = recorded ? tr("Recorded at build: family matches reference graph", "ビルド時の記録: 回路族は参照グラフと一致") :
         tr("Unproved family · no reference graph", "回路族は未証明 · 参照グラフなし");
-      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (checked ? "ok" : "unknown"))));
+      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (recorded ? "" : "unknown"))));
     }
     const notes = data.diagnostics.filter(d => !d.device).map(item => {
       const status = item.severity === "unverified" ? 3 : 1;
@@ -257,6 +259,7 @@
       const score = c.metrics ? box("stats small-stats",
         metric(tr("Worst-path 2Q", "2量子ビットゲート数（最大）"), c.metrics.path_two_qubit_max),
         metric(tr("Depth bound", "深さ上限"), c.metrics.path_depth_bound),
+        c.metrics.pulses === undefined ? null : metric(tr("1Q pulses", "1量子ビットパルス数"), c.metrics.pulses),
         metric(tr("Phase ancillas", "位相補助"), c.ancillas)) : null;
       const plan = details(tr("Placement and reasoning", "配置と選定理由"),
         c.diagnostic ? null : el("p", "", reason(c, search)),
@@ -300,9 +303,14 @@
     next.title = tr("Next candidate", "次の候補");
     next.setAttribute("aria-label", next.title);
     next.disabled = selector.options.length < 2;
+    const skipped = (search.notTried || []).map(row => muted(
+      tr("Not tried (budget): the same plan with one clean spare wire for the phase correction. --budget " +
+           row.budget + " includes it.",
+         "未試行（探索数の上限）: 同じ計画で、位相補正に予備の量子ビットを1個使う候補があります。--budget " +
+           row.budget + " にすると試します。")));
     right.append(box("row", caption, box("picker", selector, next)),
       muted(search.eligible + " / " + search.tried + tr(" eligible · seed ", " 件合格 · シード ") + search.seed),
-      body);
+      ...skipped, body);
     change();
     host.replaceChildren(box("split", left, right));
   }

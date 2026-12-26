@@ -9,7 +9,7 @@ from llvqm.forte import check_native, logical_bits
 from llvqm.native import lower
 from llvqm.profiles import UnknownCapability, profile
 from llvqm.routing import RouteError
-from test_kingston import assert_embedded, native_matrix, reference
+from test_kingston import assert_embedded, native_matrix, random_circuit, reference
 from test_targets import all_gates
 
 
@@ -67,6 +67,42 @@ class Forte(unittest.TestCase):
                 self.assertEqual(len(p["flow"]["blocks"][0]["ops"]), len(p["origins"][0]))
                 physical = pulses(result["terminal"], p["flow"]["qubits"])
                 assert_embedded(physical, reference(ir), labels)
+
+    def test_partial_interactions(self):
+        """One ZZ through part of a turn replaces two entanglers (issue #185)."""
+        from llvqm.ionq import CODEC, write
+        from llvqm.artifacts import verify
+        for angle in ["pi/4", "-pi/3", "pi/2", "3*pi", "29*pi/8", "1/7", "-22/7+pi/5"]:
+            for ops in ([op("cx", 0, 1), op("rz", 1, angles=[angle]), op("cx", 0, 1)],
+                        [op("cp", 1, 0, angles=[angle])]):
+                with self.subTest(angle=angle, ops=len(ops)):
+                    ir = flow(2, [block(ops)], 0)
+                    result = lower(ir, "forte", labels=[1, 0])
+                    p = result["program"]
+                    zz = [u for u in result["terminal"]["pulses"] if u["name"] == "zz"]
+                    self.assertLessEqual(len(zz), 1)
+                    self.assertTrue(all(0 <= radians(u["angles"][0]) <= np.pi/2 for u in zz))
+                    n = p["flow"]["qubits"]
+                    assert_embedded(pulses(result["terminal"], n), reference(ir), [1, 0])
+                    verify(p, CODEC, write(p))
+        qft = flow(5, [block([u for i in range(5) for u in
+                              [op("h", i)] + [op("cp", j, i, angles=[f"pi/{2**(j-i)}"])
+                                              for j in range(i+1, 5)]])], 0)
+        tape = lower(qft, "forte")["terminal"]
+        self.assertEqual(sum(u["name"] == "zz" for u in tape["pulses"]), 10)
+
+    def test_joined_pulses(self):
+        from llvqm.metrics import device_metrics
+        for seed in range(12):
+            with self.subTest(seed=seed):
+                ir = random_circuit(seed)
+                separate, joined = (lower(ir, "forte", rules=rules) for rules in (2, 3))
+                before, after = (device_metrics("forte", r["program"]["flow"]) for r in (separate, joined))
+                self.assertLessEqual(after["two_qubit"], before["two_qubit"])
+                self.assertLess(after["pulses"], before["pulses"])
+                p = joined["program"]
+                self.assertEqual(len(p["flow"]["blocks"][0]["ops"]), len(p["origins"][0]))
+                assert_embedded(pulses(joined["terminal"], p["flow"]["qubits"]), reference(ir), [0, 1])
 
     def test_relative_phase(self):
         for angle in ["pi/2", "3*pi", "1/7"]:

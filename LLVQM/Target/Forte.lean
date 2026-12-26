@@ -57,7 +57,113 @@ def scalar (q : Nat) (a : Angle) : Result (List Op) := do
     | 2 => [x q,flip q 1]
     | _ => [x q,half q 0,half q 0]
 
-def backend (alternate : Bool) : Backend := ⟨.forte, expand alternate, scalar⟩
+/-! Between two entanglers a wire keeps GPi2 pulses only. The rest is one
+frame, a Z rotation or a GPi, which moves to the end of the wire. A frame
+rotation is written as rz here and becomes two GPi pulses at the end. -/
+section
+open Merge
+
+def gpi := turnOp "gpi"
+def gpi2 := turnOp "gpi2"
+
+def zzTurn (a b : Nat) (t : Turn) : Op := ⟨"zz",[a,b],[t.angle.render],0⟩
+def quarter := Turn.pi (1/2)
+def turnZ (qs : List Nat) := qs.map (Merge.rz · (Turn.pi 1))
+
+/-- ZZ commutes with rz. GPi turns the angle of ZZ around, which only the
+maximal gate can undo with local rotations. -/
+def cross (tape : List Entry) (g : Op) (t : Turn) (w : Nat) : Option Step := do
+  let (v,d) ← (recent w 1 tape).head?
+  guard (v.wires = [w])
+  if v.name = "rz" then some ⟨[w],d,[g,v],zero⟩
+  else if v.name = "gpi" && t = quarter then some ⟨[w],d,[g] ++ turnZ g.wires ++ [v],pi (-1/2)⟩
+  else none
+
+/-- One ZZ of angle s and pulses at angle p around it. Reach the range
+0 to π/2 of the native gate with a flip or a half turn. -/
+def interaction (a b c : Nat) (s p : Turn) : List Op × Angle :=
+  let half := Turn.pi 1
+  let (one,opposite) := (gpi2 c p, gpi2 c (p.add half))
+  if 0 ≤ s.size then
+    if s.size ≤ 1/2 then ([one, zzTurn a b s, one],zero)
+    else ([opposite, zzTurn a b (half.sub s), one] ++ turnZ [a,b],pi (1/2))
+  else if -1/2 ≤ s.size then ([opposite, zzTurn a b s.neg, opposite],pi 1)
+  else ([one, zzTurn a b (half.add s), opposite] ++ turnZ [a,b],pi (-1/2))
+
+/-- Two entanglers on one pair with pulses on one wire between them need a
+single entangler. -/
+def fuse (tape : List Entry) (a b : Nat) (t : Turn) : Option Step := do
+  let near := fun (q : Nat) => (recent q 3 tape).span (·.1.wires = [q])
+  let (xs,(v,d) :: _) := near a | none
+  let (ys,(_,e) :: _) := near b | none
+  guard (d = e && v.name = "zz")
+  let s ← Turn.read v
+  let (c,between) ← match xs, ys with
+    | us, [] => some (a,us)
+    | [], us => some (b,us)
+    | _, _ => none
+  let step := fun (new : List Op) (phase : Angle) => some (Step.mk [a,b] d new phase)
+  match between with
+  | [] =>
+    let total := s.add t
+    if total = Turn.pi 1 then step (turnZ [a,b]) (pi (1/2))
+    else if total.size ≤ 1/2 then step [zzTurn a b total] zero
+    else
+      let flip := gpi c (Turn.pi 0)
+      step ([flip, zzTurn a b ((Turn.pi 1).sub total), flip] ++ turnZ [a,b]) (pi (1/2))
+  | [(u,_)] =>
+    guard (s = quarter && t = quarter && u.name = "gpi2")
+    step [u,v,u] zero
+  | [(u,_),(u₀,_)] =>
+    guard (s = quarter && t = quarter && u.name = "gpi2" && u₀.name = "gpi2")
+    let α ← Turn.read u₀
+    let β ← Turn.read u
+    let δ := (β.sub α).wrap.1
+    let (new,phase) := interaction a b c δ (α.add quarter)
+    step (new ++ [Merge.rz c (δ.sub (Turn.pi 1))]) phase
+  | _ => none
+
+def shorten (tape : List Entry) (u : Op) : Option Step :=
+  match u.wires with
+  | [q] => do
+    let a ← Turn.read u
+    let before := (recent q 1 tape).head?.filter (·.1.wires = [q])
+    let join := do
+      let (v,d) ← before
+      let b ← Turn.read v
+      let step := fun (new : List Op) (phase : Angle) => some (Step.mk [q] d new phase)
+      match v.name, u.name with
+      | "rz", "rz" => step [Merge.rz q (a.add b)] zero
+      | "gpi", "rz" => step [gpi q (b.add a.half)] zero
+      | "rz", "gpi" => step [gpi q (a.sub b.half)] zero
+      | "gpi", "gpi" => step [Merge.rz q ((a.sub b).add (a.sub b))] zero
+      | "rz", "gpi2" => step [gpi2 q (a.sub b), v] zero
+      | "gpi", "gpi2" => step [gpi2 q ((b.add b).sub a), v] zero
+      | "gpi2", "gpi2" =>
+        let δ := (a.sub b).wrap.1
+        if δ = Turn.pi 0 then step [gpi q a] (pi (-1/2))
+        else if δ = Turn.pi 1 then step [] zero
+        else if δ = quarter then step [u, Merge.rz q (Turn.pi (-1/2))] zero
+        else if δ = quarter.neg then step [u, Merge.rz q quarter] zero
+        else none
+      | _, _ => none
+    (if u.name = "rz" then reduced q a else none) <|> join
+  | [a,b] => do
+    let t ← Turn.read u
+    cross tape u t a <|> cross tape u t b <|> fuse tape a b t
+  | _ => none
+
+/-- Write the frames that reach the end of the run as native pulses. -/
+def finish (_ : List Entry) (u : Op) : Option Step := do
+  let [q] := u.wires | none
+  guard (u.name = "rz")
+  let a ← Turn.read u
+  return ⟨[],0,[gpi q (Turn.pi 0), gpi q a.half],zero⟩
+
+end
+
+def backend (alternate : Bool) : Backend :=
+  { family := .forte, expand := expand alternate, scalar, shorten := some shorten, finish }
 
 
 structure Tape where

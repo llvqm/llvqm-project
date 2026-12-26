@@ -171,7 +171,7 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
 
 def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
           alternate=False, lines=None, hints=None, passes=(), optimized=None, global_phase="exact",
-          phase_spare=False, lookahead=False, projective_prefix=0):
+          phase_spare=False, lookahead=False, projective_prefix=0, rules=None):
     theorem = theorem_for(global_phase)
     data = profile(device) if isinstance(device, str) else require(device)
     labels = list(range(ir["qubits"])) if labels is None else list(labels)
@@ -189,10 +189,10 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         expanded = kernel(optimized, "expand", bindings=bindings)
         action = "pipeline"
     try:
-        view = check_control(expanded, data)
+        view = check_control(expanded, data, rules=rules)
         if hints is None:
             hints = propose(expanded, labels, topology, retain=retain, reverse=reverse,
-                            lookahead=lookahead)
+                            lookahead=lookahead, rules=rules)
     except RouteError as exc:
         shortened = global_phase == "projective" and preview["shortened"]
         raise _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened) from exc
@@ -200,7 +200,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
         result = kernel(ir, action, passes=passes, bindings=bindings, device=data["device"],
                         revision=data["revision"], graph=topology, placement=labels,
                         hints=hints, alternate=alternate, initialZero=data["initial_zero"], phaseSpare=phase_spare,
-                        projectivePrefix=projective_prefix)
+                        projectivePrefix=projective_prefix, **({} if rules is None else {"rules": rules}))
     except Error as exc:
         if "phase synthesis" in str(exc):
             raise UnknownCapability(str(exc)) from exc
@@ -215,7 +215,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
     aux = result["allocation"]["wire"]
     if (program["device"] != data["device"] or program["revision"] != data["revision"]
             or program["placement"] != labels or program["ancilla"] != aux
-            or (phase_spare and aux is None)
+            or (phase_spare and aux is None and rules in (1, 2))
             or (aux is not None and (not data["initial_zero"] or aux in labels
                                       or not 0 <= aux < data["qubits"]))):
         raise Error("inconsistent native target or phase allocation")
@@ -226,7 +226,7 @@ def lower(ir, device, bindings=(), *, labels=None, retain=False, reverse=False,
                 or aux is not None):
             raise Error("projective input or phase allocation differs from preview")
     physical = program["flow"]
-    if check_control(physical, data) != view:
+    if check_control(physical, data, rules=rules) != view:
         raise Error("native control structure changed")
     if data["device"] == "forte":
         from .forte import check_native

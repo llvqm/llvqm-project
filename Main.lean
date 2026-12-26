@@ -58,6 +58,7 @@ private structure Request where
   capacity : Option Nat := none
   initialZero : Option Bool := none
   projectivePrefix : Option Nat := none
+  rules : Option Nat := none
   deriving FromJson
 
 /-- Simulate, explain or preview. None of these results accepts a circuit,
@@ -70,8 +71,10 @@ private def assist (input : String) : LLVQM.Result String := do
     let some capacity := r.capacity | throw "missing capacity"
     let some device := r.device | throw "missing device"
     let q ← p.optimize (r.passes.getD [])
+    let merged := if r.rules.getD Routing.currentRules ≥ 3 then Target.Check.mergedResiduals
+      else fun _ _ => []
     return (← Target.Phase.preview q r.bindings device capacity
-      (r.initialZero.getD false) r.placement).compress
+      (r.initialZero.getD false) r.placement merged).compress
   | "expandOrigins" =>
     -- Reuse exactly the gate expansion used for the routing preview.
     let c := p.flow

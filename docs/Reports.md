@@ -20,6 +20,8 @@ rounding record. Use that JSON for rechecks.
 Known diagnostics have Japanese explanations with the original message in a
 disclosure. Pass history shows changed blocks and instruction counts in the
 edited ranges. Full rewrite records and hashes remain in the build JSON.
+The status of a [circuit family](Guide.md) carries the note that it was
+recorded at build time, because `verify-build` does not check it.
 The exact transformation theorem, constraint checks and file checks have separate
 indicators. A dash means the check is pending or unavailable.
 

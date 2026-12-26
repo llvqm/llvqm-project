@@ -301,6 +301,28 @@ private def testPhysical : IO Unit := do
     for i in [:8] do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 4)))
 
+/-- A strategy cannot change the operator, its scalar or the order of
+    pulses that do not commute. -/
+private def testMerge : IO Unit := do
+  let x : Op := ⟨"x",[0],[],0⟩
+  let cz : Op := ⟨"cz",[0,1],[],0⟩
+  let sx : Op := ⟨"sx",[0],[],0⟩
+  let attempt (ops : List Op) (step : Target.Merge.Step) :=
+    let last := ops.length - 1
+    Target.Merge.run 2 (fun tape _ => if tape.length = last then some step else none) 9
+      ⟨[],ops.map (⟨·,0⟩),Target.Phase.zero⟩
+  requireTest (attempt [x,x] ⟨[0],1,[],Target.Phase.zero⟩).isOk "two equal pulses cancel"
+  requireTest (!(attempt [sx,sx] ⟨[0],1,[],Target.Phase.zero⟩).isOk) "pulse dropped"
+  requireTest (attempt [sx,sx] ⟨[0],1,[x],Target.Phase.zero⟩).isOk "two half pulses"
+  requireTest (!(attempt [sx,sx] ⟨[0],1,[x],Target.Phase.pi 1⟩).isOk) "wrong scalar"
+  requireTest (!(attempt [x,cz,x] ⟨[0],2,[],Target.Phase.zero⟩).isOk) "pulse moved across a CZ"
+  requireTest (attempt [x,⟨"x",[1],[],0⟩,x] ⟨[0],2,[],Target.Phase.zero⟩).isOk "pulse on another wire"
+  -- The scalar of a run is recorded between -π and π.
+  let b := Target.Forte.backend false
+  let d ← IO.ofExcept (Target.Native.raw b 1 [⟨"tdg",[0],[],0⟩])
+  let some short := Target.Native.shorten b 1 d | throw (IO.userError "joined pulses")
+  requireTest (short.amount.render == "-pi/8") "small scalar"
+
 private def testForte : IO Unit := do
   let b := Target.Forte.backend false
   let u := Op.mk "cx" [0,1] [] 0
@@ -309,7 +331,7 @@ private def testForte : IO Unit := do
   requireTest (!(Target.Exact.verify 2 u xs Target.Phase.zero).isOk) "Forte scalar omitted"
   requireTest (!(Target.Exact.verify 2 u (xs.drop 1) (Target.Phase.pi (-1/4))).isOk)
     "Forte pulse removed"
-  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none,⟨3,none,true⟩⟩
+  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none,⟨3,none,true⟩,false⟩
   discard <| IO.ofExcept (Target.Native.onData ctx (Target.Phase.pi (1/4)))
   requireTest (!(Target.Native.onData ctx (Target.Phase.pi (1/8))).isOk) "no extra data wire"
 
@@ -322,10 +344,10 @@ private def testH2 : IO Unit := do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 8)))
 
 private def testReadback : IO Unit := do
-  let ctx : Target.Native.Context := ⟨Target.Kingston.backend false,2,[0,1],some 2,⟨3,none,true⟩⟩
+  let ctx : Target.Native.Context := ⟨Target.Kingston.backend false,2,[0,1],some 2,⟨3,none,true⟩,false⟩
   let gate := Op.mk "x" [0] [] 0
   let pulse := Op.mk "rz" [2] ["pi/4"] 0
-  let seg : Target.Native.Segment := ⟨.run [gate],⟨[gate],[1],Target.Phase.zero⟩,[pulse]⟩
+  let seg : Target.Native.Segment := ⟨.run [gate],⟨[gate],[1],Target.Phase.zero,none⟩,[pulse]⟩
   requireTest (Target.Native.readable ctx seg) "ordinary data and phase pulses"
   requireTest (!Target.Native.readable ctx {seg with extra := [{pulse with wires := [0]}]})
     "correction address leaks into the data"
@@ -342,13 +364,17 @@ private def testTransport : IO Unit := do
   let path := [a,b]
   let src : Block := { ops := [physical] }
   let dst : Block := { ops := path.map Routing.Mark.emit }
-  let ok := Routing.Transport.agrees 3 xs
+  let ok := Routing.Transport.agrees 3 (fun _ => xs) xs
   requireTest (ok src dst path) "terminal relabeling"
   requireTest (!ok src src path) "missing exchange"
   requireTest (!ok src {dst with one := 1} path) "wrong branch target"
   requireTest (!ok {src with test := -2} {dst with test := -2} path) "layout at join"
   requireTest (ok {src with test := -2} {dst with test := -2, ops := [a,b,a].map Routing.Mark.emit}
     [a,b,a]) "restored layout"
+  let moved := Routing.Transport.agrees 3 (fun k => if k = 1 then [0,2] else xs) xs
+  let jump := {src with test := -2, one := 1}
+  requireTest (moved jump {dst with test := -2, one := 1} path) "layout of the next block"
+  requireTest (!moved {jump with test := 0} {dst with test := 0, one := 1} path) "layout of one arm"
   requireTest (!Routing.Transport.valid 3 xs [⟨0,.execute ⟨"x",[1],[],0⟩⟩])
     "unassigned physical operand"
 
@@ -475,6 +501,7 @@ def main : IO Unit := do
   testH2
   testReadback
   testForte
+  testMerge
   testPhysical
   testPlacement
   testRecorded

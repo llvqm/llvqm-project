@@ -19,12 +19,41 @@ reconstructs each candidate in this order.
    operator. The equality includes the exact residual phase. On Kingston
    SX followed by Rz(π/2) and SX implements H exactly. Two such H gates
    around a CZ implement CX. A SWAP uses three directed CX templates.
+   The pulses of a coherent interval are then [joined](#joined-pulses).
 4. Accumulate the residuals in each coherent interval. Check a scalar
    correction on a data wire or emit a checked correction on a single
    reusable zero wire under the [allocation rule](Phase.md).
 5. Check the physical instruction list against the pinned ISA. Check both
    arms of each structured condition. Measurement, reset and nested
    control inside an IBM conditional are rejected. No hardware is contacted.
+
+## Joined pulses
+
+The template of each gate stands alone, so neighboring templates often
+meet in pulses that one shorter list can replace. On Kingston and Forte
+the kernel shortens the list of a coherent interval as follows.
+
+- Kingston sums adjacent Rz angles, moves Rz and X through a CZ, joins two
+  SX into one X, turns SX Rz(kπ/2) SX into a single SX, and cancels two equal
+  CZ. A Bell pair uses one CZ and three SX or X pulses.
+- Forte keeps Z rotations as a frame and changes the axes of the later
+  pulses. It joins two ZZ on one pair when at most two GPi2 pulses on one
+  of the wires stand between them. `cx; rz(t); cx` and a controlled phase
+  become one ZZ through a part of a quarter turn. The angle of each ZZ stays
+  between zero and one quarter turn.
+
+The search for a replacement is untrusted. The kernel compares the exact
+matrices of the replaced pulses and their replacement, up to a recorded
+scalar that enters the phase debt of the interval. It also checks that
+every pulse in between acts on other wires or commutes with the moved
+one. [Merge](../proofs/LLVQMProofs/Merge.lean) proves that such steps preserve
+the operator. The kernel uses the shorter list only when it has no more
+two-qubit gates and no more pulses, including the phase correction.
+A joined pulse has the source positions of all gates that contribute to
+it. H2 keeps the separate templates. Barriers, measurements, resets and
+branches end an interval, and nothing is joined across them.
+A build records its version of these rules through the manifest schema,
+so [older manifests](Build.md) still rebuild with their original pulses.
 
 ## What the proofs cover
 
@@ -107,7 +136,8 @@ stores radians. The external axis is the angle divided by 2π in turns,
 with a period of one turn. ZZ(t) applies exp(−iπt Z⊗Z) and is checked
 in the interval from zero to one quarter turn. A quarter-turn ZZ with
 two local rotations implements exp(iπ/4) CZ. The checker retains the
-residual −π/4, including when a CX is part of a SWAP.
+residual −π/4, including when a CX is part of a SWAP. Interactions
+through smaller angles come from [joined pulses](#joined-pulses).
 
 Forte accepts straight-line circuits with implicit final readout. Each
 terminal measurement must address a different data wire. Barriers are

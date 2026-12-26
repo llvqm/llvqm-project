@@ -351,7 +351,7 @@ theorem rebuild_source [Readout α] {c : Circuit α} {cfg : Config} {p : Checked
               (Routing.Transport.embed entry start)) := by
   obtain ⟨_,_,params,_⟩ := compile_sound direct compiled
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,env,he,_,entry,frame,paths⟩ := Target.Check.rebuild_sound ok
-  exact ⟨env, params ▸ he, entry, frame, fun start => emitted_paths direct compiled (paths _ _ start)⟩
+  exact ⟨env, params ▸ he, _, frame, fun start => emitted_paths direct compiled (paths _ _ start)⟩
 
 /-- The same for standalone output with an unobservable global phase. -/
 theorem rebuild_source_projective [Readout α] {c : Circuit α} {cfg : Config} {p : Checked}

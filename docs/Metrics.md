@@ -11,6 +11,13 @@ barriers and three-wire gates do not count as two-wire gates.
 operands in the whole graph and on the most expensive path respectively.
 The two path maxima are computed independently.
 
+The metrics of a candidate for Kingston or Forte also have `pulses`, the
+number of physical one-qubit pulses once per stored block. These are SX and
+X on Kingston and GPi and GPi2 on Forte. An Rz on Kingston only changes the
+frame of later pulses and does not count here, although it counts in
+`gates`. The CLI and the report show the number as 1Q pulses. It does not
+take part in the ranking.
+
 `path_depth_bound` schedules each operation after the previous operations
 on its wires and synchronizes the wires of a barrier without charging a
 gate. Measurement and reset each cost one layer. A block boundary starts
@@ -51,6 +58,11 @@ the search pairs each eligible plan with a second proposal using a clean
 phase wire. Both count toward the budget. A budget of one keeps the
 baseline, and a budget of two can compare both strategies on that layout.
 When no optional wire is eligible, the next slot goes to another plan.
+A circuit whose separate templates leave no phase can still get one from
+[joined pulses](Native.md#joined-pulses). Then every plan after the baseline
+allows the spare wire without a second proposal. The kernel joins pulses
+only where that does not raise the cost, corrections included, and leaves
+the wire out when nothing needs it.
 Later plans vary the order of cancellation and rotation passes, native decompositions,
 connected layouts and whether to retain terminal SWAPs. For sparse coupling graphs the placer
 attempts a connected embedding of the interactions. It follows chains
@@ -62,17 +74,26 @@ the interaction graph as far as possible. The report records every
 plan that was tried. This is a bounded comparison, with no claim of
 global optimality.
 
-For a single block that does not embed directly, the placer also tries
-up to 32 seeded connected patches. It routes the interaction list backwards
-to suggest an initial placement, then scores it forwards. Plans marked
+For a circuit that does not embed directly, the placer also tries
+up to 32 seeded connected patches. It routes the interactions of all blocks
+backwards to suggest an initial placement, then scores it forwards. Plans marked
 `lookahead` keep up to 16 layouts and score SWAPs against the next eight
 two-qubit gates. They split a shortest path between the two endpoints,
 considering up to three such paths. The search is limited to 2–128
 interactions and at most 24 occupied wires. Longer streams and directed
 graphs without a connected bidirectional subgraph keep the ordinary
-shortest-path search. Only blocks ending in a return may keep a changed
-layout. A SWAP still needs two occupied wires on a bidirectional edge.
-Rechecking older manifests reproduces their original routing choices.
+shortest-path search. A SWAP still needs two occupied wires on a
+bidirectional edge.
+
+A plan with `retain` leaves each SWAP in place, and a block starts in the
+layout in which its predecessors end. The blocks that lie on every path
+are planned together and determine these layouts. Where two paths meet in
+a block, the kernel requires the same layout on both. An arm that moved
+wires returns to that layout with SWAPs before its last branch, or after
+each gate when this is cheaper. The `entry` and `exit` of each block in
+`parts` record the layouts, and a missing `entry` means the initial
+placement. Rechecking older manifests reproduces their original routing
+choices, which restored the initial placement before every branch.
 
 A proposal supplies decisions and routing hints. The Lean kernel starts
 with the validated source and rebuilds the optimized input, parameter
@@ -114,9 +135,19 @@ the cost keys, in priority order.
 
 Ties favor fewer phase wires, then the earlier proposal. Each new plan
 records `phaseSpare` and the report records the full ranking order.
-`verify-build` reconstructs these decisions and rechecks the winning
-artifact. Earlier manifests without `phaseSpare` retain their original
-proposal sequence and wire-first ranking during verification.
+`verify-build` rebuilds every candidate that passed, compares its recorded
+costs and evidence, ranks them again and rechecks the winning artifact.
+It takes the verdict of a rejected candidate from the manifest, and the
+files of the other candidates no longer exist. Earlier manifests without
+`phaseSpare` retain their original proposal sequence and wire-first ranking
+during verification.
+
+A small budget can end the search before the variant with a clean spare
+wire for the phase correction. If a bounded preview shows that this variant
+is eligible, the search record lists it under `notTried` with the reason
+`budget` and the budget that includes it. The CLI and the report show the
+same note. The preview does not route or check the variant and says nothing
+about its cost. The note does not affect the verdict.
 
 Metrics refer to the checked physical graph. They count CZ on Kingston,
 ZZ on Forte and two-operand QIR gate calls on H2, before any vendor

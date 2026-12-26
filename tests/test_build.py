@@ -1,5 +1,6 @@
 from copy import deepcopy
 from itertools import product
+import hashlib
 import json
 import os
 import sys
@@ -55,7 +56,6 @@ class Batch(unittest.TestCase):
                         self.assertIsNone(report["directory"])
 
     def test_manifest_versions(self):
-        import hashlib
         from llvqm.report import report_data
         fixture = ROOT/"tests/fixtures/v0.1.0"
         saved = json.loads((fixture/"manifest.json").read_bytes())
@@ -66,24 +66,75 @@ class Batch(unittest.TestCase):
             llvqm.recheck_build(saved, fixture)
         with tempfile.TemporaryDirectory() as tmp:
             current = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
-            self.assertEqual(current["schema"], "llvqm.build/2")
+            self.assertEqual(current["schema"], "llvqm.build/3")
             self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
-            # The v0.1.1 schema already includes phase evidence.
-            self.assertEqual(llvqm.recheck_build(dict(current, schema="llvqm.build/1"))["rechecked"], 1)
-            # Earlier exact builds had no optional proposal bit and ranked by wires first.
-            from llvqm.core import digest
-            previous = deepcopy(current)
-            report = previous["devices"]["forte"]["search"]
-            report["order"] = ["ancillas", "path_two_qubit_max", "path_depth_bound", "id"]
-            row, = report["candidates"]
-            del row["plan"]["phaseSpare"]
-            evidence = row["evidence"]
-            evidence["fields"]["proposal"] = digest(row["plan"])
-            evidence["sha256"] = digest(evidence["fields"])
-            self.assertEqual(llvqm.recheck_build(previous)["rechecked"], 1)
+            with self.assertRaisesRegex(llvqm.Error, "schema"):
+                llvqm.recheck_build(dict(current, schema="llvqm.build/4"))
             del current["globalPhase"]
             with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
                 llvqm.recheck_build(current)
+
+    def test_untouched_v0_1_1_manifest(self):
+        # Written by the released v0.1.1. Its phase wire has a pulse pair in
+        # the second segment, whose phase debt is zero.
+        fixture = ROOT/"tests/fixtures/v0.1.1/zero-debt"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(saved["schema"], "llvqm.build/1")
+        self.assertEqual(saved["devices"]["forte"]["transformation"]["phase"]["corrected"], 2)
+        self.assertEqual(llvqm.recheck_build(saved, fixture)["rechecked"], 1)
+        changed = deepcopy(saved)
+        changed["devices"]["forte"]["search"]["candidates"][0]["phase"]["corrected"] = 1
+        with self.assertRaisesRegex(llvqm.Error, "corrected"):
+            llvqm.recheck_build(changed, fixture)
+        with tempfile.TemporaryDirectory() as tmp:
+            again = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(again["devices"]["forte"]["transformation"]["phase"]["corrected"], 1)
+
+    def test_losing_costs_are_rebuilt(self):
+        ops = [op("h", q) for q in range(5)] + [op("cp", 0, 1, angles=["pi/4"])]
+        ir = flow(5, [block(ops + [op("measure", q, slot=q) for q in range(5)], list(range(5)))], 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            good, plain = (llvqm.build(ir, targets="forte", budget=b, output_dir=tmp) for b in (2, 1))
+        # Select the genuine artifact with 54 two-qubit gates by raising the
+        # recorded cost of the better candidate.
+        new, old = good["devices"]["forte"], plain["devices"]["forte"]
+        rows = new["search"]["candidates"]
+        self.assertEqual([r["metrics"]["path_two_qubit_max"] for r in rows], [53, 1])
+        rows[1]["metrics"]["path_two_qubit_max"] = 60
+        rows[1]["rank"] = 2
+        rows[0] = dict(old["search"]["candidates"][0], rank=1)
+        new["search"]["selected"] = 0
+        new["transformation"], new["artifact"] = old["transformation"], old["artifact"]
+        good["files"], good["directory"] = plain["files"], plain["directory"]
+        with self.assertRaisesRegex(llvqm.Error, r"candidate #1: .*path_two_qubit_max"):
+            llvqm.recheck_build(good)
+
+    def test_skipped_spare_wire(self):
+        from llvqm.build import describe
+        ops = [op("h", q) for q in range(5)] + [op("cp", 0, 1, angles=["pi/4"]), op("h", 0), op("h", 1)]
+        reads = [op("measure", q, slot=q) for q in range(5)]
+        ir = flow(5, [block(ops + reads, list(range(5)))], 5)
+        zero = flow(5, [block([op("h", q) for q in range(5)] + reads, list(range(5)))], 5)
+        full = flow(36, [block(ops + reads, list(range(5)))], 5)
+        skipped = [dict(variant="phaseSpare", reason="budget", budget=2)]
+        cases = [(ir, dict(budget=1), skipped), (ir, dict(budget=2), []), (ir, dict(budget=3), []),
+                 (zero, dict(budget=1), []), (full, dict(budget=1), []),
+                 (ir, dict(budget=1, global_phase="projective"), [])]
+        with tempfile.TemporaryDirectory() as tmp:
+            for case, options, expected in cases:
+                with self.subTest(qubits=case["qubits"], **options):
+                    result = llvqm.build(case, targets="forte", output_dir=tmp, **options)
+                    search = result["devices"]["forte"]["search"]
+                    self.assertEqual(search["notTried"], expected)
+                    self.assertEqual("--budget 2 includes it" in describe(result), bool(expected))
+                    self.assertEqual(result["diagnostics"] if not result["status"] else [], [])
+                    if not result["status"]:
+                        self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+                    if expected:
+                        self.assertEqual(result["status"], 0)
+                        search["notTried"] = []
+                        with self.assertRaisesRegex(llvqm.Error, "notTried"):
+                            llvqm.recheck_build(result)
 
     def test_cli_api_and_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -385,12 +436,12 @@ def single : Circuit Bool := do
             self.assertEqual(search["tried"], 6)
             base, spare = search["candidates"][:2]
             self.assertEqual(dict(base["plan"], phaseSpare=True), spare["plan"])
-            self.assertEqual([x["metrics"]["two_qubit"] for x in (base, spare)], [54, 2])
+            self.assertEqual([x["metrics"]["two_qubit"] for x in (base, spare)], [53, 1])
             self.assertEqual([x["allocation"]["wire"] for x in (base, spare)], [None, 5])
             self.assertEqual([x["verdict"] for x in (base, spare)], ["checked"]*2)
             winner = search["candidates"][search["selected"]]
             self.assertTrue(winner["plan"]["phaseSpare"])
-            self.assertEqual(winner["metrics"]["two_qubit"], 2)
+            self.assertEqual(winner["metrics"]["two_qubit"], 1)
             self.assertEqual(winner["equivalence"]["effective"], "exact")
             self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
             for field in ("order", "proposal", "allocation"):
@@ -574,6 +625,17 @@ class IBM(unittest.TestCase):
             self.assertEqual(spare["phase"]["gates"], 1)
             self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
 
+    def test_untouched_branch_manifests(self):
+        # Each release scheduled a second test of the same bit differently.
+        for version, name in [("v0.1.1", "retest"), ("v0.1.2", "empty-if")]:
+            fixture = ROOT/"tests/fixtures"/version/name
+            saved = json.loads((fixture/"manifest.json").read_bytes())
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(llvqm.recheck_build(saved, fixture)["rechecked"], 1)
+                again = llvqm.build(saved["input"]["ir"], targets="kingston", budget=1, output_dir=tmp)
+                before, after = (r["devices"]["kingston"]["transformation"]["control"] for r in (saved, again))
+                self.assertEqual([sum("slot" in x for x in view) for view in (before, after)], [1, 2])
+
     def test_two_devices(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = llvqm.build(EX/"bell.llq", targets=["forte", "kingston"],
@@ -645,11 +707,30 @@ class Native(unittest.TestCase):
                     return "LLVM version 99.1.2"
                 return run(args, *a, **kw)
 
+            both = llvqm.build(ir, budget=1, output_dir=tmp, targets=["h2", "forte"])
+            self.assertEqual(both["status"], 0)
             with patch.object(qir, "llvm_run", side_effect=other_version):
                 with self.assertRaisesRegex(UnknownCapability, "llvm-dis version differs") as err:
                     llvqm.recheck_build(valid)
                 self.assertIn(metadata["llvm-dis"], str(err.exception))
                 self.assertIn("99.1.2", str(err.exception))
+                # The manifest alone shows that these bytes are not the winner.
+                edited = deepcopy(valid)
+                receipt = edited["devices"]["h2"]["artifact"]
+                path = Path(tmp)/"edited"/"h2.bc"
+                path.parent.mkdir()
+                path.write_bytes((Path(valid["directory"])/"h2.bc").read_bytes() + b"x")
+                receipt.update(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), size=path.stat().st_size)
+                with self.assertRaisesRegex(llvqm.Error, "artifact.sha256") as err:
+                    llvqm.recheck_build(edited, path.parent)
+                self.assertNotIsInstance(err.exception, UnknownCapability)
+                # A definite failure of a later device takes precedence.
+                with self.assertRaisesRegex(UnknownCapability, "llvm-dis version differs"):
+                    llvqm.recheck_build(both)
+                (Path(both["directory"])/"forte.json").write_bytes(b"{}")
+                with self.assertRaisesRegex(llvqm.Error, "stale artifact") as err:
+                    llvqm.recheck_build(both)
+                self.assertNotIsInstance(err.exception, UnknownCapability)
             metadata["llvm-dis"] = "unknown"
             with self.assertRaises(llvqm.Error):
                 llvqm.recheck_build(valid)

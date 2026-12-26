@@ -229,8 +229,9 @@ A source build records `input.family.status` in its manifest and HTML report.
 `unproved` means the entry had no reference. `reference-checked` means that
 the graphs agreed for this request. A semantic theorem about the reference
 is a separate obligation. Neither label changes the device verdict.
-Rechecking a manifest checks consistency with the recorded IR and does
-not rerun trusted Lean source. A plain `.llqir` carries no producer claim.
+The status is recorded at build time. `verify-build` checks the recorded
+IR and does not rerun trusted Lean source, so it does not confirm the
+status, and the report shows it as recorded. A plain `.llqir` carries no producer claim.
 
 Length and type mismatches fail during Lean elaboration. The empty request
 `request 0 #v[]` produces zero wires and an empty result. A physical format
@@ -430,7 +431,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, `qpy`, or explicitly request [CUDA-Q C++](Cudaq.md) with `--to cudaq`. |
-| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
+| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz,fold-nested`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -567,6 +568,12 @@ about the same axis with identical wires and controls, including `crx`,
 can be observed on a controlled branch. Both passes reparse the proposed
 gate and check all rational, π and free-parameter terms. The debugger
 lists the original instructions for every merged or erased word.
+
+`fold-nested` needs the same laws as `fold-rotations`. It applies both
+folding rules and all inverse rules on one stack, so that removing a pair
+exposes the gates around it to the next step. One run removes a whole
+`U; U⁻¹` whose pairs are nested, such as a QFT followed by its inverse.
+Only gates that are adjacent in the instruction list are considered.
 
 Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. It adds adjacent Z rotations on each wire and drops exact zero angles, including symbolic sums that cancel. It retains a rotation of 2π because its global phase is −1. If a removal exposes another pair, the preceding cancellation group and rotation pass run again. Each retry appears in the trace.
 

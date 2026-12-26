@@ -128,10 +128,16 @@ def view (c : Call) : Option Rotation :=
   | .rz | .crz => some ⟨.z,qs,a⟩
   | _ => none
 
+/-- Fold every axis and cancel every inverse pair on one stack. Removing a
+    pair exposes the gate before it to the next one, so nested pairs go too. -/
+def nested := "fold-nested"
+
+def inverses := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
+
 def read (ps : List String) (pass : String) (op : Op) : Option Rotation :=
   if op.name = "measure" ∨ op.name = "reset" ∨ op.name = "barrier" then none
   else match op.asCall ps with
-    | .ok c => (view c).filter (·.axis.pass == pass)
+    | .ok c => (view c).filter fun r => pass == nested || r.axis.pass == pass
     | .error _ => none
 
 def piFactor (a : Angle) : Rat :=
@@ -189,7 +195,8 @@ def push (ps : List String) (pass : String) (stack : List Op) (op : Op) : List O
     | [] => ([op],"keep")
     | x :: xs =>
       match join ps pass x op with
-      | none => (op :: stack,"keep")
+      | none =>
+        if pass == nested && cancellable inverses x op then (xs,"cancel") else (op :: stack,"keep")
       | some z => if zero ps pass z then (xs,"cancel") else (z :: xs,"merge")
 
 def run (ps : List String) (pass : String) (ops : List Op) : List Op :=
@@ -201,7 +208,8 @@ def trace (ps : List String) (pass : String) (ops : List Op) : List String :=
     let r := push ps pass state.1 op
     (r.1, r.2 :: state.2)) (([],[]) : List Op × List String)).2.reverse
 
-def registered (name : String) := name == "fold-phase" || name == "fold-rotations"
+def registered (name : String) :=
+  name == "fold-phase" || name == "fold-rotations" || name == nested
 
 end Fold
 
@@ -290,13 +298,13 @@ def block (ps passes : List String) (b : Block) : Result Block := do
   return {b with ops}
 
 def registered := ["fold-phase", "fold-rotations", "x", "cx", "ccx", "h", "y", "z", "cy",
-  "cz", "ch", "swap", "cswap", "s", "t", "merge-rz"]
+  "cz", "ch", "swap", "cswap", "s", "t", "merge-rz", "fold-nested"]
 
 /-- Period reduction requires the cyclotomic law. RX uses normalized
     Hadamards and RY needs 1/2. Existing inverse rules keep their own laws. -/
 def requirements (name : String) : List IR.Feature :=
   if name = "fold-phase" then [.cyclotomic, .phase]
-  else if name = "fold-rotations" then [.cyclotomic, .hadamard, .half, .phase]
+  else if name = "fold-rotations" ∨ name = Fold.nested then [.cyclotomic, .hadamard, .half, .phase]
   else if name = "h" ∨ name = "ch" then [.hadamard]
   else if ["y","cy","s","t","merge-rz"].contains name then [.phase]
   else []
@@ -356,9 +364,14 @@ end
 
 namespace Optimize
 variable {σ : Type} (eval : σ → Op → σ) (ps : List String)
+
+def Cancels (names : List String) : Prop :=
+  ∀ x y, cancellable names x y = true → ∀ s, eval (eval s x) y = s
+
 theorem Fold.preserves (pass : String)
     (ident : ∀ op, Fold.zero ps pass op = true → ∀ s, eval s op = s)
     (pair : ∀ x y z, Fold.join ps pass x y = some z → ∀ s, eval (eval s x) y = eval s z)
+    (undo : pass = Fold.nested → Cancels eval Fold.inverses)
     (ops : List Op) (s : σ) : (Fold.run ps pass ops).foldl eval s = ops.foldl eval s := by
   suffices h : ∀ xs st : List Op, (xs.foldl (fun st x => (Fold.push ps pass st x).1) st).reverse.foldl eval s =
       xs.foldl eval (st.reverse.foldl eval s) from h ops []
@@ -378,14 +391,16 @@ theorem Fold.preserves (pass : String)
     | nil => rfl
     | cons x xs =>
       cases h : Fold.join ps pass x op with
-      | none => simp [h, List.foldl_append]
+      | none =>
+        by_cases hc : (pass == Fold.nested && cancellable Fold.inverses x op) = true
+        · have both := Bool.and_eq_true_iff.mp hc
+          simp [h, hc, List.foldl_append, undo (eq_of_beq both.1) x op both.2]
+        · simp [h, hc, List.foldl_append]
       | some z =>
         cases hz : Fold.zero ps pass z <;>
           simp [h, hz, List.foldl_append, pair x op z h, show ∀ s, Fold.zero ps pass z = true →
             eval s z = s from fun s he => ident z he s]
 
-def Cancels (names : List String) : Prop :=
-  ∀ x y, cancellable names x y = true → ∀ s, eval (eval s x) y = s
 variable (join : ∀ (x y z : Op), Joined ps x y z → ∀ s, eval (eval s x) y = eval s z)
 
 include join in

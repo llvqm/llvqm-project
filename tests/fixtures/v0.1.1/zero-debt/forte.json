@@ -1,0 +1,41 @@
+{
+  "qubits": 2,
+  "gateset": "native",
+  "circuit": [
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.0625
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.9375
+    },
+    {
+      "gate": "gpi",
+      "target": 0,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    },
+    {
+      "gate": "gpi",
+      "target": 1,
+      "phase": 0.0
+    }
+  ]
+}

@@ -49,6 +49,7 @@ class KingstonCodec(unittest.TestCase):
     def test_register_order_is_part_of_readout(self):
         from llvqm import build, recheck_build
         from llvqm.artifacts import sha256
+        from llvqm.core import digest
         ir = flow(4, [
             block([], [3, 2]),
             block([op("measure", 2, slot=2), op("measure", 3, slot=3)], test=-2),
@@ -62,7 +63,14 @@ class KingstonCodec(unittest.TestCase):
             mem, out = b"bit[2] llvqm_mem;", b"bit[2] llvqm_out;"
             swapped = path.read_bytes().replace(mem + b"\n" + out, out + b"\n" + mem)
             path.write_bytes(swapped)
-            result["devices"]["kingston"]["artifact"]["sha256"] = sha256(swapped)
+            item = result["devices"]["kingston"]
+            item["artifact"]["sha256"] = sha256(swapped)
+            with self.assertRaisesRegex(Error, r"mismatch at \$\.artifact\.sha256"):
+                recheck_build(result)
+            # Even if the candidate names the new bytes, the reader rejects them.
+            proof = item["search"]["candidates"][item["search"]["selected"]]["evidence"]
+            proof["fields"]["artifact"] = sha256(swapped)
+            proof["sha256"] = digest(proof["fields"])
             with self.assertRaisesRegex(Error, "declaration order"):
                 recheck_build(result)
 

@@ -877,6 +877,34 @@ def wrong : Circuit Bool := do
             self.assertEqual(result, l.optimize(ir, pipeline))
             self.assertEqual(l.replay(ir, rows), result)
 
+    def test_nested_inverses_fold_in_one_run(self):
+        def run(n, ops, passes=None):
+            ir = l.kernel(flow(n, [block(ops)], 0, params=["a"]))
+            result, records = l.trace(ir, passes)
+            self.assertEqual(l.replay(ir, records), result)
+            self.assertEqual(result, l.optimize(ir, passes))
+            return result["blocks"][0]["ops"]
+
+        cp = lambda angle, a=0, b=1: op("cp", a, b, angles=[angle])
+        x, t, h = op("x", 0), op("t", 0), op("h", 1)
+        self.assertEqual(run(1, [t, x, x, t]), [op("s", 0)])
+        self.assertEqual(run(2, [cp("pi/4"), h, h, cp("-pi/4")]), [])
+        self.assertEqual(run(2, [cp("a"), h, op("rz", 1, angles=["a"]), op("rz", 1, angles=["-a"]), h, cp("-a")]), [])
+        for n in (3, 6):
+            qft = []
+            for i in range(n):
+                qft.append(op("h", i))
+                qft += [cp(f"pi/{2**(j-i)}", j, i) for j in range(i+1, n)]
+            inverse = [dict(u, angles=["-"+a for a in u["angles"]]) for u in reversed(qft)]
+            self.assertEqual(run(n, qft+inverse), [])
+        # The separate passes keep their meaning for older traces, and a
+        # barrier, another wire or a full turn of a rotation still counts.
+        old = [name for name in l.kernel(flow(1, [block([])], 0), "passes") if name != "fold-nested"]
+        self.assertEqual(run(1, [t, x, x, t], old), [t, t])
+        for ops in ([t, x, op("barrier", 0), x, op("tdg", 0)], [cp("pi/4"), cp("-pi/4", 1, 0)],
+                    [op("rx", 0, angles=["pi"]), op("rx", 0, angles=["pi"])]):
+            self.assertNotEqual(run(2, ops), [])
+
     def test_exact_phase_folding(self):
         source = """llq 1
 def merges : Circuit Bool := do

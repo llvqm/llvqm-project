@@ -56,6 +56,52 @@ def scalar (q : Nat) (a : Angle) : Result (List Op) := do
     | 6 => [r q 1, sx q, r q 1, sx q]
     | _ => negative
 
-def backend (alt : Bool) : Backend := ⟨.kingston, expand alt, scalar⟩
+/-! A run of one-wire gates becomes rz and sx in turn, with at most one x
+at its end. Rotations are changes of frame, so sx and x are the cost. -/
+section
+open Merge
+
+/-- Pass a rotation or a flip through a CZ. -/
+def cross (tape : List Entry) (g : Op) (w other : Nat) : Option Step := do
+  let (v,d) ← (recent w 1 tape).head?
+  guard (v.wires = [w])
+  match v.name with
+  | "rz" => some ⟨[w],d,[g,v],zero⟩
+  | "x" => some ⟨[w],d,[g, r other 1, v],pi (1/2)⟩
+  | _ => none
+
+def shorten (tape : List Entry) (u : Op) : Option Step :=
+  match u.wires with
+  | [q] =>
+    let run := (recent q 2 tape).takeWhile (·.1.wires = [q])
+    let flipped (d : Nat) (b : Turn) : Step := ⟨[q],d,[r q 1, sx q, Merge.rz q ((Turn.pi 1).sub b)],pi (1/2)⟩
+    match u.name, run.map (·.1.name), run with
+    | "rz", names, _ => do
+      let a ← Turn.read u
+      reduced q a <|> match names, run with
+        | "rz" :: _, (v,d) :: _ => do return ⟨[q],d,[Merge.rz q (a.add (← Turn.read v))],zero⟩
+        | "x" :: _, (v,d) :: _ => some ⟨[q],d,[Merge.rz q a.neg, v],zero⟩
+        | _, _ => none
+    | "x", "x" :: _, (_,d) :: _ => some ⟨[q],d,[],zero⟩
+    | "x", "sx" :: _, (_,d) :: _ | "sx", "x" :: _, (_,d) :: _ => some (flipped d (Turn.pi 0))
+    | "x", ["rz","sx"], [(v,_),(_,d)] => do return flipped d (← Turn.read v)
+    | "sx", "sx" :: _, (_,d) :: _ => some ⟨[q],d,[x q],zero⟩
+    | "sx", ["rz","sx"], [(v,_),(_,d)] => do
+      let b ← Turn.read v
+      if b = Turn.pi 1 then some ⟨[q],d,[v],pi (1/2)⟩
+      else if b = Turn.pi (1/2) || b = Turn.pi (-1/2) then some ⟨[q],d,[v, sx q, v],pi (1/4)⟩
+      else none
+    | _, _, _ => none
+  | [a,b] =>
+    cross tape u a b <|> cross tape u b a <|> do
+      let (v,d) ← (recent a 1 tape).head?
+      let (_,e) ← (recent b 1 tape).head?
+      if d = e && v.name = "cz" then some ⟨[a,b],d,[],zero⟩ else none
+  | _ => none
+
+end
+
+def backend (alt : Bool) : Backend :=
+  { family := .kingston, expand := expand alt, scalar, shorten := some shorten }
 
 end LLVQM.Target.Kingston

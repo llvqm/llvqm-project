@@ -26,8 +26,8 @@ CHECKER = BUILD / "bin/llvqm-checker"
 CHECKED = frozenset(("check", "checkClassical", "structure", "native", "pipeline", "projectivePipeline",
                      "route", "targetIR", "place", "opt", "kingston", "bind", "reducePeriods", "lower"))
 CANCELLATIONS = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t")
-FOLD_PASSES = ("fold-phase", "fold-rotations")
-PASSES = (*FOLD_PASSES, *CANCELLATIONS, "merge-rz")
+FOLD_PASSES = ("fold-phase", "fold-rotations", "fold-nested")
+PASSES = (*FOLD_PASSES[:2], *CANCELLATIONS, "merge-rz", "fold-nested")
 _DAGGERS = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t"}
 
 
@@ -249,10 +249,10 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def default_passes(ir, *, folding=True):
-    """Use the declared model, retaining the old order for pre-folding receipts."""
+def default_passes(ir, *, omit=()):
+    """Use the declared model. An older receipt omits the passes added after it."""
     available = (PASSES if ir.get("coefficients", {}).get("name") is None else kernel(ir, "passes"))
-    return [name for name in available if folding or name not in FOLD_PASSES]
+    return [name for name in available if name not in omit]
 
 
 def optimize(ir, passes=None):

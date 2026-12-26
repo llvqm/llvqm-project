@@ -61,9 +61,12 @@ def check_native(program, tape, data):
         angle, = op["angles"]
         if name == "zz":
             r, k = coefficients(angle)
-            if r or not 0 <= k/2 <= Fraction(1, 4):
+            if not r and not 0 <= k/2 <= Fraction(1, 4):
                 raise Error("ZZ must lie between 0 and 1/4 turn")
         value, _ = quantize(angle, "turn", periodic=name != "zz")
+        # An angle with a rational number of radians never reaches a boundary exactly.
+        if name == "zz" and not 0 <= value <= 0.25:
+            raise Error("ZZ must lie between 0 and 1/4 turn")
         actual = instruction(name, *op["wires"], angles=[str(Fraction.from_float(value))])
         rows.append(dict(op=actual, line=len(rows)+1, depth=0))
     return inspect(data, rows, "turn")

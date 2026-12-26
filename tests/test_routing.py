@@ -1,8 +1,11 @@
 import unittest
 
 from llvqm.core import ROOT, Error, block, flow, instruction as op, kernel, load, run
+from llvqm.metrics import metrics
+from llvqm.native import lower
 from llvqm.profiles import UnknownCapability, profile
 from llvqm.routing import RouteError, check_control, control_graph, graph, propose, route, schedule
+from llvqm.search import proposals
 
 LINE = dict(device="test-line", revision="1", qubits=3,
             coupling=[[0, 1], [1, 0], [1, 2], [2, 1]])
@@ -41,11 +44,77 @@ class Routing(unittest.TestCase):
         planned = route(ir, LINE, LABELS, retain=True, lookahead=True)
         self.assertEqual(sum(len(h["moves"]) for h in plain["hints"][0]), 2)
         self.assertEqual(sum(len(h["moves"]) for h in planned["hints"][0]), 1)
-        # The exit of a nonterminal block still agrees with the join.
+        # The next block starts where this one ends. Earlier rules restore the layout.
         joined = flow(3, [block([]), block(ops, test=-2)], 0)
         moved = route(joined, LINE, LABELS, retain=True, lookahead=True)
-        self.assertEqual(moved["parts"][1]["exit"], LABELS)
-        self.assertFalse(any(h["keep"] for h in moved["hints"][1]))
+        self.assertNotEqual(moved["parts"][1]["exit"], LABELS)
+        self.assertEqual(moved["parts"][0]["entry"], moved["parts"][1]["exit"])
+        self.assertNotIn("entry", moved["parts"][1])
+        restored = route(joined, LINE, LABELS, retain=True, lookahead=True, rules=2)
+        self.assertEqual(restored["parts"][1]["exit"], LABELS)
+        self.assertFalse(any(h["keep"] for h in restored["hints"][1]))
+
+    def test_layouts_across_branches(self):
+        """Both arms use a pair that is not adjacent in the layout at their entry."""
+        def source(bit):
+            return flow(3, [
+                block([op("cx", 0, 1), op("cx", 0, 2), op("measure", 1, slot=1), op("measure", 2, slot=2)], [0, 1, 2]),
+                block([op("x", 0), op("cx", 0, 1)], test=-2, one=0),
+                block([op("cx", 2, 1), op("cx", 0, 1)], test=-2, one=0),
+                block([op("x", 0), *([op("x", 1)] if bit else []), op("cx", 0, 2), op("measure", 1)],
+                      test=0, one=2, zero=1)], 3)
+
+        for bit in (False, True):
+            for lookahead in (False, True):
+                with self.subTest(bit=bit, lookahead=lookahead):
+                    ir = source(bit)
+                    routed = route(ir, LINE, LABELS, retain=True, lookahead=lookahead)
+                    parts = routed["parts"]
+                    entry = [p.get("entry", LABELS) for p in parts]
+                    for i, b in enumerate(ir["blocks"]):
+                        if b["test"] != -1:
+                            for k in {b["one"], b["zero"]} if b["test"] >= 0 else {b["one"]}:
+                                self.assertEqual(parts[i]["exit"], entry[k])
+                    for b in routed["program"]["flow"]["blocks"]:
+                        for u in b["ops"]:
+                            if u["name"] in ("cx", "swap"):
+                                self.assertIn(u["wires"], LINE["coupling"])
+                    self.assertEqual(run(routed["program"]["flow"], [0.5]*3)["bits"], run(ir, [0.5]*3)["bits"])
+
+    def test_reject_different_layouts_at_a_join(self):
+        ir = flow(3, [block([]), block([op("x", 0)], test=-2, one=0),
+                      block([op("measure", 0)], test=0, one=1, zero=0)], 0)
+        none, move = dict(moves=[], keep=False), dict(moves=[dict(a=0, b=1)], keep=True)
+
+        def replay(*hints):
+            return kernel(ir, "route", device="test-line", revision="1", graph=graph(LINE),
+                          placement=LABELS, hints=list(hints))
+
+        # One arm changes the layout, and the other one goes straight to the join.
+        with self.assertRaisesRegex(Error, "inconsistent routing at join"):
+            replay([], [move], [none])
+        # The change can be undone after the last operation, or it precedes the branch.
+        self.assertEqual(replay([], [move, move], [none])["parts"][1]["exit"], LABELS)
+        self.assertEqual(replay([], [none], [none, move])["parts"][0]["entry"], [1, 0, 2])
+        with self.assertRaisesRegex(Error, "must be kept"):
+            replay([], [none], [none, dict(move, keep=False)])
+        with self.assertRaisesRegex(Error, "wrong number of routing hints"):
+            replay([], [none], [none, move, move])
+
+    def test_feedback_keeps_the_routing_of_one_block(self):
+        """One conditional gate does not change the two-qubit count (issue #205)."""
+        pattern = [op("cx", i, j) for i in range(5) for j in range(i+1, 5)]
+        syndrome = pattern + [op("h", 5), op("measure", 5)]
+        final = pattern + [op("measure", q, slot=q+1) for q in range(5)]
+        out = [q+1 for q in range(5)]
+        flat = flow(6, [block(syndrome + final, out)], 5)
+        feedback = flow(6, [block(final, out), block([op("x", 0)], test=-2, one=0),
+                            block(syndrome, test=0, one=1, zero=0)], 5)
+        plan = next(p for p in proposals(kernel(flat), profile("kingston"), 4, 0) if p.get("lookahead"))
+        for ir in (flat, feedback):
+            built = lower(kernel(ir), "kingston", labels=plan["placement"], passes=plan["passes"],
+                          alternate=plan["alternate"], retain=True, lookahead=True)
+            self.assertEqual(metrics(built["program"]["flow"])["two_qubit"], 49)
 
     def test_missing_direction_or_path(self):
         for edges, reason in [([], "disconnected"), ([[2, 0]], "direction")]:
@@ -62,12 +131,6 @@ class Routing(unittest.TestCase):
         hints = propose(ir, LABELS, topology)
         hints[0][1]["moves"] = [dict(a=0, b=2)]
         with self.assertRaisesRegex(Error, "direction"):
-            kernel(ir, "route", graph=topology, placement=LABELS,
-                   hints=hints, device="test", revision="1")
-        ir = flow(3, [block([], []), block([op("cx", 0, 2)], test=-2)], 0)
-        hints = propose(ir, LABELS, topology)
-        hints[1][0]["keep"] = True
-        with self.assertRaisesRegex(Error, "join"):
             kernel(ir, "route", graph=topology, placement=LABELS,
                    hints=hints, device="test", revision="1")
 
@@ -116,6 +179,19 @@ class Routing(unittest.TestCase):
         inner, = [n for n in graph if n["block"] == 3]
         self.assertEqual((outer["test"], graph[outer["one"]]["block"]), (-2, 4))
         self.assertEqual(inner["test"], 1)
+
+    def test_test_with_equal_successors_forgets_the_outcome(self):
+        # An empty conditional joins at once. The operations after it stay
+        # unconditional even if the bit is tested again.
+        ir = flow(2, [block([op("measure", 1, slot=2)], [2]),
+                      block([op("x", 1)], test=-2),
+                      block([op("h", 0), op("measure", 0, slot=1)], test=0, one=1, zero=0),
+                      block([op("h", 0), op("measure", 0)], test=0, one=2, zero=2)], 1)
+        view = check_control(ir, profile("kingston"))
+        self.assertEqual(view, [dict(block=3), dict(slot=0, one=[], zero=[]), dict(block=2),
+                                dict(slot=0, one=[dict(block=1)], zero=[]), dict(block=0)])
+        with self.assertRaisesRegex(RouteError, "measure inside a conditional"):
+            check_control(ir, profile("kingston"), rules=2)
 
     def test_budget_follows_specialized_paths(self):
         blocks = [block([], [0])] + [

@@ -38,11 +38,11 @@ theorem pulses_append (xs ys : List Op) :
 def operator (n : ℕ) (f : Flow) :=
   pulses n (f.blocks[0]?.getD ({ops := []} : Block)).ops
 
-theorem run_paths {xs : List Op} {d : Data} (h : raw b n xs = .ok d)
+theorem run_paths {xs : List Op} {d : Data} (h : Realizes n xs d)
     (ok : ∀ u ∈ d.ops, Phase.fence u = false ∧ (b.family = .forte ∨ standardPulse u = true))
     (ps : List (Path n)) :
     readCode b.family d.ops ps = Dynamic.code Exact.θ [] xs ps := by
-  obtain ⟨eq,acts⟩ := raw_sound h
+  obtain ⟨eq,acts⟩ := h
   rw [pulse_code _ ok, ← distribute]
   have each (p : Path n) :
       Dynamic.code Exact.θ [] xs [p] = [evolve (Exact.matrix n d.ops) p] := by
@@ -54,7 +54,7 @@ theorem run_paths {xs : List Op} {d : Data} (h : raw b n xs = .ok d)
     rfl
   simp only [each, ← List.map_eq_flatMap]
 
-theorem emit_sound {g : Group} {s : Segment} (ok : emit b n g = .ok s) :
+theorem emit_sound {merge : Bool} {g : Group} {s : Segment} (ok : emit b n merge g = .ok s) :
     s.group = g ∧ s.extra = [] ∧
     matrix n Exact.θ [] g.inputs = phase s.data.amount • pulses n s.emit ∧
     ∀ ps : List (Path n), readCode b.family s.emit ps = Dynamic.code Exact.θ [] g.inputs ps := by
@@ -77,7 +77,17 @@ theorem emit_sound {g : Group} {s : Segment} (ok : emit b n g = .ok s) :
       simp [Segment.emit,Group.inputs,readCode,Dynamic.code,evt]
   | run xs =>
     rw [emit] at ok
-    obtain ⟨d,hd,r⟩ := Exact.bind_ok ok
+    obtain ⟨plain,hp,r⟩ := Exact.bind_ok ok
+    have start : Realizes n xs plain := raw_sound hp
+    have hd : Realizes n xs ((if merge then Native.shorten b n plain else none).getD plain) := by
+      cases h : (if merge then Native.shorten b n plain else none) with
+      | none => exact start
+      | some s =>
+        split at h
+        · exact start.shorten h
+        · contradiction
+    dsimp only at r
+    generalize (if merge then Native.shorten b n plain else none).getD plain = d at hd r
     split at r
     case isFalse => contradiction
     rename_i read
@@ -88,11 +98,11 @@ theorem emit_sound {g : Group} {s : Segment} (ok : emit b n g = .ok s) :
       List.filter_eq_self.mpr fun u mem => by simp [(read u mem).1]
     refine ⟨rfl,rfl,?_,?_⟩
     · simp only [Group.inputs, Segment.emit, List.append_nil, matrix_ideal, pulses, keep]
-      exact (raw_sound hd).1
+      exact hd.1
     · simpa only [Group.inputs, Segment.emit, List.append_nil] using run_paths hd read
 
-theorem segments_sound {gs : List Group} {ss : List Segment}
-    (ok : gs.mapM (emit b n) = .ok ss) :
+theorem segments_sound {merge : Bool} {gs : List Group} {ss : List Segment}
+    (ok : gs.mapM (emit b n merge) = .ok ss) :
     (∀ s ∈ ss, s.extra = []) ∧
     matrix n Exact.θ [] (ss.flatMap (·.group.inputs)) =
       phase (amount ss) • pulses n (ss.flatMap Segment.emit) ∧
@@ -120,8 +130,8 @@ theorem segments_sound {gs : List Group} {ss : List Segment}
       rw [append]
       rw [after,paths,hg]
 
-theorem lower_sound {p : Target.Program} {g : Routing.Graph} {o : Native.Output}
-    (ok : lower b g p = .ok o) :
+theorem lower_sound {p : Target.Program} {g : Routing.Graph} {rules : ℕ} {o : Native.Output}
+    (ok : lower b g p rules = .ok o) :
     p.flow.blocks.size = 1 ∧ o.ctx.n = p.flow.qubits ∧ o.ctx.backend = b ∧
     o.program.placement = p.placement ∧ o.program.ancilla = none ∧
     (∀ t ∈ o.traces, ∀ s ∈ t.segments, s.extra = []) ∧

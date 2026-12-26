@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from llvqm import search
 from llvqm.artifacts import Artifacts, recheck
-from llvqm.core import Error, ROOT, block, flow, instruction as op, load
+from llvqm.core import Error, ROOT, block, flow, instruction as op, kernel, load
 from llvqm.metrics import metrics
 from llvqm.native import lower
 from llvqm.profiles import UnknownCapability, profile
@@ -95,15 +95,24 @@ class Ranking(unittest.TestCase):
         self.assertEqual(choices("pi/4", dict(data, qubits=5)), [False, False])
         self.assertEqual(choices("pi/4", mode="projective"), [False, False])
         self.assertEqual(choices("pi/32"), [False, False])  # Mandatory for this angle.
+        # Without a debt there is nothing to correct. Earlier rules refused this proposal.
+        plain = flow(2, [block([op("x", 0)])], 0)
+        self.assertIsNone(lower(plain, "forte", phase_spare=True)["allocation"]["wire"])
         with self.assertRaisesRegex(Error, "no phase debt"):
-            lower(flow(2, [block([op("x", 0)])], 0), "forte", phase_spare=True)
+            lower(plain, "forte", phase_spare=True, rules=2)
+        # Separate templates have no debt here, and the joined pulses leave one.
+        bell = kernel(flow(2, [block([op("h", 0), op("cx", 0, 1)])], 0))
+        spare = {rules: [p["phaseSpare"] for p in search.proposals(bell, profile("kingston"), 2, 0, rules=rules)]
+                 for rules in (2, 3)}
+        # The baseline stays on the data wires, and no layout is proposed twice.
+        self.assertEqual(spare, {2: [False, False], 3: [False, True]})
         with self.assertRaisesRegex(Error, "projective"):
             lower(flow(1, [block([op("measure", 0)], [0])], 1), "forte",
                   phase_spare=True, global_phase="projective")
 
     def test_phase_cost_tie_keeps_data_wires(self):
         # The unrelated work on wire 1 hides both corrections in the same depth bound.
-        ops = [op("p", 0, angles=["pi"])] + [op("h", 1), op("x", 1)]*4
+        ops = [op("p", 0, angles=["pi"])] + [op("h", 1), op("barrier", 1), op("x", 1), op("barrier", 1)]*4
         ir = flow(3, [block(ops)], 0)
         with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
             report = search.search(ir, "forte", store, budget=2).report

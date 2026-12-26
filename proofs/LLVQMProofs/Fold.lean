@@ -140,8 +140,13 @@ theorem read_sound (n : ℕ) (ps : List String) (pass : String) (law : Laws d pa
   split at ok
   case h_2 => contradiction
   rename_i c hc
-  simp only [Option.filter_eq_some_iff, beq_iff_eq] at ok
-  have hr : Laws d r.axis.pass := ok.2.symm ▸ law
+  simp only [Option.filter_eq_some_iff] at ok
+  have hr : Laws d r.axis.pass := by
+    rcases Bool.or_eq_true_iff.mp ok.2 with h|h
+    · rw [eq_of_beq h] at law
+      intro f hf
+      exact law f (by revert hf; cases r.axis <;> cases f <;> decide)
+    · exact eq_of_beq h ▸ law
   simp only [not_or] at hx
   exact ⟨hr,hx.1,hx.2.1,hx.2.2,c,hc,view_sound d n hr ok.1⟩
 

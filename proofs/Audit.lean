@@ -196,10 +196,10 @@ run_cmd do
   checkModuleOrigins (← Lean.getEnv)
   checkCompiledCode (← Lean.getEnv)
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
-  let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
+  let cancellations := Optimize.Fold.inverses
   let rules := [("fold-phase", ``Dynamic.fold_segments), ("fold-rotations", ``Dynamic.fold_segments)] ++
     cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
-    [("merge-rz", ``IR.Rule.collectedRz)]
+    [("merge-rz", ``IR.Rule.collectedRz), ("fold-nested", ``Dynamic.fold_segments)]
   unless rules.map Prod.fst == Optimize.registered do
     throwError "optimizer registry does not match the audited rules"
   let targets := [``Dynamic.cancel_preserves_walk, ``Flow.validate_sound, ``IR.angle_sound, ``IR.Program.declared_sound, ``simplify_preserves,
@@ -221,6 +221,8 @@ run_cmd do
     ``Routing.exchange, ``Routing.edge_agrees, ``Routing.lower_sound, ``Routing.successful,
     ``Routing.specialize_preserves, ``Routing.structured_preserves, ``Routing.preserves_walk,
     ``Target.Exact.equal_sound, ``Target.Exact.Pair.same_sound, ``Target.Exact.verify_sound,
+    ``Target.Merge.action_commute, ``Target.Merge.replace_sound, ``Target.Merge.run_matrix,
+    ``Target.Native.shorten_sound,
     ``Target.Native.raw_sound, ``Target.Native.scalar_sound, ``Target.Native.lower_sound,
     ``Target.Native.block_sound, ``Target.Native.successful, ``Target.Native.execute_sound,
     ``Target.Native.compile_sound, ``Target.Native.dataFlow_none,
@@ -235,7 +237,7 @@ run_cmd do
     ``Target.Check.program_json, ``Target.Check.program_sound, ``Target.Check.rebuild_sound,
     ``Routing.Transport.initial, ``Routing.Transport.gate_lift, ``Routing.Transport.step_lift,
     ``Routing.Transport.exchange_lift, ``Routing.Transport.stream_lift, ``Routing.Transport.observes,
-    ``Routing.Transport.walk_lift,
+    ``Routing.Transport.layouts, ``Routing.Transport.walk_lift,
     ``IR.FiniteStage.den_dvd, ``IR.FiniteStage.embed_injective,
     ``IR.FiniteStage.root_primitive, ``IR.FiniteStage.constants,
     ``IR.FiniteStage.phase_embed, ``IR.FiniteStage.phase_add,
