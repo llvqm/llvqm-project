@@ -34,6 +34,7 @@ LLVQM/Target/Exact.lean
 LLVQM/Target/Forte.lean
 LLVQM/Target/ForteFile.lean
 LLVQM/Target/H2.lean
+LLVQM/Target/H2File.lean
 LLVQM/Target/Kingston.lean
 LLVQM/Target/KingstonFile.lean
 LLVQM/Target/Merge.lean
@@ -126,6 +127,7 @@ proofs/LLVQMProofs/Forte.lean
 proofs/LLVQMProofs/ForteFile.lean
 proofs/LLVQMProofs/Gates.lean
 proofs/LLVQMProofs/H2.lean
+proofs/LLVQMProofs/H2File.lean
 proofs/LLVQMProofs/Interference.lean
 proofs/LLVQMProofs/Kingston/Angles.lean
 proofs/LLVQMProofs/Kingston/Decompose.lean

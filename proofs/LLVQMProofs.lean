@@ -27,6 +27,7 @@ import LLVQMProofs.Routing
 import LLVQMProofs.Native
 import LLVQMProofs.Forte
 import LLVQMProofs.H2
+import LLVQMProofs.H2File
 import LLVQMProofs.Transport
 import LLVQMProofs.Pipeline
 import LLVQMProofs.Standalone

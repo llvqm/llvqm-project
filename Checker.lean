@@ -2,6 +2,7 @@ import LLVQM.Request
 import LLVQM.ClassicalIR
 import LLVQM.ISA
 import LLVQM.Target.ForteFile
+import LLVQM.Target.H2File
 import LLVQM.Target.KingstonFile
 import LLVQM.Target.Standalone
 
@@ -117,6 +118,18 @@ private def checkKingston (input : String) : LLVQM.Result String := do
   let d ← Target.Kingston.File.check r.program r.angles r.text (← knownRules r.rules)
   return (toJson d.layout).compress
 
+/-- The text of an H2 module, a decimal for each exact angle, and the exact target. -/
+private structure H2File where
+  program : Target.Program
+  angles : List (String × String)
+  text : String
+  deriving FromJson
+
+/-- Return the number of static results. -/
+private def checkH2 (input : String) : LLVQM.Result String := do
+  let r : H2File ← fromJson? (← Json.parse input)
+  return (toJson (← Target.H2.File.check r.program r.angles r.text).results).compress
+
 def main (args : List String) : IO UInt32 := do
   try
     let run ← match args with
@@ -124,7 +137,8 @@ def main (args : List String) : IO UInt32 := do
       | ["--isa"] => pure checkISA
       | ["--ionq"] => pure checkIonQ
       | ["--kingston"] => pure checkKingston
-      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq|--kingston] < request.json")
+      | ["--h2"] => pure checkH2
+      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq|--kingston|--h2] < request.json")
     IO.println (← IO.ofExcept (run (← (← IO.getStdin).readToEnd)))
     return 0
   catch e =>
