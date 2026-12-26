@@ -249,6 +249,88 @@ private def testRecorded : IO Unit := do
   recorded "consecutive" (Fast.consecutive 5 10)
   recorded "last" (Fast.last 100)
 
+section Inverted
+/-- A readout of bit vectors that does not publish the vector itself. -/
+local instance (priority := high) : Readout (Vector Bool 2) where
+  width := 2
+  encode v := v.map (!·)
+  decode v := some (v.map (!·))
+
+private def prepare : Circuit (Vector Qubit 2) := do
+  let a ← qubit
+  let b ← qubit
+  gate .x a
+  return #v[a,b]
+
+private def terminalForms : List (Circuit (Vector Bool 2)) :=
+  let direct := do measureAll (← prepare)
+  let bound := do
+    let qs ← prepare
+    let a ← measure qs[0]
+    let b ← measure qs[1]
+    return #v[a,b]
+  let loop := do
+    let qs ← prepare
+    let mut bits := #[]
+    for q in qs do
+      bits := bits.push (← measure q)
+    return Vector.ofFn fun i => bits.getD i.val false
+  [direct, bound, direct >>= pure, loop]
+
+/-! Later measurements are recorded with the vector, but do not belong to it. -/
+
+both def leading (n : Nat) : Circuit (Vector Bool 2) := do
+  let q ← qubit
+  gate .x q
+  let mut seen : Array Bool := #[]
+  for _ in [:2] do
+    seen := seen.push (← measure q)
+    gate .x q
+  for _ in [:n] do
+    gate .h q
+    seen := seen.push (← measure q)
+    reset q
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def padded (n : Nat) : Circuit (Vector Bool 2) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    gate .h q
+    seen := seen.push (← measure q)
+    reset q
+  return Vector.ofFn fun i => seen.getD i.val true
+
+private def testEncoding : IO Unit := do
+  let reference ← IO.ofExcept (compile terminalForms[1]!)
+  for c in terminalForms do
+    let p ← IO.ofExcept (compile c)
+    requireTest (p.render == reference.render) "a terminal vector skipped its encoding"
+    for a in [0.25,0.75] do
+      for b in [0.25,0.75] do
+        let draw := fun i : Nat => if i == 0 then a else b
+        let value ← IO.ofExcept (runTyped c draw)
+        let bits := (← IO.ofExcept (p.simulate draw)).bits
+        -- X makes the first outcome certain, the second wire stays zero.
+        requireTest (value == #v[true,false] && bits == [false,true]) "custom vector readout"
+  let layout ← IO.ofExcept (compile (do measureWith (← prepare) fun bits => #v[.fixed true, bits[0]]))
+  requireTest ((← IO.ofExcept (layout.simulate fun _ => 0.5)).bits == [false,false]) "fixed bit encoding"
+  let same (name : String) (fast slow : Circuit (Vector Bool 2)) : IO Unit := do
+    requireTest ((← IO.ofExcept (compile fast)).render == (← IO.ofExcept (compile slow)).render)
+      s!"recording changed {name} with a custom readout"
+    for r in [0.25,0.75] do
+      let value ← IO.ofExcept (runTyped fast fun _ => r)
+      let bits := (← IO.ofExcept ((← IO.ofExcept (compile fast)).simulate fun _ => r)).bits
+      requireTest (value.toList.map (!·) == bits) s!"{name} with a custom readout"
+  for n in [0,1,3] do
+    same "leading bits" (Fast.leading n) (Slow.leading n)
+    same "padding" (Fast.padded n) (Slow.padded n)
+  let long ← IO.ofExcept (compile (Fast.leading 40))
+  requireTest ((← IO.ofExcept (long.simulate fun _ => 0.5)).bits == [false,true]) "unpublished measurements"
+  let malformed : Circuit (Vector Bool 2) := .recorded [(⟨"measure",[0,1],[],0⟩,nowhere)] false rfl
+  requireTest (!(compile (prepare >>= fun _ => malformed)).isOk) "measurement with two operands"
+end Inverted
+
 private def testPlacement : IO Unit := do
   let c : Circuit (Vector Bool 2) := do
     let a ← qubit
@@ -536,6 +618,7 @@ def main : IO Unit := do
     if g.arity > 1 then
       requireTest ((simplify [g.name] [op,{ op with wires := op.wires.reverse }]).length == 2)
         "control and target order"
+  testEncoding
   let w ← IO.ofExcept (compile (wide 32))
   requireTest (w.flow.blocks.size == 1 && w.flow.blocks[0]!.ops.length == 32) "terminal enumeration"
   let batch ← IO.ofExcept (compile (collected 64) { maxBranches := 0 })

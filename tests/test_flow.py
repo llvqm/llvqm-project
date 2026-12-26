@@ -388,6 +388,62 @@ def c (q : Qubit) : Circuit Unit := do
         # Lean's own elaborator reports the error in a second pass.
         self.assertEqual([ticks(d, "nope") for d in (1, 5)], [2, 2])
 
+    def test_custom_vector_readout(self):
+        source = """llq 1
+instance inverted : Readout (Vector Bool 1) where
+  width := 1
+  encode v := v.map (!·)
+  decode v := some (v.map (!·))
+instance : Readout (Vector Bool 32) where
+  width := 32
+  encode v := v.map (!·)
+  decode v := some (v.map (!·))
+instance : Readout (Vector Bool 33) where
+  width := 33
+  encode := id
+  decode := some
+  direct := some ⟨rfl, fun _ => rfl⟩
+
+def terminal : Circuit (Vector Bool 1) := do
+  let q ← qubit
+  gate .x q
+  measureAll #v[q]
+
+def bound : Circuit (Vector Bool 1) := do
+  let q ← qubit
+  gate .x q
+  let b ← measure q
+  return #v[b]
+
+def wide (n : Nat) : Circuit (Vector Bool n) := do
+  measureAll (← (Vector.range n).mapM fun _ => qubit)
+
+def rounds (n m : Nat) : Circuit (Vector Bool m) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    gate .x q
+    seen := seen.push (← measure q)
+    reset q
+  return Vector.ofFn fun i => seen.getD i.val false
+"""
+        ir = l.compile_source(source, "terminal")
+        self.assertEqual(ir, l.compile_source(source, "bound"))
+        # The value is one, and this readout publishes its complement.
+        self.assertEqual(l.run(ir, [.25])["bits"], [False])
+        with self.assertRaisesRegex(l.Error, "custom Readout encodes each outcome of 32 measurements"):
+            l.compile_source(source, "(wide 32 : Circuit (Vector Bool 32))")
+        ir = l.compile_source(source, "(wide 33 : Circuit (Vector Bool 33))")
+        self.assertEqual([b["output"] for b in ir["blocks"]], [list(range(33))])
+        # A loop can record more results than the vector holds.
+        ir = l.compile_source(source, "(rounds 40 1 : Circuit (Vector Bool 1))")
+        self.assertEqual([b["output"] for b in ir["blocks"] if b["test"] < 0], [[-1], [-2]])
+        self.assertEqual(l.run(ir, [.25]*80)["bits"], [False])
+        with self.assertRaisesRegex(l.Error, "custom Readout encodes each outcome of 32 measurements"):
+            l.compile_source(source, "(rounds 40 32 : Circuit (Vector Bool 32))")
+        ir = l.compile_source(source, "(rounds 40 33 : Circuit (Vector Bool 33))")
+        self.assertEqual([b["output"] for b in ir["blocks"]], [list(range(33))])
+
     def test_measurement_sharing(self):
         source = """llq 1
 def pair : Circuit (Bool × Bool) := do

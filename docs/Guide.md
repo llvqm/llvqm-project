@@ -353,6 +353,8 @@ The `Readout α` type class defines how a circuit exposes a result of type `α` 
 
 LLVQM provides instances for `Unit`, `Bool`, `Vector Bool n`, products, and `Option`. For `Option α`, the first bit indicates whether a value is present. When the value is absent, all remaining bits must be zero.
 
+A source file can also declare its own instance for `Vector Bool n`, for example to publish inverted bits. `measureAll`, `measureWith` and readout loops then pass every outcome to `encode`, exactly as if each bit had been bound with `←`. This enumerates the outcomes, so a circuit with more outcomes than the continuation visit limit is rejected. A readout loop may record further results that are not part of the returned vector. They are not enumerated. The optional field `direct` avoids the enumeration when `encode` returns the vector unchanged. It holds a proof of that, `some ⟨rfl, fun _ => rfl⟩` for `encode := id`.
+
 For a custom type, check that `decode (encode a) = some a`. The function `LLVQM.Readout.restore` distinguishes a width mismatch from an invalid encoding.
 
 In a `.llq` file, qualify dotted names such as `LLVQM.Qubit.index` and `LLVQM.Circuit.fail`. To select a computed wire, check the bound locally. This avoids needing a default value for an invalid index.
