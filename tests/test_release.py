@@ -142,8 +142,8 @@ class Integration(unittest.TestCase):
                 trial = saved["devices"][key]["search"]["candidates"][0]
                 costs[key] = (trial["phase"]["gates"], trial["metrics"]["two_qubit"])
                 self.assertEqual(trial["equivalence"]["effective"], mode)
-            self.assertEqual(costs, dict(kingston=(505, 90), forte=(231, 30), h2=(0, 8))
-                             if mode == "exact" else dict(kingston=(0, 20), forte=(0, 8), h2=(0, 8)))
+            self.assertEqual(costs, dict(kingston=(505, 88), forte=(231, 28), h2=(0, 8))
+                             if mode == "exact" else dict(kingston=(0, 18), forte=(0, 6), h2=(0, 8)))
 
     def test_audit_rejects_unregistered_local_library(self):
         proofs = ROOT/"proofs"

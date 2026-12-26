@@ -178,16 +178,16 @@ Changing the metadata cannot restore the phase.
 
 [The measured example](../examples/phase-cost.llq) uses H on wire 0,
 controlled SWAP on 0, 1, 2 and measurement of wire 0. Wire 3 stays idle.
-These v0.1.1 baseline counts use `--budget 1`, seed 0, the identity
+These baseline counts use `--budget 1`, seed 0, the identity
 placement and the pinned offline profiles. Both modes passed
 `verify-build` on all three devices. Counts include the correction.
 
 | Profile | Mode | All gates | Two-qubit gates | Correction gates | Two-qubit corrections | Residual angle |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Kingston | exact | 661 | 90 | 505 | 70 | 0 |
-| Kingston | projective | 156 | 20 | 0 | 0 | π/8 |
-| Forte | exact | 323 | 30 | 231 | 22 | 0 |
-| Forte | projective | 92 | 8 | 0 | 0 | −15π/8 |
+| Kingston | exact | 592 | 88 | 505 | 70 | 0 |
+| Kingston | projective | 87 | 18 | 0 | 0 | 3π/8 |
+| Forte | exact | 255 | 28 | 231 | 22 | 0 |
+| Forte | projective | 24 | 6 | 0 | 0 | 5π/8 |
 | H2 | exact | 18 | 8 | 0 | 0 | 0 |
 | H2 | projective | 18 | 8 | 0 | 0 | 0 |
 
