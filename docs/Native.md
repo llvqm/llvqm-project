@@ -87,8 +87,9 @@ walk on data. Forte uses the physical pulse interpretation and its
 terminal readout contract. `program_json` binds the `program` field of the
 kernel's JSON value to the audited representation. JSON text encoding,
 file codecs, hardware observations and rounding are outside this proof.
-A [separate theorem](Artifacts.md#what-lean-checks-in-an-ionq-file) covers the
-text and the rounded angles of an IonQ file.
+Separate theorems cover the text and the rounded angles of an
+[IonQ file](Artifacts.md#what-lean-checks-in-an-ionq-file) and of a
+[Kingston file](Artifacts.md#what-lean-checks-in-a-kingston-file).
 The file checks decode the staged bytes separately.
 
 ## Physical OpenQASM 3.0
@@ -122,6 +123,8 @@ previous outcomes only while a later instruction could test them. The
 writer ends each pair of arms at their nearest common continuation.
 The reader independently reconstructs instruction edges from the OpenQASM
 AST and compares them with the kernel graph, including both branch targets.
+[Lean then writes the same text](Artifacts.md#what-lean-checks-in-a-kingston-file)
+and compares it with the file.
 This keeps sequential feedback linear. Specialization and structured
 output each allow 100,000 block visits. Exceeding either limit gives an
 unverified result. The ISA checker sees the actual nesting in the file.

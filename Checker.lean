@@ -2,6 +2,7 @@ import LLVQM.Request
 import LLVQM.ClassicalIR
 import LLVQM.ISA
 import LLVQM.Target.ForteFile
+import LLVQM.Target.KingstonFile
 import LLVQM.Target.Standalone
 
 /-! The checker accepts data only. Its operations either decide a verdict or
@@ -29,11 +30,15 @@ private structure Request where
   rules : Option Nat := none
   deriving FromJson
 
+private def knownRules (rules : Option Nat) : LLVQM.Result Nat := do
+  let rules := rules.getD Routing.currentRules
+  unless 1 ≤ rules && rules ≤ Routing.currentRules do throw "unknown version of the build rules"
+  return rules
+
 private def check (input : String) : LLVQM.Result String := do
   let r : Request ← readRequest input
   let p ← r.flow.validate
-  let rules := r.rules.getD Routing.currentRules
-  unless 1 ≤ rules && rules ≤ Routing.currentRules do throw "unknown version of the build rules"
+  let rules ← knownRules r.rules
   match r.action with
   | "check" => return p.render
   | "checkClassical" => return (← LLC.checkIR p).render
@@ -97,13 +102,29 @@ private def checkIonQ (input : String) : LLVQM.Result String := do
   let r : IonQFile ← fromJson? (← Json.parse input)
   return (toJson (← Target.Forte.File.check r.program r.angles r.text)).compress
 
+/-- The text of an OpenQASM file, a decimal for each exact angle, the exact
+    target, and the version of the rules for its branch structure. -/
+private structure KingstonFile where
+  program : Target.Program
+  angles : List (String × String)
+  text : String
+  rules : Option Nat := none
+  deriving FromJson
+
+/-- Return the register layout, which the driver needs to read the results. -/
+private def checkKingston (input : String) : LLVQM.Result String := do
+  let r : KingstonFile ← fromJson? (← Json.parse input)
+  let d ← Target.Kingston.File.check r.program r.angles r.text (← knownRules r.rules)
+  return (toJson d.layout).compress
+
 def main (args : List String) : IO UInt32 := do
   try
     let run ← match args with
       | [] => pure check
       | ["--isa"] => pure checkISA
       | ["--ionq"] => pure checkIonQ
-      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq] < request.json")
+      | ["--kingston"] => pure checkKingston
+      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq|--kingston] < request.json")
     IO.println (← IO.ofExcept (run (← (← IO.getStdin).readToEnd)))
     return 0
   catch e =>
