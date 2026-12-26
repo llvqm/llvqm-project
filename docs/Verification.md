@@ -71,8 +71,9 @@ The theorems and the [audit](../proofs/Audit.lean) speak about the
 definitions that the checker calls. They do not cover `Checker.lean`
 itself, JSON decoding, the Lean compiler or the runtime. The checker also
 rebuilds the text of an [IonQ file](Artifacts.md#what-lean-checks-in-an-ionq-file)
-and of a [Kingston file](Artifacts.md#what-lean-checks-in-a-kingston-file). The
-Python reader of the H2 file is separate.
+and of a [Kingston file](Artifacts.md#what-lean-checks-in-a-kingston-file), and
+the [LLVM assembly behind an H2 file](Artifacts.md#what-lean-checks-for-an-h2-file).
+The translation of that text into bitcode by `llvm-as` is separate.
 
 ## From the source circuit to the IR
 
@@ -207,7 +208,7 @@ clean-carrier restoration. `packed_data_walk` handles the H2 result
 addresses. `program_json` proves equality of the program field in the
 kernel JSON value with the encoding of the same program.
 
-The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. For IonQ and Kingston files `Forte.File.check_sound` and `Kingston.File.check_sound` also prove what an accepted text contains. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
+The audited declarations cover the optimizer registry, placement, routing, phase correction, concrete native sequences and [device projections](Native.md). The proof ends at the exact representation. A separate [file check](Artifacts.md) reads the actual staged bytes, checks constraints and compares the instruction tree, operands, angles and result order. For IonQ and Kingston files `Forte.File.check_sound` and `Kingston.File.check_sound` also prove what an accepted text contains. `H2.File.check_sound` does so for the LLVM assembly from which an H2 file is made. Rounding records bound individual conversions. Neither a simulator sample nor a file hash establishes an end-to-end bound on numerical error.
 
 ## Continuous integration
 
@@ -331,5 +332,5 @@ Each changed archive needs a fresh review. The recipe and CI do not publish anyt
 
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
-- **Formal guarantees.** The proofs apply to the definitions in Lean. They cover the text of an IonQ file and of a Kingston file. They do not establish end-to-end correctness for external parsers, other file conversions, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
+- **Formal guarantees.** The proofs apply to the definitions in Lean. They cover the text of an IonQ file, of a Kingston file and of the LLVM assembly behind an H2 file. They do not establish end-to-end correctness for external parsers, other file conversions, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
 - **Distribution.** [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) supply a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc, Python 3.12 and the additional requirements for Lean source, JIT execution and device adapters. The source distribution requires building the executable.

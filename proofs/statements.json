@@ -266,6 +266,9 @@
   ["LLVQM.Target.Kingston.File.enclosure_sound", "f86c42b57f8e21d348a69b8f98a2a0e829bdbedeffa660ac512b7f5ead40ac62"],
   ["LLVQM.Target.Kingston.File.check_sound", "4b17588141236c53985498039b71099cea9984ac313d2bbf10fee36846720485"],
   ["LLVQM.Target.Kingston.File.phase_error", "ccca798e815e31447938b443bf98c4c7054d0ea0090937d1dd31a9a6ef6610e8"],
+  ["LLVQM.Target.H2.File.supported_sound", "04045bcfd344efa07f764354d8686f047a6a3da5607a868302d26bb1ef405864"],
+  ["LLVQM.Target.H2.File.run_sound", "66a99098fde817edc0e4e0d1629c6d68e8f1c7cd69822f7e16a37f5aed4bdb14"],
+  ["LLVQM.Target.H2.File.check_sound", "59df4ff73c6878a4c78bf986eb21d1b6d741c64ce0d7c3e3c64424bc00dfb991"],
   ["LLVQM.Dynamic.fold_segments", "18a81069fc2e1a26759de4b57e07a2c4d6716af752de254395e16cb25cd3f5fa"],
   ["LLVQM.Dynamic.inverse_product", "5ac8f8f0e58f46575dccef6858f29e5d812ee2c18bd69e90b69137a53767ed7e"],
   ["LLVQM.IR.Rule.collectedRz", "6c8c73e5ea48e0bebfe4fa38f9e8cebd916e519a63ba5d43e0b29d2c453578a1"]

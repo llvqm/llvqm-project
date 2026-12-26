@@ -309,7 +309,9 @@ run_cmd do
     ``Target.Forte.File.phase_error,
     ``Target.Kingston.File.document_sound, ``Target.Kingston.File.publish_sound,
     ``Target.Kingston.File.follow_sound, ``Target.Kingston.File.enclosure_sound,
-    ``Target.Kingston.File.check_sound, ``Target.Kingston.File.phase_error]
+    ``Target.Kingston.File.check_sound, ``Target.Kingston.File.phase_error,
+    ``Target.H2.File.supported_sound, ``Target.H2.File.run_sound,
+    ``Target.H2.File.check_sound]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
   let projective := ``Target.Projective.rebuild_sound
   unless targets.contains projective && Target.Projective.theoremName == projective.toString do

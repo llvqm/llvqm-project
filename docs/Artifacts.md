@@ -42,10 +42,11 @@ result stays unverified. The absolute error bound is rounded upward in
 the output unit, after any declared axis reduction.
 
 A successful comparison covers the encoded value. It gives no bound on
-the device's analog implementation or noise. The QIR form is inspected
-outside the Lean proof boundary. The [IonQ](#what-lean-checks-in-an-ionq-file)
-and [Kingston](#what-lean-checks-in-a-kingston-file) forms are also checked
-inside it.
+the device's analog implementation or noise. The
+[IonQ](#what-lean-checks-in-an-ionq-file) and
+[Kingston](#what-lean-checks-in-a-kingston-file) files are also checked inside
+the Lean proof boundary, and so is the
+[text from which an H2 file is assembled](#what-lean-checks-for-an-h2-file).
 
 ## IonQ native input
 
@@ -168,3 +169,47 @@ candidate still fail verification (exit 1).
 A well-formed module can still fail the last check, for example when its
 true and false targets are exchanged. The reader intentionally rejects
 other QIR dialects and extra definitions, even if LLVM accepts them.
+
+### What Lean checks for an H2 file
+
+The published file is bitcode, which Lean does not read. The build connects it
+with a checked text in two steps.
+
+1. Python renders the module as LLVM assembly. The
+   [checker](../LLVQM/Target/H2File.lean) receives this text, the exact target
+   and a decimal for each exact angle. It writes the expected module itself and
+   compares every character, including the labels, declarations, attributes and
+   flags.
+2. `llvm-as` assembles the same text again. The result has to equal the
+   published bytes.
+
+[`H2.File.check_sound`](../proofs/LLVQMProofs/H2File.lean) proves the following
+for an accepted text.
+
+- Each call stands for the operation of the target on the same wires. The name
+  of an intrinsic is translated back by a separate table.
+- Measurement r of the text writes the static result r. No branch goes
+  backwards.
+- `Module.run` gives the blocks, calls, branches and output records a meaning.
+  With the exact angles, a run from the entry yields the same paths and states
+  as the target, in the same order, and records the public bits in their order.
+- A written angle differs from the exact one by at most the bound of a
+  [Kingston angle](#what-lean-checks-in-a-kingston-file).
+
+These parts remain outside Lean.
+
+- **LLVM.** `llvm-as` has to translate the text faithfully, including the
+  rounding of each decimal to binary64. A repeated run cannot reveal an error
+  that `llvm-as` makes both times.
+- **Transfer.** Python passes the target program and the text to the checker,
+  the JSON request is decoded, and Python compares the bytes.
+- **Meaning.** `Module.run` states how LLVQM understands the QIR intrinsics.
+  That the compiler and the device of Quantinuum agree with it is an assumption.
+- **Device constraints.** The H2 profile and `quantinuum-qircheck` are checked
+  outside Lean.
+
+`llvm-dis` and the Python reader are not needed for this argument. They stay as
+an independent comparison, and the Python reader requires the nearest binary64
+value of each angle. If they agree with the target but the bytes differ, for
+example because another build of the same LLVM version wrote the file, the
+artifact stays unverified (exit 3).

@@ -88,8 +88,9 @@ terminal readout contract. `program_json` binds the `program` field of the
 kernel's JSON value to the audited representation. JSON text encoding,
 file codecs, hardware observations and rounding are outside this proof.
 Separate theorems cover the text and the rounded angles of an
-[IonQ file](Artifacts.md#what-lean-checks-in-an-ionq-file) and of a
-[Kingston file](Artifacts.md#what-lean-checks-in-a-kingston-file).
+[IonQ file](Artifacts.md#what-lean-checks-in-an-ionq-file), of a
+[Kingston file](Artifacts.md#what-lean-checks-in-a-kingston-file) and of the
+[LLVM assembly behind an H2 file](Artifacts.md#what-lean-checks-for-an-h2-file).
 The file checks decode the staged bytes separately.
 
 ## Physical OpenQASM 3.0

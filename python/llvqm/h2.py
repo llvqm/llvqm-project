@@ -6,8 +6,8 @@ from fractions import Fraction
 import re
 
 from . import qir
-from .artifacts import Codec
-from .core import Error, block, flow, instruction, kernel, width
+from .artifacts import Codec, compare, radians
+from .core import Error, block, check as kernel_check, flow, instruction, kernel, width
 from .native import require_checked, rows
 from .profiles import UnknownCapability, inspect, profile
 
@@ -257,4 +257,19 @@ def check(data, observed):
     return dict(llvm="checked", qirVersion="checked", h2="checked", isa="checked")
 
 
-CODEC = Codec("h2", ".bc", write, expected, read, check, tools=versions)
+def exact(program, data, observed):
+    """Connect the published bytes with a text that the Lean checker rebuilds.
+
+    Lean compares every character of the module with the exact target. The
+    decimals are only proposals. The same text is then assembled again and has
+    to give the published bytes, so llvm-dis is not needed for this check.
+    """
+    text = qir.render_h2(program)
+    angles = {t: format(radians(t), ".17e") for b in program["flow"]["blocks"] for op in b["ops"] for t in op["angles"]}
+    request = dict(program=program, angles=list(angles.items()), text=text)
+    compare(observed["results"], kernel_check(request, "--h2"))
+    if _llvm(qir.assemble, text) != data:
+        raise UnknownCapability("the H2 bitcode differs from what this llvm-as writes for the checked text")
+
+
+CODEC = Codec("h2", ".bc", write, expected, read, check, tools=versions, exact=exact)
