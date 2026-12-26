@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import llvqm as l
 from llvqm.core import ROOT, block, flow, instruction as op
@@ -60,6 +61,28 @@ class Targets(unittest.TestCase):
             with self.assertRaisesRegex(l.Error, "expansion limit"):
                 read((header + separate * 6 + "x q;").encode(), "qasm")
 
+    def test_copied_operations_are_charged_by_size(self):
+        from llvqm.core import SIZE_LIMIT
+        source = """OPENQASM 3.0;
+qubit[%d] q;
+bit[13] c;
+output bit o;
+o = 0;
+for int i in [0:12] { c[i] = measure q[i]; if (c[i]) { o = c[i]; } }
+%s"""
+        wires = lambda ir: sum(len(op["wires"]) for b in ir["blocks"] for op in b["ops"])
+        self.assertLess(wires(read((source % (20, "barrier q;")).encode(), "qasm")), SIZE_LIMIT)
+        digits = "0." + "123456789"*220
+        for width, tail in [(1000, "barrier q;"), (13, f"U({digits},{digits},{digits}) q[0];")]:
+            with self.subTest(width=width), self.assertRaisesRegex(l.Error, "expansion limit"):
+                read((source % (width, tail)).encode(), "qasm")
+        # Ordinary programs of the same size fit, whether written out or register-wide.
+        gate = "U(-0.12345678901234567,1.2345678901234567,-2.1234567890123456) q;"
+        for qubits, count, limit in [(1, 300, 10_000), (100, 480, SIZE_LIMIT)]:
+            with self.subTest(qubits=qubits), patch("llvqm.core.SIZE_LIMIT", limit):
+                [only] = read(f"OPENQASM 3.0; qubit[{qubits}] q;{gate*count}".encode(), "qasm")["blocks"]
+                self.assertEqual(len(only["ops"]), 2*qubits*count)
+
     def test_wide_barrier_and_duplicate_operand(self):
         ir = read(b"OPENQASM 3.0; qubit[40000] q; barrier q;", "qasm")
         l.kernel(ir)
@@ -114,6 +137,19 @@ class Targets(unittest.TestCase):
             ir = flow(1, [block([op("rx", 0, angles=[angle])])], 0)
             self.assertEqual(l.kernel(read(l.export(ir, "qasm"), "qasm"), "lower"),
                              l.kernel(ir, "lower"))
+
+    def test_small_and_large_angles_stay_exact_and_finite(self):
+        import math
+        from qiskit import qasm3
+        third = 1e305/3*math.pi
+        for angle, value in [("1e-309", 1e-309), ("1e-320", 1e-320), ("3e-310*pi", 3e-310*math.pi),
+                             ("1e-309/3", 1e-309/3), ("1e305/3*pi", third), ("-1e305/3*pi", -third)]:
+            with self.subTest(angle=angle):
+                ir = flow(1, [block([op("rx", 0, angles=[angle])])], 0)
+                source = l.export(ir, "qasm")
+                self.assertEqual(l.kernel(read(source, "qasm"), "bind"), l.kernel(ir, "bind"))
+                [param] = qasm3.loads(source.decode()).data[0].operation.params
+                self.assertTrue(math.isclose(param, value, rel_tol=1e-14, abs_tol=1e-323), param)
 
     def test_digit_separators_force_real_division(self):
         from qiskit import qasm3
@@ -546,6 +582,17 @@ class Backend(unittest.TestCase):
                 _resolve_results(nodes, rename=True)
         graph = _resolve_results(nodes, rename=True)
         self.assertEqual({b["output"][0] for b in graph if b["test"] == -1}, {1, 2})
+
+    def test_result_expansion_charges_wires_and_angles(self):
+        from llvqm.qir import _ResultRead, _resolve_results
+        for wide in (op("barrier", *range(3000)), op("rz", 0, angles=["1"*3000])):
+            # Two writes of one result copy the tail for every path.
+            nodes = [block([wide, _ResultRead(1)], [1])]
+            for slot in range(12):
+                nodes += [block([op("measure", 1, slot=1)], test=-2, one=len(nodes)-1, zero=len(nodes)-1)] * 2
+                nodes.append(block([op("measure", 0), _ResultRead(0)], test=1, one=len(nodes)-2, zero=len(nodes)-1))
+            with self.subTest(gate=wide["name"]), self.assertRaisesRegex(l.Error, "expansion limit"):
+                _resolve_results(nodes, rename=True)
 
     @staticmethod
     def result_qir(body):

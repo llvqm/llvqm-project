@@ -217,8 +217,8 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
 | `all` | The preceding suites, with the audit evasion tests counted among the [integration tests](../tests/test_release.py), and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
 
-[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json) pins the ordered theorem list
-and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
+[Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json).
+That file pins the ordered theorem list and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
 pins project declarations reachable from those types, recursively following
 the types and bodies of definitions and opaque values, structure projections,
 inductive types, constructors and recursor rules. Module ownership includes
@@ -312,7 +312,8 @@ It also uses Lean to regenerate all four examples from the relocated modules.
 device files. It also switches between R3 and Rinf in a running qJIT host
 using the relocated modules. CI uses this option. The separate `--check` command compares
 the archive, file modes, architecture, inventory and source hashes without
-executing the binary. Verify the whole archive against an independent
+executing the binary. It expands at most 512 MiB and refuses links and
+extension records. Verify the whole archive against an independent
 release record as well. Native toolchain output can vary between builds.
 
 The original [v0.1.0 download](https://github.com/llvqm/llvqm-project/releases/tag/v0.1.0)

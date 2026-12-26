@@ -55,14 +55,15 @@ def decimal? (s : String) : Option Rat := do
   let .ok (r, _) := parser.run t | none
   return if neg then -r else r
 
-/- A '+' after the exponent marker of a decimal belongs to that literal.
+/- A '+' after the exponent marker of a decimal belongs to that literal,
+   including a parenthesized coefficient such as (1e+2/3).
    In particular e+2 and rate+2 can still start with a parameter. -/
 def angleTerms (s : String) : List String := Id.run do
   let mut parts := []
   let mut pending := ""
   for token in s.splitOn "+" do
     if (token.endsWith "e" || token.endsWith "E") && pending.isEmpty then
-      let mantissa := ((token.dropEnd 1).toString.splitOn "*").getLast?.getD ""
+      let mantissa := (((token.dropEnd 1).toString.replace "(" "*").splitOn "*").getLast?.getD ""
       if (decimal? mantissa).isSome then
         pending := token ++ "+"
         continue
@@ -71,8 +72,8 @@ def angleTerms (s : String) : List String := Id.run do
   if !pending.isEmpty then parts := pending :: parts
   return parts.reverse
 
-/-- Exact scalar factor on either side of a generator. -/
-def coefficient? (s : String) : Option Rat := do
+/-- Exact decimal over a positive integer, optionally in parentheses. -/
+def ratio? (s : String) : Option Rat := do
   let text := if s.startsWith "(" && s.endsWith ")" then
     ((s.drop 1).dropEnd 1).toString else s
   match text.splitOn "/" with
@@ -83,8 +84,13 @@ def coefficient? (s : String) : Option Rat := do
   | [n] => decimal? n
   | _ => none
 
+/-- Exact constant, or scalar factor on either side of a generator.
+    A sign can also precede the parentheses. -/
+def coefficient? (s : String) : Option Rat :=
+  if s.startsWith "-(" then (ratio? (s.drop 1).toString).map (-·) else ratio? s
+
 inductive ParsesPiece (params : List String) (s : String) : Piece → Prop where
-  | decimal {r} : decimal? s = some r → ParsesPiece params s ⟨r, ""⟩
+  | constant {r} : coefficient? s = some r → ParsesPiece params s ⟨r, ""⟩
   | product {n x r} : (s.splitOn "*" = [n,x] ∨ s.splitOn "*" = [x,n]) →
       coefficient? n = some r → (x = "pi" ∨ x = "π" ∨ x ∈ params) →
       ParsesPiece params s ⟨r, if x = "π" then "pi" else x⟩
@@ -170,7 +176,7 @@ private def productPiece? (params : List String) (s : String) :
   | _ => none
 
 def piece? (params : List String) (s : String) : Option Piece :=
-  rationalPiece? params s <|> (decimal? s).map (fun r => ⟨r, ""⟩) <|>
+  rationalPiece? params s <|> (coefficient? s).map (fun r => ⟨r, ""⟩) <|>
     (productPiece? params s).map Subtype.val
 
 def angle? (params : List String) (s : String) : Option Angle :=
@@ -202,7 +208,7 @@ theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece pa
     simp [piece?, e] at h
     exact h ▸ rationalPiece_sound e
   | none =>
-    cases d : decimal? s with
+    cases d : coefficient? s with
     | none =>
       cases g : productPiece? params s with
       | none => simp [piece?, e, d, g] at h
@@ -211,7 +217,7 @@ theorem piece_sound {params s p} (h : piece? params s = some p) : ParsesPiece pa
         exact h ▸ q.property
     | some r =>
       simp [piece?, e, d] at h
-      exact h ▸ ParsesPiece.decimal d
+      exact h ▸ ParsesPiece.constant d
 
 theorem angle_sound {params s a} (h : angle? params s = some a) : ParsesAngle params s a :=
   fieldsOf_map piece_sound h

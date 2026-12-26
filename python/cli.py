@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import __version__, load, run, export, trace, replay
-from llvqm.core import EXPORT_PHASE_HINT, PASSES, input_format, run_samples, run_shots
+from llvqm.core import EXPORT_PHASE_HINT, PASSES, input_format, kernel, run_samples, run_shots
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -432,6 +432,18 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             p.error("--shots must be positive")
         if a.shots > 1 and a.samples is not None:
             p.error("--samples requires a single shot, use --seed with --shots instead")
+    if a.command in ("compile", "opt", "replay", "export"):
+        suffix = Path(a.output or "").suffix[1:].lower()
+        fmt = a.dst or suffix or ("llcir" if source == "llc" else "llqir")
+        if source == "llc" and fmt not in ("llcir", "llqir", "json", "ir"):
+            p.error("compile .llc to .llcir or compatible LLQIR only")
+        if suffix == "llcir" and fmt != "llcir":
+            p.error("an .llcir output requires LLCIR 1 validation")
+        if fmt == "cudaq" and a.dst is None:
+            p.error("select CUDA-Q explicitly with export --to cudaq")
+        if fmt not in (*FORMATS, "llcir", "cudaq"):
+            p.error(f"unknown output format {fmt!r} (from {a.output}), use --to or one of "
+                    + ", ".join("." + name for name in FORMATS))
     if a.command == "check-isa" or (a.command == "verify" and (a.isa or a.target)):
         from llvqm.physical import check_input
         isa = json.loads(a.isa.read_text()) if a.isa else a.target
@@ -478,20 +490,15 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         from llvqm.qir import slots
         data = (json.dumps(dict(metrics(ir), result_slots=slots(ir)), indent=2) + "\n").encode()
     else:
+        if a.command in ("opt", "replay") and a.bind:
+            # Folding can remove the gate that would reject a bound angle.
+            kernel(ir, "bind", bindings=a.bind)
         if a.command == "opt":
             ir, history = trace(ir, a.passes)
             if a.trace:
                 a.trace.write_text(json.dumps(history, indent=2) + "\n")
         if a.command == "replay":
             ir = replay(ir, json.loads(a.trace.read_text()))
-        suffix = Path(a.output).suffix[1:] if a.output else None
-        fmt = a.dst or suffix or ("llcir" if source == "llc" else "llqir")
-        if source == "llc" and fmt not in ("llcir", "llqir", "json", "ir"):
-            p.error("compile .llc to .llcir or compatible LLQIR only")
-        if suffix == "llcir" and fmt != "llcir":
-            p.error("an .llcir output requires LLCIR 1 validation")
-        if fmt == "cudaq" and a.dst is None:
-            raise ValueError("select CUDA-Q explicitly with export --to cudaq")
         data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
                       global_phase=getattr(a, "global_phase", "exact"))
     if a.output and a.output != "-":

@@ -165,6 +165,28 @@ def body : Circuit Unit := do
         ir["coefficients"] = self.bell["coefficients"]
         self.assertIn(b"input float[64] theta", l.export(ir, "qasm"))
 
+    def test_optimizer_checks_bindings_on_its_input(self):
+        def circuit(second):
+            ir = flow(1, [block([op("h", 0), op("p", 0, angles=["theta"]), op("p", 0, angles=[second]),
+                                 op("h", 0), op("measure", 0)], [0])], 1, params=["theta"])
+            ir["coefficients"] = l.compile_source("""llq 1
+def body : Circuit Unit := pure ()
+#circuit body with {coefficients := LLVQM.Coefficients.dyadic 3}""")["coefficients"]
+            return ir
+        with tempfile.TemporaryDirectory() as folder:
+            source, saved = Path(folder)/"c.llqir", Path(folder)/"trace.json"
+            for second, bad in (("-theta", "0.3"), ("theta", "pi/8")):
+                source.write_text(json.dumps(circuit(second)))
+                subprocess.run([ROOT/"bin/llvqm", "opt", source, "--trace", saved], check=True, capture_output=True)
+                for args in (["opt", source], ["replay", source, "--trace", saved]):
+                    with self.subTest(command=args[0], angle=bad):
+                        attempt = subprocess.run([ROOT/"bin/llvqm", *args, "--bind", "theta="+bad],
+                                                 capture_output=True, text=True)
+                        self.assertEqual((attempt.returncode, attempt.stdout), (1, ""))
+                        self.assertIn("block 0, instruction 1: p argument 0", attempt.stderr)
+                        subprocess.run([ROOT/"bin/llvqm", *args, "--bind", "theta=pi/4"],
+                                       check=True, capture_output=True)
+
     def test_declared_segments_on_both_branches(self):
         ir = flow(2, [
             block([op("x", 1), op("h", 1), op("measure", 1, slot=1)], [1]),
@@ -551,6 +573,34 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
         with self.assertRaisesRegex(l.Error, "--max-qubits 25, hard limit 24"):
             l.run(flow(25, [block([])], 0), jit=True, max_qubits=25)
 
+    def test_errors_at_operation_with_a_stage(self):
+        source = """llq 1
+
+def c : Circuit Bool := do
+  let a ← qubit
+  let b ← qubit
+  gate .h a
+  applyGate .rz [a, b] ["pi/2"]
+  measure b
+
+#circuit c with { coefficients := LLVQM.Coefficients.dyadic 3 }
+"""
+        with self.assertRaisesRegex(l.Error, "^stage.llq:7:3: error: rz requires 1 wires"):
+            l.compile_source(source, filename="stage.llq")
+        stage = l.compile_source(source.replace("[a, b]", "[a]"))["coefficients"]
+        for invalid, message in [(op("rz", 0, 1, angles=["pi/2"]), "rz requires 1 wires"),
+                                 (op("foo", 0, angles=["pi/2"]), "unknown gate foo"),
+                                 (op("rz", 0, angles=["pi/2 - pi/4"]), "invalid or undeclared angle")]:
+            case = flow(2, [block([op("h", 0)]), block([op("x", 0), invalid], test=-2)], 0)
+            case["coefficients"] = stage
+            with self.subTest(message=message), self.assertRaisesRegex(
+                    l.Error, "^block 1, instruction 1: "+message):
+                l.kernel(case)
+        case = flow(1, [block([op("x", 0), op("rz", 0, angles=["theta"])])], 0, params=["theta"])
+        case["coefficients"] = stage
+        with self.assertRaisesRegex(l.Error, "^block 0, instruction 1: unbound angle"):
+            l.kernel(case, "lower")
+
     def test_entry_sites_and_parameters(self):
         source = """llq 1
 def wrong : Circuit Bool := do
@@ -604,6 +654,14 @@ def wrong : Circuit Bool := do
         self.assertIn("--to qasm", attempt.stderr)
         info = json.loads(invoke("inspect", "-", "--from", "llqir", data=data).stdout)
         self.assertEqual(info["result_slots"], 2)
+        for command in ("compile", "opt", "export", "replay --trace missing.json"):
+            attempt = invoke(*command.split(), "missing.llq", "-o", "x.out")
+            self.assertEqual(attempt.returncode, 2, command)
+            self.assertRegex(attempt.stderr, r"unknown output format 'out' \(from x.out\).*--to.*\.llqir.*\.qasm")
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)/"BELL.JSON"
+            self.assertEqual(invoke("export", "-", "--from", "llqir", "-o", target, data=data).returncode, 0)
+            self.assertEqual(json.loads(target.read_text()), self.bell)
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder)/"draws"
             file.write_text("2 1 1\n2 .5 .5\n")
@@ -650,17 +708,23 @@ def wrong : Circuit Bool := do
                                 ("2.5e+0+pi/2", "5/2+pi/2"), ("1e+2*pi", "100*pi"),
                                 ("(1/3)*pi", "pi/3"), ("2/3*pi", "2*pi/3"),
                                 ("pi*2/3", "2*pi/3"), ("π*0.5", "pi/2"),
-                                ("-0.5*pi", "-pi/2")]:
+                                ("-0.5*pi", "-pi/2"),
+                                ("(1e+0/2)*pi", "pi/2"), ("pi*(1e+0/2)", "pi/2"),
+                                ("(1e+0)*pi", "pi"), ("(-1E+1/3)*π+1e+1", "-10*pi/3+10"),
+                                ("1.5/3", "1/2"), ("(1/3)", "1/3"), ("-(1/3)*pi", "-pi/3"),
+                                ("pi*-(1e+0/3)", "-pi/3"), ("-(-1/3)*pi", "pi/3")]:
             with self.subTest(expr=expr):
                 self.assertEqual(lower(expr), lower(canonical))
                 self.assertEqual(lower("theta", theta=expr), lower(canonical))
         self.assertEqual(lower("e+3+rate", e="1", rate="2"), lower("6"))
+        self.assertEqual(lower("(1e+1)*e+3+rate*(1e+1/4)", e="1", rate="2"), lower("18"))
         self.assertEqual(lower("0.5*t+t*1/2", t="pi"), lower("pi"))
-        for expr in ("pi*theta", "1/0*pi", "1e++3", "1e+2e+3", "pi*"):
-            with self.assertRaises(l.Error):
-                lower(expr, theta="pi")
-        with self.assertRaisesRegex(l.Error, "declared parameters: phi"):
-            lower("theta", phi="1")
+        for expr in ("pi*theta", "1/0*pi", "1e++3", "1e+2e+3", "pi*", "(1e+2*pi", "(e+3)*pi", "1/2.5"):
+            with self.subTest(expr=expr), self.assertRaisesRegex(l.Error, r"write each term as in .*\(1/3\)\*pi"):
+                lower(expr, theta="pi", e="1")
+        for expr in ("theta", "(-1/3)*theta"):
+            with self.assertRaisesRegex(l.Error, "declared parameters: phi"):
+                lower(expr, phi="1")
         with self.assertRaisesRegex(l.Error, r"pi/2\+-pi/4"):
             lower("pi/2 - pi/4")
 
@@ -670,9 +734,16 @@ def wrong : Circuit Bool := do
         with self.assertRaisesRegex(l.Error, "measurement ID"):
             l.kernel(flow(1, [block([op("measure", 0, slot=2**62)])], 0))
         l.kernel(flow(100000, [block([op("measure", 99999, slot=99999)])], 0))
-        for angle in ("1e400", "1e4096"):
-            with self.assertRaisesRegex(l.Error, "binary64"):
-                l.export(flow(1, [block([op("rx", 0, angles=[angle])])], 0), "qasm")
+        def export(angle):
+            return l.export(flow(1, [block([op("rx", 0, angles=[angle])])], 0, params=["theta"]), "qasm").decode()
+        for angle in ("1e400", "1e4096", "1e308*pi", "-1e308*pi", "1e308+1e308*theta+1e308", "1e400*theta"):
+            with self.subTest(angle=angle), self.assertRaisesRegex(l.Error, "finite binary64 range"):
+                export(angle)
+        for angle, text in [("1e-309", "1e-309"), ("1e-320*pi+-theta/2", "1e-320*pi-theta/2"),
+                            ("5e307*pi", "5"+"0"*307+"*pi"), ("1/3+pi/4", "1.0/3+pi/4")]:
+            self.assertIn(f"rx({text}) ", export(angle))
+        with self.assertRaisesRegex(l.Error, "more than 2048 decimal digits"):
+            export("1e-4096")
 
     def test_bad_import_has_no_panic(self):
         with self.assertRaisesRegex(l.Error, "invalid import header") as ctx:

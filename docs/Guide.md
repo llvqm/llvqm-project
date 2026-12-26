@@ -389,15 +389,15 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 ### Angles and coefficients
 
-Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. A coefficient in parentheses is a number or a fraction such as `(1e+0/2)*pi` or `-(1/3)*theta`. A decimal can be divided by an integer, as in `1.5/3`. Without a leading digit `e` is a parameter name, so `e+3` adds 3 to `e`. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
-For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names.
+For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names. `opt` and `replay` check the bindings against the input circuit before rewriting it, even when a rewrite would remove the bound gate.
 
 The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and `half`. LLVQM can store and validate circuits with custom equations. Numerical execution requires the compiler to recognize a realization of those equations in the standard complex model.
 
 ## Command-line interface
 
-Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. Put command options after the command name. For example, `build --target kingston,forte` also accepts `--target kingston --target forte`. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
+Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. Put command options after the command name. For example, `build --target kingston,forte` also accepts `--target kingston --target forte`. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. Otherwise the extension of `PATH` selects it, in upper or lower case. An unknown extension stops the command before it reads the input. By default, output goes to standard output.
 
 | Command | Purpose |
 | --- | --- |
@@ -426,7 +426,8 @@ LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circu
 
 The QIR reader charges up to 100,000 units for blocks, operations,
 result reads and output entries after resolving reused result addresses.
-Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
+A second budget charges each operation one unit plus one for each wire and
+each character of its angles, up to 4,000,000 units plus twice the source length. Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
 sequential feedback rounds with an explicit stack.
 
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
@@ -447,12 +448,16 @@ register. When the caller already has ascending classical bits, use
 
 OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
 materialized graph, including branch visits, copied operations and output
-entries. OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+entries. A third budget limits its size. Each materialized operation costs one unit plus one for each
+wire and each character of its angles. The limit is 4,000,000 units plus twice the source length and 40 for
+each unit used in the first budget, so it mainly stops wide operations copied across many branches.
+OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
 
 IR limits qubits, output width and measurement storage to 100,000 each.
 Measurement IDs range from 0 through 99,999. OpenQASM export rejects
-literals outside the finite binary64 range. When a coefficient theory
-restricts the domain, supply all bindings with `--bind` so Lean can
+an angle when its constant part or a coefficient is outside the finite
+binary64 range. It writes a very small value as an exact decimal such as
+`1e-320`, with at most 2,048 digits. When a coefficient theory restricts the domain, supply all bindings with `--bind` so Lean can
 check them before export. OpenQASM has no equivalent stage restriction.
 
 OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Names outside the supported identifier grammar, keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.

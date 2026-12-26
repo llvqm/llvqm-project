@@ -74,10 +74,15 @@ def findGate (s : String) := Gate.all.find? (·.name == s)
 
 def parseAngle (params : List String) (s : String) : Result IR.Angle := do
   if let some a := IR.angle? params s then return a
+  let signs := ["(-", "*-", "e-", "E-"]
+  let names := (s.map fun c => if "+-*/() ".contains c then ' ' else c).splitOn " "
   let hint := if (IR.angleTerms s).any (fun t =>
-      ((t.trimAscii.drop 1).toString.replace "e-" "e").replace "E-" "E" |>.contains '-') then
+      (signs.foldl (fun t sign => t.replace sign (sign.take 1).toString) t.trimAscii.toString).drop 1
+        |>.contains '-') then
     "use pi/2+-pi/4 for subtraction"
-  else "declared parameters: " ++ (if params.isEmpty then "none" else String.intercalate ", " params)
+  else if names.any (fun x => IR.ident x && !("pi" :: "π" :: params).contains x) then
+    "declared parameters: " ++ (if params.isEmpty then "none" else String.intercalate ", " params)
+  else "write each term as in 2*pi/3, (1/3)*pi, 0.5*pi or 1.5/3"
   throw s!"invalid or undeclared angle '{s}' ({hint})"
 
 def Op.asCall (op : Op) (params : List String) : Result IR.Call := do
@@ -125,7 +130,7 @@ private def checkOp (c : Flow) (model : IR.Program) (op : Op) : Result Unit := d
     let call ← op.asCall c.params
     if model.theory.isSome then
       if let some req := call.needs.find? (fun req => !decide (model.provides req)) then
-        throw s!"{op.name}: missing {repr req}"
+        throw s!"{op.name}: missing coefficient feature {req.name}"
 
 abbrev Slots := Std.HashSet Nat
 
@@ -194,18 +199,19 @@ def Flow.checkStage (c : Flow) (env : Option (List (String × (Rat × Rat))) := 
   let some k ← c.coefficients.stage? | return ()
   for b in c.blocks, bi in [:c.blocks.size] do
     for op in b.ops, oi in [:b.ops.length] do
+      let locate {α : Type} (r : Result α) : Result α := r.mapError (s!"{location bi oi}: {·}")
       if !op.angles.isEmpty then
-        let call ← op.asCall c.params
+        let call ← locate (op.asCall c.params)
         for a in call.args, i in [:call.args.length] do
           if env.isNone && a.any (fun t => c.params.contains t.symbol) then continue
-          let (rad, pi) ← IR.coefficients (env.getD []) a
+          let (rad, pi) ← locate (IR.coefficients (env.getD []) a)
           let angle := op.angles[i]?.getD "?"
           checkStagePhase k rad (IR.turnsFor call.gate i pi)
             s!"{location bi oi}: {op.name} argument {i} ({angle})"
         if call.gate == .u3 then
           let sum := call.args.flatten
           unless env.isNone && sum.any (fun t => c.params.contains t.symbol) do
-            let (rad, pi) ← IR.coefficients (env.getD []) sum
+            let (rad, pi) ← locate (IR.coefficients (env.getD []) sum)
             checkStagePhase k (-rad / 2) (-pi / 4) s!"{location bi oi}: u3 combined scalar"
 
 private def Flow.checkHeader (c : Flow) (location : Nat → Nat → String) : Result Unit := do

@@ -13,7 +13,8 @@ read from disk. A candidate passes when the following agree.
 
 Publishing moves that file to its final name. It never calls the writer a
 second time. Files inherit the usual permissions from the process umask.
-The run directory itself remains private to its owner. Receipts belong to the active staging directory and can only
+The published run directory uses mode 0755 subject to that umask. Only the
+staging directory is private to its owner. Receipts belong to the active staging directory and can only
 be used once. Recheck an existing output with `recheck`, its target program,
 the corresponding codec and the saved receipt. This also detects an older
 device revision or a changed file with identical decoded instructions.

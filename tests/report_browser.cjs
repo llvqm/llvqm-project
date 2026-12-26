@@ -108,6 +108,17 @@ async function more(browser, locale, folder) {
   await load("identity", ja ? "合格" : "Checked", 0);
   await page.locator(".operation").first().press("Enter");
   assert.match(await page.locator(".source-point").innerText(), /id q0/);
+  await load("folded", ja ? "合格" : "Checked", 0);
+  await page.locator(".analysis details summary").first().click();
+  const edits = await page.locator(".line.edit").evaluateAll(rows => rows.map(row =>
+    [row.querySelector("code").innerText, row.querySelector("span").innerText]));
+  assert.deepEqual(edits, ja ? [
+    ["fold-phase", "同じ量子ビットに作用するゲートを厳密に一つにまとめました。"],
+    ["fold-rotations", "位相を含めて厳密に恒等演算となるゲートを除去しました。"],
+    ["h", "隣り合う逆ゲートの対を相殺しました。"]] : [
+    ["fold-phase", "Adjacent gates on the same wires add their exact angles."],
+    ["fold-rotations", "The exact operator is the identity, including its phase."],
+    ["h", "Adjacent inverse gates cancel."]]);
   await load("simulation-only-error", ja ? "未確認" : "Unverified", 3);
   assert.match(await summary.innerText(), /1 \/ 1/);
   await load("validator", ja ? "未確認" : "Unverified", 3);

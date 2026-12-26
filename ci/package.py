@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import gzip
 import hashlib
 import io
@@ -11,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import zlib
 
 BASE = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((BASE/"lakefile.toml").read_text())["version"]
@@ -18,6 +20,7 @@ ROOT = "llvqm-" + VERSION
 NAME = ROOT + ".tar.gz"
 MANIFEST = "SOURCE.json"
 INDEX = "ci/source-files.txt"
+MAX_SOURCE = 64 * 1024**2
 EXECUTABLES = {"bin/llvqm", "ci/check.sh"}
 TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Checker.lean", "Tests.lean", "README.md",
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml"}
@@ -118,11 +121,40 @@ def write(dest):
     return sha(dest.read_bytes())
 
 
+class Member(tarfile.TarInfo):
+    """Refuse extension records at their header. tarfile would read the whole
+    record before a caller sees its size, and neither archive contains one."""
+    @classmethod
+    def fromtarfile(cls, tar):
+        start = tar.fileobj.tell()
+        kind = tar.fileobj.read(tarfile.BLOCKSIZE)[156:157]
+        if kind not in (b"", tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+            raise ValueError(f"unexpected archive member type {kind!r}")
+        tar.fileobj.seek(start)
+        return super().fromtarfile(tar)
+
+
+@contextmanager
+def reading(archive, limit):
+    """Open an untrusted .tar.gz that may expand to at most `limit` bytes."""
+    try:
+        with gzip.open(archive) as stream, tempfile.TemporaryFile() as plain:
+            while chunk := stream.read(1024**2):
+                if plain.tell() + len(chunk) > limit:
+                    raise ValueError("archive size limit exceeded")
+                plain.write(chunk)
+            plain.seek(0)
+            with tarfile.open(fileobj=plain, mode="r:", tarinfo=Member) as tar:
+                yield tar
+    except (EOFError, RecursionError, zlib.error) as exc:
+        raise ValueError(f"damaged archive {archive}: {exc}") from exc
+
+
 def check(archive):
     """Match every path, mode and byte to this source tree, including the inventory."""
     expected = source_files()
     seen = set()
-    with tarfile.open(archive, "r:gz") as tar:
+    with reading(archive, MAX_SOURCE) as tar:
         for entry in tar:
             name = entry.name.removeprefix(ROOT+"/")
             if (entry.name != ROOT+"/"+name or name in seen or name not in expected

@@ -192,7 +192,7 @@ private def testGateSupport : IO Unit := do
   let bad := {p with coefficients := {p.coefficients with features := []}}
   match bad.check with
   | .error msg =>
-    requireTest (msg == "block 0, instruction 1: h: missing LLVQM.IR.Feature.hadamard")
+    requireTest (msg == "block 0, instruction 1: h: missing coefficient feature hadamard")
       "coefficient feature location"
   | .ok _ => throw (IO.userError "accepted h without declared support")
 

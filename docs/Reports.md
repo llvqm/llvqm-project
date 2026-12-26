@@ -9,7 +9,8 @@ bin/llvqm verify-build bell.json
 
 Open `bell.html` locally. It has no external scripts, fonts or network dependency.
 The display uses English or Japanese according to browser language. A language
-button switches labels in place. Device decisions, diagnostics, hashes and
+button switches labels in place. An optimizer rule without its own Japanese
+sentence gets a general one. Device decisions, diagnostics, hashes and
 candidate ranks come from the saved build. The switch between candidates changes
 the inspected proposal. Only the winner's artifact appears under the device decision.
 Expand the file details for its hash, readback and rounding summary. It includes

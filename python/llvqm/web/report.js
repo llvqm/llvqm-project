@@ -73,6 +73,18 @@
     const match = /^(\w+) (\d+) exceeds selected (\d+)$/.exec(text);
     return match ? valueLabel(match[1]) + "が " + match[2] + " で、採用候補の " + match[3] + " を上回ります。" : text;
   };
+  const rewriteReason = ({rule, zero, reason}) => {
+    if (!japanese) return reason;
+    if (rule.startsWith("fold-")) return zero ?
+      "位相を含めて厳密に恒等演算となるゲートを除去しました。" :
+      "同じ量子ビットに作用するゲートを厳密に一つにまとめました。";
+    if (rule === "merge-rz") return zero ?
+      "回転角が厳密にゼロの Z 回転を除去しました。" :
+      "同じ量子ビットの隣り合う Z 回転の角度を厳密に加算しました。";
+    if (reason === "Adjacent inverse gates cancel.") return "隣り合う逆ゲートの対を相殺しました。";
+    // A rule without its own sentence. This one holds for every recorded rewrite.
+    return "登録済みの規則で回路を厳密に書き換えました。";
+  };
   const diagnostic = issue => {
     const exact = sites.get(issue.block + "/" + issue.instruction);
     const point = issue.line ? (exact?.line === issue.line ? exact :
@@ -573,10 +585,7 @@
       for (const change of opt.rewrites || []) {
         const row = box("line edit", code(change.rule));
         for (const p of change.originals) row.append(link(locate(p.block,p.instruction)));
-        row.append(span(tr(change.reason, change.zero ?
-          "回転角が厳密にゼロの Z 回転を除去しました。" : change.rule === "merge-rz" ?
-          "同じ量子ビットの隣り合う Z 回転の角度を厳密に加算しました。" :
-          "隣り合う逆ゲートの対を相殺しました。")));
+        row.append(span(rewriteReason(change)));
         body.append(row);
       }
       body.append(passHistory(opt.trace));

@@ -218,6 +218,19 @@ def instruction(name, *wires, angles=(), slot=0):
     return dict(name=name, wires=list(wires), angles=list(angles), slot=slot)
 
 
+# Importers charge every instruction of the graph they build for its wires and
+# angle text. The limit grows with the source, so ordinary files stay below it.
+SIZE_LIMIT = 4_000_000
+
+
+def size_limit(source):
+    return SIZE_LIMIT + 2*len(source)
+
+
+def size(ops):
+    return sum(1 + len(op["wires"]) + sum(map(len, op["angles"])) for op in ops)
+
+
 def block(ops, output=(), test=-1, one=0, zero=0):
     return dict(ops=list(ops), test=test, one=one, zero=zero, output=list(output))
 

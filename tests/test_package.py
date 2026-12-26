@@ -1,14 +1,17 @@
 """Check distribution identity independently of local build and virtualenv caches."""
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import tracemalloc
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +21,14 @@ from llvqm.core import ROOT
 spec = importlib.util.spec_from_file_location("packaging_script", ROOT/"ci/package.py")
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
+with patch.object(sys, "path", [str(ROOT/"ci"), *sys.path]):
+    import linux_bundle as linux
+
+
+def member(name, data, kind=tarfile.REGTYPE):
+    entry = tarfile.TarInfo(name)
+    entry.type, entry.size = kind, len(data)
+    return entry.tobuf(tarfile.GNU_FORMAT) + data + bytes(-len(data) % 512)
 
 
 class Distribution(unittest.TestCase):
@@ -56,6 +67,43 @@ class Distribution(unittest.TestCase):
                 (root/"profiles/forte.json").write_text("{}")
                 with self.assertRaisesRegex(ValueError, "mismatch"):
                     package.check(archive)
+
+    def test_extension_records_stay_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, bad = Path(tmp)/package.NAME, Path(tmp)/"bad.tar.gz"
+            package.write(source)
+            for kind in (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.XHDTYPE, tarfile.XGLTYPE):
+                bad.write_bytes(gzip.compress(member("long", bytes(2**25), kind) + member("file", b"x"), 1))
+                for check in (lambda: package.check(bad), lambda: linux.inspect(bad, source, "0"*40)):
+                    tracemalloc.start()
+                    try:
+                        with self.assertRaisesRegex(ValueError, "archive member"):
+                            check()
+                        self.assertLess(tracemalloc.get_traced_memory()[1], 2**24)
+                    finally:
+                        tracemalloc.stop()
+            with patch.object(package, "MAX_SOURCE", 4096), self.assertRaisesRegex(ValueError, "size limit"):
+                package.check(source)
+
+    def test_damaged_archives_end_in_one_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, bad = Path(tmp)/package.NAME, Path(tmp)/"bad.tar.gz"
+            package.write(source)
+            data = source.read_bytes()
+            inventory = linux.ROOT + "/" + linux.MANIFEST
+            nested = gzip.compress(member(inventory, b"["*200000))
+            cut = gzip.compress(member(inventory, os.urandom(100000)))[:50000]
+            for script, damaged in [("package", data[:len(data)//2]), ("package", b"text"),
+                                    ("package", data[:5000] + bytes(5000) + data[10000:]),
+                                    ("linux_bundle", nested), ("linux_bundle", cut)]:
+                bad.write_bytes(damaged)
+                args = ["--check", bad] if script == "package" else [source, "--commit", "0"*40, "--check", bad]
+                attempt = subprocess.run([sys.executable, ROOT/"ci"/(script + ".py"), *args],
+                                         capture_output=True, text=True)
+                with self.subTest(script=script, size=len(damaged)):
+                    self.assertEqual((attempt.returncode, attempt.stdout), (2, ""))
+                    self.assertNotIn("Traceback", attempt.stderr)
+                    self.assertIn("error: ", attempt.stderr.splitlines()[-1])
 
     def test_suite_summaries(self):
         """The candidate and release checks read one test summary for each of four suites."""

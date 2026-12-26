@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import io
 import json
-import math
 import re
-from .core import Error, block, build_successors, flow, instruction, kernel, width
+import sys
+from fractions import Fraction
+from .core import Error, block, build_successors, flow, instruction, kernel, size, size_limit, width
 from .qir import slots
 from .qpy import MAX_WIDTH
 
@@ -66,16 +67,58 @@ def _qasm_register_names(params):
     return fresh("q"), fresh(TEMP), fresh(OUT)
 
 
+# One term as the kernel renders it, n/d, x/d or n*x/d with an optional sign.
+_TERM = re.compile(r"(-?)(?:([0-9]+)(?![^*/]))?\*?([^+*/-]*)(?:/([0-9]+))?")
+_PI = Fraction("3.14159265358979323846264338327950288419716939937510582097494")
+# The OpenQASM reader accepts this many digits in a decimal.
+_MAX_DIGITS = 2048
+
+
+def _quotient(n, d):
+    """Write n/d exactly with decimals that are finite as binary64 numbers."""
+    twos = (d & -d).bit_length() - 1
+    rest, fives = d >> twos, 0
+    while rest % 5 == 0:
+        rest, fives = rest//5, fives+1
+    shift = max(twos, fives)
+    if rest == 1:
+        parts = [n * 10**shift // d]
+    else:
+        # Scale both by one power of ten to keep the numerator close to n/d.
+        parts, shift = [n, d], len(str(d)) - (n < d)
+    if shift > _MAX_DIGITS or max(parts) >= 10**_MAX_DIGITS:
+        raise Error(f"OpenQASM angle needs more than {_MAX_DIGITS} decimal digits")
+    return "/".join(f"{part}e-{shift}" for part in parts)
+
+
 def _qasm_angle(expr, names):
-    # A portable IR literal may be exact but outside the reader's binary64 range.
-    for token in re.findall(r"(?<![\w.])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9_]+)(?:[eE][+-]?[0-9_]+)?", expr):
-        if not math.isfinite(float(token.replace("_", ""))):
-            raise Error("OpenQASM angle literal is outside the finite binary64 range")
-    expr = _rename_symbols(expr, names)
-    # Integer / integer has integer semantics in OpenQASM.
-    expr = re.sub(r"(^|[+-])([0-9][0-9_]*)/",
-                  lambda m: m[1] + m[2].replace("_", "") + ".0/", expr)
-    return expr.replace("+-", "-")
+    """Write a canonical angle for readers that evaluate it in binary64."""
+    terms, closed = [], 0
+    for term in expr.split("+"):
+        match = _TERM.fullmatch(term)
+        if not match:
+            # Numerical lowering has already rounded this decimal to binary64.
+            terms.append(term)
+            continue
+        sign, n, x, d = match.groups()
+        if max(len(n or ""), len(d or "")) > 2*_MAX_DIGITS + 1:
+            raise Error(f"OpenQASM angle needs more than {_MAX_DIGITS} decimal digits")
+        x, scale = names.get(x, x), Fraction(int(n or 1), int(d or 1))
+        value = scale * _PI if x == "pi" else scale
+        if x in ("", "pi"):
+            closed += -value if sign else value
+        if max(value, abs(closed)) > sys.float_info.max:
+            raise Error("OpenQASM angle is outside the finite binary64 range")
+        if d and max(4*scale.numerator, scale.denominator) > sys.float_info.max:
+            # A literal or n*pi would overflow although the quotient does not.
+            text = _quotient(scale.numerator, scale.denominator) + (x and "*" + x)
+        elif x:
+            text = (n + "*" if n else "") + x + ("/" + d if d else "")
+        else:
+            # Integer / integer has integer semantics in OpenQASM.
+            text = n + (".0/" + d if d else "")
+        terms.append(sign + text)
+    return "+".join(terms).replace("+-", "-")
 
 
 def _u_rotations(name, angles, wires):
@@ -387,13 +430,23 @@ def read(data, fmt):
 
     # The AST budget bounds initial expansion. This second budget also
     # covers operations and output words copied across distinct paths.
+    # A copied operation can have many wires, so bound its size as well.
     remaining = EXPANSION_LIMIT
+    room = size_limit(text)
 
     def spend(n):
         nonlocal remaining
         remaining -= n
         if remaining < 0:
             raise Error("OpenQASM expansion limit exceeded")
+
+    def add(ops, *args, **kwargs):
+        nonlocal room
+        room -= size(ops)
+        if room < 0:
+            raise Error("OpenQASM expansion limit exceeded")
+        blocks.append(block(ops, *args, **kwargs))
+        return len(blocks)-1
 
     def prepend(nodes, tail):
         # Share the unprocessed suffix instead of slicing it at every join.
@@ -472,8 +525,7 @@ def read(data, fmt):
                     edges = []
                     for gates, _ in (left, right):
                         if gates:
-                            blocks.append(block(gates, test=-2, one=join, zero=join))
-                            edges.append(len(blocks)-1)
+                            edges.append(add(gates, test=-2, one=join, zero=join))
                         else:
                             edges.append(join)
                     yes, no = edges
@@ -484,17 +536,18 @@ def read(data, fmt):
                     known[slot] = False
                     no = yield build(prepend(arms[1], cursor), values, known)
                     del known[slot]
-                blocks.append(block(ops, test=slot, one=yes, zero=no))
-                return len(blocks)-1
+                return add(ops, test=slot, one=yes, zero=no)
             else:
                 raise Error(f"unsupported OpenQASM statement {type(s).__name__}")
         spend(len(public))
         if any(k not in values for k in public):
             raise Error("public bit not defined on every path")
-        blocks.append(block(ops, [values[k] for k in public]))
-        return len(blocks)-1
+        return add(ops, [values[k] for k in public])
 
-    build_successors(build(prepend(exp.expand(code,qs,refs), None), {}, {}))
+    nodes = exp.expand(code, qs, refs)
+    # A loop or a register-wide gate writes many operations in a short source.
+    room += 40 * (EXPANSION_LIMIT - exp.remaining)
+    build_successors(build(prepend(nodes, None), {}, {}))
     if originals:
         params = [originals.get(k, k) for k in params]
         expected = {v: k for k, v in _parameter_aliases(params).items()}
