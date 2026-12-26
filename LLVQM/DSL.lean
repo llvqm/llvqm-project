@@ -291,7 +291,8 @@ def expand {α : Type} [Readout α] (c : Circuit α) (n id : Nat)
   | .sample q f site =>
     if q >= n then throw s!"{atSite site "measure"}: measurement on unallocated wire"
     if (← get).visits == 0 then
-      throw s!"{atSite site "measure"}: continuation visit limit exceeded, use measureAll or measureWith"
+      throw s!"{atSite site "measure"}: continuation visit limit exceeded, use measureAll or measureWith. \
+        In a loop with gates or resets, push each result to an Array Bool and read it only in the returned Vector.ofFn"
     modify fun s => { s with visits := s.visits - 1 }
     let ops := ((Op.mk "measure" [q] [] id, site) :: rev).reverse
     let yes ← expand (f true) n (id+1) []

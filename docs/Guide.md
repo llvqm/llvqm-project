@@ -273,22 +273,40 @@ A Lean function that builds a `Circuit α` can take types, values, dependent typ
 
 The compiler compares the two continuations of each `measure` before assigning global measurement IDs. A result that is unused or returned directly adds no conditional. A conditional with gate-only arms can rejoin before a common measurement. For example, [feedback.llq](../examples/feedback.llq) measures the second wire once after a conditional X. Run `bin/llvqm build examples/feedback.llq --target kingston` to check that layout.
 
-A straight-line `for` loop can collect measurements without enumerating
-their values, even with resets and gates between observations. Start with
-an empty `Array Bool`, append every measured value in order and return the
-projection shown here. Lean checks the elaborated terms for dependence on
-the accumulator and the measured bits. Discarded results still consume draws.
+A block that only collects measurements compiles without enumerating their
+values, in time proportional to its length. Start with an empty `Array Bool`,
+append every measured value in order and read the array only in the vector
+that you return. Loops can be nested or follow each other. Gates, resets, new
+qubits, conditions on loop indices and calls to helper functions can stand
+between the observations.
 
 ```lean
-def recordRounds (n : Nat) : Circuit (Vector Bool n) := do
-  let q ← qubit
+def parity (a b s : Qubit) : Circuit Unit := do
+  cx a s
+  cx b s
+
+def syndrome (rounds d : Nat) : Circuit (Vector Bool (rounds*(d-1))) := do
+  let qs ← (Vector.range d).mapM fun _ => qubit
+  let s ← qubit
   let mut bits : Array Bool := #[]
-  for _ in [:n] do
-    gate .h q
-    bits := bits.push (← measure q)
-    reset q
+  for _ in [:rounds] do
+    for i in [:d-1] do
+      if h : i + 1 < d then
+        parity qs[i] qs[i+1] s
+        bits := bits.push (← measure s)
+        reset s
   return Vector.ofFn fun i => bits.getD i.val false
 ```
+
+Lean checks this by leaving the type of a measured bit open in the elaborated
+block. A block that uses a measured value in a gate, an operand, an angle, a
+condition or a computation such as `!b` keeps a continuation for each outcome,
+also if a helper function does so. A helper can itself return measured bits as
+a `Bool` or a `Vector Bool n`. The returned vector has to list consecutive
+measurements in the order of their execution, and can end with a constant, as
+from `getD`. Another order, an omitted measurement in between, a pair of
+vectors and a function that calls itself still enumerate the values. Discarded
+results consume draws in either case.
 
 An arbitrary Lean function on a measured `Bool` still requires examining both outcomes. The number of cases can be exponential even when their final IR is compact. By default `maxBranches` allows 65,536 distinct conditional blocks. The separate continuation visit limit is the greater of 1,048,575 and 16 times `maxBranches`. Set the budget with `#circuit body with { maxBranches := 128 }`. For a large final readout, prefer the direct vector forms below.
 

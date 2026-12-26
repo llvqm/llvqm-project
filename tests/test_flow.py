@@ -293,6 +293,101 @@ def inverted : Circuit (Vector Bool 1) := do
         self.assertEqual(word(l.run(feedback, [.25]*2)), "10")
         self.assertEqual(word(l.run(feedback, [.75]*2)), "00")
 
+    def test_collected_rounds(self):
+        source = """llq 1
+def parity (a b s : Qubit) : Circuit Unit := do
+  cx a s
+  cx b s
+
+def rec (r d : Nat) : Circuit (Vector Bool (r*(d-1))) := do
+  let qs ← (Vector.range d).mapM fun _ => qubit
+  let s ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:r] do
+    for i in [:d-1] do
+      if h : i + 1 < d then
+        cx qs[i] s
+        cx qs[i+1] s
+        seen := seen.push (← measure s)
+        reset s
+  return Vector.ofFn fun i => seen.getD i.val false
+
+def helper (n : Nat) : Circuit (Vector Bool n) := do
+  let a ← qubit
+  let b ← qubit
+  let s ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    parity a b s
+    seen := seen.push (← measure s)
+    reset s
+  return Vector.ofFn fun i => seen.getD i.val false
+
+def twice (n : Nat) : Circuit (Vector Bool (2*n)) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    seen := seen.push (← measure q)
+  gate .h q
+  for _ in [:n] do
+    seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false
+"""
+        # One continuation for each outcome would exceed the limit from 20 measurements on.
+        def rounds(pairs):
+            return [o for k, (a, b) in enumerate(pairs)
+                    for o in (op("cx", a, 9), op("cx", b, 9), op("measure", 9, slot=k), op("reset", 9))]
+        sites = {}
+        ir = l.compile_source(source, "rec 8 9", locations=sites)
+        ops = rounds([(i, i+1) for _ in range(8) for i in range(8)])
+        self.assertEqual(ir, flow(10, [block(ops, list(range(64)))], 64))
+        self.assertEqual([sites[0, k]["line"] for k in range(252, 256)], [13, 14, 15, 16])
+        self.assertEqual([sites[0, 2][k] for k in ("text", "wireName")],
+                         ["        seen := seen.push (← measure s)", "s"])
+        ir = l.compile_source(source, "helper 64")
+        ops = [dict(o, wires=[2 if w == 9 else w for w in o["wires"]]) for o in rounds([(0, 1)]*64)]
+        self.assertEqual(ir, flow(3, [block(ops, list(range(64)))], 64))
+        ir = l.compile_source(source, "twice 32")
+        ops = [op("measure", 0, slot=k) for k in range(64)]
+        self.assertEqual(ir, flow(1, [block(ops[:32] + [op("h", 0)] + ops[32:], list(range(64)))], 64))
+
+    def test_long_loop_body(self):
+        source = """llq 1
+def rec (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+""" + "    gate .h q\n"*160 + """    seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false
+"""
+        ops = [o for k in range(24) for o in [op("h", 0)]*160 + [op("measure", 0, slot=k)]]
+        self.assertEqual(l.compile_source(source, "rec 24"), flow(1, [block(ops, list(range(24)))], 24))
+
+    def test_nested_blocks_are_elaborated_once(self):
+        def ticks(depth, wire):
+            with tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp)/"log"
+                source = f"""llq 1
+open Lean Elab Term in
+elab "tick% " t:term : term <= type => do
+  (← IO.FS.Handle.mk {json.dumps(str(log))} .append).putStrLn "tick"
+  elabTerm t type
+def c (q : Qubit) : Circuit Unit := do
+"""
+                for i in range(depth):
+                    pad = "    "*i
+                    source += f"{pad}  for _ in [:1] do\n{pad}    let _ ← (do\n"
+                pad = "    "*depth
+                source += f"{pad}  gate .h (tick% {wire}){' : Circuit Unit)'*depth}\n#run do c (← qubit)\n"
+                try:
+                    l.compile_source(source)
+                except l.Error as e:
+                    self.assertIn("nope", str(e))
+                return log.read_text().count("tick")
+        self.assertEqual([ticks(d, "q") for d in (1, 5)], [1, 1])
+        # Lean's own elaborator reports the error in a second pass.
+        self.assertEqual([ticks(d, "nope") for d in (1, 5)], [2, 2])
+
     def test_measurement_sharing(self):
         source = """llq 1
 def pair : Circuit (Bool × Bool) := do

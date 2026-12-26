@@ -109,6 +109,19 @@ def recursiveParity : List Bool → Bool
 #run (pure (recursiveParity [true, false]) : Circuit Bool)
 """, "1")
 
+    def test_2a_collected_vectors(self):
+        self.compare("""llc 1
+def even (n : Nat) : Circuit (Vector Bool n) := do
+  let mut bits : Array Bool := #[]
+  for i in [:n] do bits := bits.push (i % 2 == 0)
+  return Vector.ofFn fun i => bits.getD i.val false
+def twice : Circuit (Vector Bool 6) := do
+  let a ← even 3
+  let b ← even 3
+  return a ++ b
+#run twice
+""", "101101")
+
     def test_2b_readout(self):
         for value, ty, bits in (("()", "Unit", ""), ("(true, false)", "Bool × Bool", "10"),
                                 ("#v[true,false,true]", "Vector Bool 3", "101"),

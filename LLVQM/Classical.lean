@@ -41,6 +41,10 @@ def checkConstants (env : Environment) (roots : List Name) : Except String Unit 
             ``Result, ``Checked, ``LLVQM.LLC.compile, ``evaluate].contains n ||
             (``Readout).isPrefixOf n then
           continue
+        -- A recorded block contains the original block, and that is inspected here.
+        if [`record, `finishVector, `finishBit, `finishValue].any (`LLVQM.ReadoutLoop ++ · == n) ||
+            (`LLVQM.ReadoutLoop.Interface).isPrefixOf n then
+          continue
         throw s!"LLC 1: quantum or unsupported LLVQM operation '{n}'"
     let some info := env.find? n | throw s!"LLC 1: unknown declaration '{n}'"
     -- Lean generates the tag projection and its implementation for inductives.
