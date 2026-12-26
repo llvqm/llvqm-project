@@ -97,11 +97,15 @@ public word. `Source.restore_value` recovers the value for the readouts of
 with the two device pipelines. They relate the source circuit directly to
 the operations of the published device program.
 
-The theorems have one assumption, `Direct`. A terminal measurement publishes
-its vector one bit at a time without calling `Readout.encode`. The two agree
-for the readout supplied by LLVQM (`Source.direct_vector`). They can differ
-only if a source file declares another `Readout (Vector Bool n)` instance.
-Sequencing preserves the assumption.
+The theorems make no assumption on the `Readout` instance. A terminal
+measurement can publish its vector one bit at a time without calling
+`Readout.encode`. The compiler does this only if the instance contains a
+proof that the encoding is the vector itself, as the one supplied by LLVQM
+does. For any other instance `Compiler.publish` first replaces the terminal
+measurement by a separate continuation for each outcome, which passes the
+value to `encode`. `Source.publish_sound` proves that this keeps the meaning
+of every accepted circuit, and `Source.publish_vector` that circuits with the
+supplied instance are left as they are.
 
 The starting point is the value of type `Circuit α`. Elaboration by Lean,
 including the notation of the DSL and the rewriting of [readout loops](../LLVQM/Readout.lean),

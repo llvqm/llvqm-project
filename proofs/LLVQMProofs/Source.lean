@@ -61,7 +61,8 @@ theorem allocation_le (c : Circuit α) (k : ℕ) : k ≤ allocation c k := by
   | _ => exact le_refl k
 
 /-- Terminal vectors are published bit by bit, without calling the encoding
-    of their type. The encoding must therefore be the vector itself. -/
+    of their type. The encoding must therefore be the vector itself. The
+    compiler establishes this with `Compiler.publish`. -/
 def Direct [Readout α] : Circuit α → Prop
   | .done _ | .fail _ => True
   | .alloc f => ∀ q, Direct (f q)

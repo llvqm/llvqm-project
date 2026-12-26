@@ -7,6 +7,9 @@ class Readout (α : Type) where
   width : Nat
   encode : α → Vector Bool width
   decode : Vector Bool width → Option α
+  /-- Evidence that α is a bit vector whose encoding is the vector itself.
+      Only then can a terminal measurement publish its slots directly. -/
+  direct : Option (PLift (∃ h : Vector Bool width = α, ∀ v, encode (cast h v) = v)) := none
 
 namespace Readout
 
@@ -24,6 +27,7 @@ instance {n} : Readout (Vector Bool n) where
   width := n
   encode := id
   decode := some
+  direct := some ⟨rfl, fun _ => rfl⟩
 
 variable {α β : Type} [Readout α] [Readout β]
 
@@ -275,6 +279,43 @@ def branch (ops : Code) (slot : Nat) (yes no : Plan) : Plan :=
       if l.isEmpty && r.isEmpty then rest.withCode (ops ++ shared)
       else .join ops slot l r (rest.withCode shared)
 
+/-- A circuit that enumerates the outcomes of a terminal vector, unless they are too many. -/
+def enumerate {α : Type} (visits count : Nat) (site : Site) (c : Circuit α) : Circuit α :=
+  if count > (visits+1).log2 then
+    .fail s!"{atSite site "measure"}: a custom Readout encodes each outcome of {count} measurements, continuation visit limit exceeded"
+  else c
+
+/-- Continue with the value of a recorded vector. It holds the first m results
+    of the stream, so the later measurements need no continuations. -/
+def exposeLog {α : Type} {m : Nat} (padding : Bool) (direct : Vector Bool m = α)
+    (bits : Array Bool) : List (Op × Site) → Circuit α
+  | [] => .done (cast direct (Vector.ofFn fun i => bits.getD i.val padding))
+  | (op,site) :: rest =>
+    if op.name == "measure" && bits.size < m then
+      .sample (op.wires.headD 0) (fun b => exposeLog padding direct (bits.push b) rest) site
+    else .step op (exposeLog padding direct bits rest) site
+
+/-- Pass each terminal vector on as a value instead of a list of slots. -/
+def expose {α : Type} (visits : Nat) : Circuit α → Circuit α
+  | .done v => .done v
+  | .alloc f => .alloc fun q => expose visits (f q)
+  | .step op next site => .step op (expose visits next) site
+  | .sample q f site => .sample q (fun b => expose visits (f b)) site
+  | .terminal (n := n) qs layout direct site =>
+    enumerate visits n site ((Circuit.terminal qs layout direct site).bind .done)
+  | .recorded (m := m) code padding direct =>
+    let measured := code.filter fun (op,_) => op.name == "measure"
+    if measured.all fun (op,_) => op.wires.length == 1 then
+      enumerate visits (min m measured.length) ((measured.head?.map Prod.snd).getD nowhere)
+        (exposeLog padding direct #[] code)
+    else .fail "invalid measure"
+  | .fail msg => .fail msg
+
+/-- Slots are published without calling the encoding. A readout has to prove
+    that this is the same, otherwise its encoding receives the measured value. -/
+def publish {α : Type} [Readout α] (visits : Nat) (c : Circuit α) : Circuit α :=
+  if (Readout.direct (α := α)).isSome then c else expose visits c
+
 def expand {α : Type} [Readout α] (c : Circuit α) (n id : Nat)
     (rev : Code) : M Plan := do
   match c with
@@ -349,7 +390,7 @@ def emit (plan : Plan) (previous : Array Nat) : M Nat := do
     intern {ops := code, test := s.ids[slot]!, one, zero := other} sites
 
 def build {α} [Readout α] (c : Circuit α) : M Nat := do
-  let plan ← expand c 0 0 []
+  let plan ← expand (publish (← get).visits c) 0 0 []
   emit plan #[]
 
 end Compiler
