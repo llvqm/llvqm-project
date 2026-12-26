@@ -120,8 +120,71 @@ class Lookahead:
         self.routes[a, b] = choices
         return choices
 
-    def plan(self, start, pairs, beam=16):
-        """Keep the cheapest history per layout, then score eight future gates."""
+    def _penalty(self, layout, cost, ahead):
+        return 12 * cost + sum(w * self.dist[layout[u]][layout[v]]
+                               for (u, v), w in zip(ahead, (8, 6, 5, 4, 3, 3, 2, 2)))
+
+    def way_back(self, layout, target):
+        """Exchanges that turn one layout into the other, on the occupied wires."""
+        layout, goal, links = list(layout), list(target), self.paths.moves
+        at = {a: q for q, a in enumerate(layout)}
+        edges = [(a, b) for a in sorted(links) for b in links[a] if a < b]
+        moves = []
+
+        def swap(a, b):
+            u, v = at[a], at[b]
+            layout[u], layout[v], at[a], at[b] = b, a, v, u
+            moves.append((a, b))
+
+        def gain(edge):
+            a, b = edge
+            u, v = self.dist[goal[at[a]]], self.dist[goal[at[b]]]
+            return u.get(a, 0) + v.get(b, 0) - u.get(b, 0) - v.get(a, 0)
+
+        while layout != goal:
+            best = max(edges, key=gain)
+            if gain(best) <= 0:
+                break
+            swap(*best)
+        # Finish on spanning trees, from the leaves inwards.
+        wire = {a: q for q, a in enumerate(goal)}
+        parent = {}
+        order = []
+        for root in sorted(links):
+            if root in parent:
+                continue
+            parent[root] = None
+            queue = deque([root])
+            while queue:
+                a = queue.popleft()
+                order.append(a)
+                for b in links[a]:
+                    if b not in parent:
+                        parent[b] = a
+                        queue.append(b)
+
+        def ancestors(a):
+            row = [a]
+            while parent[row[-1]] is not None:
+                row.append(parent[row[-1]])
+            return row
+
+        for leaf in reversed(order):
+            down, up = ancestors(leaf), ancestors(layout[wire[leaf]])
+            while len(down) > 1 and len(up) > 1 and down[-2] == up[-2]:
+                down.pop()
+                up.pop()
+            route = up + down[-2::-1]
+            for a, b in zip(route, route[1:]):
+                swap(a, b)
+        return tuple(moves)
+
+    def plan(self, start, pairs, beam=16, *, target=None, tail=()):
+        """Keep the cheapest history per layout, then score eight future gates.
+
+        The gates in `tail` follow the planned ones. With a `target` the cost
+        of the way back to that layout decides at the end.
+        """
         if len(self.dist[start[0]]) != len(start):
             return None
         layouts = {tuple(start): (0, ())}
@@ -138,24 +201,24 @@ class Lookahead:
                     if key not in pool or score < pool[key][0]:
                         pool[key] = score, history + (moves,)
             if len(pool) > beam:
-                ahead = list(zip(pairs[i+1:i+9], (8, 6, 5, 4, 3, 3, 2, 2)))
-
-                def penalty(layout):
-                    return 12 * pool[layout][0] + sum(
-                        w * self.dist[layout[u]][layout[v]] for (u, v), w in ahead)
-
-                layouts = {k: pool[k] for k in nsmallest(beam, pool, key=penalty)}
+                ahead = [*pairs[i+1:i+9], *tail]
+                layouts = {k: pool[k] for k in nsmallest(
+                    beam, pool, key=lambda k: self._penalty(k, pool[k][0], ahead))}
             else:
                 layouts = pool
-        best = min(layouts, key=lambda k: layouts[k][0])
+        if target is not None:
+            best = min(layouts, key=lambda k: layouts[k][0] + len(self.way_back(k, target)))
+        else:
+            best = min(layouts, key=lambda k: self._penalty(k, layouts[k][0], tail))
         return best, *layouts[best]
 
 
-def refine_layout(ir, topology, layout, rng):
-    """Estimate terminal SWAP cost backwards and forwards before submitting a layout."""
-    if topology["allToAll"] or len(ir["blocks"]) != 1:
+def refine_layout(ir, topology, layout, rng, rules=None):
+    """Estimate the SWAP cost backwards and forwards before submitting a layout."""
+    if topology["allToAll"] or (len(ir["blocks"]) != 1 and rules in (1, 2)):
         return None
-    pairs = interactions(ir["blocks"][0])
+    # Successors have lower indices, so this is an execution order.
+    pairs = [pair for block in reversed(ir["blocks"]) for pair in interactions(block)]
     if not Lookahead.eligible(layout, pairs):
         return None
     edges = {tuple(edge) for edge in topology["edges"]}
@@ -191,7 +254,157 @@ def refine_layout(ir, topology, layout, rng):
     return best[1] if best else None
 
 
-def propose(ir, labels, topology, *, retain=False, reverse=False, lookahead=False, lines=None):
+def successors(block):
+    test = block["test"]
+    return () if test == -1 else (block["one"],) if test == -2 else (block["one"], block["zero"])
+
+
+class Joint:
+    """Keep layouts across blocks. All edges into a block carry one layout.
+
+    Blocks that every path visits decide the layouts. A block in an arm, or a
+    block whose exit is already determined, ends with the way back.
+    """
+
+    def __init__(self, blocks, labels, paths, lookahead, lines):
+        self.blocks, self.paths, self.lines = blocks, paths, lines
+        self.lookahead = lookahead
+        self.search = Lookahead(paths)
+        self.pairs = [interactions(b) for b in blocks]
+        # Exits and entries joined by an edge share one layout.
+        self.parent = {}
+        for i, block in enumerate(blocks):
+            for k in successors(block):
+                a, b = self._find(("in", k)), self._find(("out", i))
+                if a != b:
+                    self.parent[a] = b
+        self.layouts = {("in", len(blocks) - 1): tuple(labels)}
+        self.join = self._joins()
+        self.hints = [None] * len(blocks)
+
+    def _find(self, x):
+        root = x
+        while root in self.parent:
+            root = self.parent[root]
+        while x != root:
+            self.parent[x], x = root, self.parent[x]
+        return root
+
+    def _joins(self):
+        """The nearest block on every path to the end, as in schedule()."""
+        join = []
+        for block in self.blocks:
+            ends = successors(block)
+            a, b = (ends[0], ends[-1]) if ends else (-1, -1)
+            while a != b:
+                if a > b:
+                    a = join[a]
+                else:
+                    b = join[b]
+            join.append(a)
+        return join
+
+    def _group(self, first):
+        """Consecutive common blocks that one search can plan together."""
+        group, exits, count = [], set(), 0
+        i = first
+        while i != -1 and self.hints[i] is None:
+            count += len(self.pairs[i])
+            entry, out = self._find(("in", i)), self._find(("out", i))
+            if group and (count > 128 or out in exits or entry in self.layouts
+                          or entry in exits and entry != self._find(("out", group[-1]))):
+                break
+            group.append(i)
+            if out in self.layouts:
+                break
+            exits |= {entry, out}
+            i = self.join[i]
+        return group
+
+    def _ahead(self, i):
+        tail = []
+        while i != -1 and len(tail) < 8:
+            tail += self.pairs[i]
+            i = self.join[i]
+        return tail[:8]
+
+    def _moves(self, start, i, j):
+        moves = self.paths.path(start)
+        if moves is None:
+            if start[::-1] in self.paths.edges:
+                raise RouteError("direction", f"only the reverse edge of {start} exists",
+                                 i, j, self.lines)
+            raise RouteError("disconnected", f"no SWAP path for {start} on these wires",
+                             i, j, self.lines)
+        return [(e["a"], e["b"]) for e in moves]
+
+    def _apply(self, layout, moves):
+        layout = list(layout)
+        for a, b in moves:
+            u, v = layout.index(a), layout.index(b)
+            layout[u], layout[v] = b, a
+        return tuple(layout)
+
+    def _rows(self, group, layout, planned):
+        """Hints that keep each exchange, and the layout after each block."""
+        rows, ends = [], []
+        for i in group:
+            row = []
+            for j, op in enumerate(self.blocks[i]["ops"]):
+                moves = ()
+                if len(op["wires"]) == 2 and op["name"] != "barrier":
+                    moves = (next(planned) if planned is not None else
+                             self._moves(tuple(layout[q] for q in op["wires"]), i, j))
+                    layout = self._apply(layout, moves)
+                row.append((moves, bool(moves)))
+            rows.append(row)
+            ends.append(layout)
+        return rows, ends
+
+    def _plan(self, group):
+        start = self.layouts[self._find(("in", group[0]))]
+        last = group[-1]
+        final = self._find(("out", last))
+        target = self.layouts.get(final) if self.blocks[last]["test"] != -1 else None
+        pairs = [pair for i in group for pair in self.pairs[i]]
+        tail = () if target is not None else self._ahead(self.join[last])
+        planned = None
+        if (self.lookahead and len(start) <= 24 and len(pairs) <= 128
+                and (len(pairs) > 1 or pairs and (tail or target is not None))):
+            planned = self.search.plan(start, pairs, target=target, tail=tail)
+        rows, ends = self._rows(group, start, iter(planned[2]) if planned else None)
+        if target is not None:
+            back = self.search.way_back(ends[-1], target)
+            cost = sum(len(moves) for row in rows for moves, _ in row) + len(back)
+            single = None
+            if len(group) == 1 and start == target and cost:
+                single = [(self._moves(tuple(start[q] for q in op["wires"]), last, j)
+                           if len(op["wires"]) == 2 and op["name"] != "barrier" else (), False)
+                          for j, op in enumerate(self.blocks[last]["ops"])]
+            if single and 2 * sum(len(moves) for moves, _ in single) <= cost:
+                rows = [single]
+            elif back:
+                rows[-1].append((back, True))
+            ends[-1] = target
+        for i, row, end in zip(group, rows, ends):
+            self.hints[i] = [dict(moves=[dict(a=a, b=b) for a, b in moves], keep=keep)
+                             for moves, keep in row]
+            if self.blocks[i]["test"] != -1:
+                self.layouts[self._find(("out", i))] = end
+            # The arms in between return to the layout at their entry.
+            if i != last:
+                self.layouts[self._find(("in", self.join[i]))] = end
+
+    def propose(self):
+        # Every predecessor has a higher index, so the entry layout is known.
+        for i in reversed(range(len(self.blocks))):
+            if self.hints[i] is None:
+                self._plan(self._group(i))
+        return self.hints
+
+
+def propose(ir, labels, topology, *, retain=False, reverse=False, lookahead=False, lines=None,
+            rules=None):
     if len(labels) != ir["qubits"] or len(labels) != len(set(labels)):
         raise Error("expected a distinct physical address for every logical wire")
     if any(type(q) is not int or not 0 <= q < topology["capacity"] for q in labels):
@@ -199,6 +412,8 @@ def propose(ir, labels, topology, *, retain=False, reverse=False, lookahead=Fals
     if not topology["allToAll"] and topology["edges"] is None:
         raise UnknownCapability("unknown coupling graph")
     paths = Paths(topology, labels, reverse)
+    if retain and not paths.full and rules not in (1, 2):
+        return Joint(ir["blocks"], labels, paths, lookahead, lines).propose()
     hints = []
     for i, block in enumerate(ir["blocks"]):
         layout = list(labels)
@@ -240,19 +455,22 @@ def route(ir, profile, labels, **options):
     return dict(**result, hints=hints)
 
 
-def control_graph(ir):
-    """Obtain the compact specialized DAG, in successor-first order."""
+def control_graph(ir, rules=None):
+    """Obtain the compact specialized DAG, in successor-first order.
+
+    An earlier version of the rules reproduces the graph of an older build.
+    """
     try:
-        return kernel(ir, "structure")
+        return kernel(ir, "structure", **({} if rules is None else {"rules": rules}))
     except Error as exc:
         if "structured branch view exceeds" in str(exc):
             raise UnknownCapability(str(exc)) from exc
         raise
 
 
-def schedule(ir):
+def schedule(ir, rules=None):
     """End each pair of arms at its nearest common postdominator."""
-    graph = control_graph(ir)
+    graph = control_graph(ir, rules)
     # All edges go to smaller indices. The already computed postdominators
     # form a tree rooted at the virtual exit (-1), even for multiple returns.
     parent = []
@@ -289,7 +507,7 @@ def schedule(ir):
     return visit(len(graph)-1, -1)
 
 
-def check_control(ir, profile, lines=None):
+def check_control(ir, profile, lines=None, rules=None):
     """Verify the actual structured conditions. DAG devices retain their graph."""
     if profile.get("branch") is None or profile.get("mid_measure") is None:
         raise UnknownCapability("feedback capabilities are unknown")
@@ -331,6 +549,6 @@ def check_control(ir, profile, lines=None):
                 visit(item["one"], depth+1)
                 visit(item["zero"], depth+1)
 
-    items = schedule(ir)
+    items = schedule(ir, rules)
     visit(items, 0)
     return items

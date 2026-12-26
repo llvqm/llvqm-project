@@ -256,27 +256,43 @@ private theorem matchList (ps : List (Path n)) (a : Path n → List (Path n))
       | cons r _ hyp => exact .cons r hyp
     exact app (h p)
 
-theorem walk_lift {src dst : Flow} {parts : Array Part}
-    (frame : Frame xs f) (ok : check n m xs src dst parts)
+theorem placed_frame (ok : placed n m xs) : ∃ f : Fin n ↪ Fin m, Frame xs f := by
+  simp only [placed,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at ok
+  exact initial ok.1.1 ok.1.2 ok.2
+
+/-- Each block has one entry layout. The program starts in the placement. -/
+theorem layouts {src dst : Flow} {parts : Array Part} (ok : check n m xs src dst parts) :
+    start xs parts (src.blocks.size-1) = xs ∧
+    ∃ entry : ℕ → (Fin n ↪ Fin m), ∀ i, Frame (start xs parts i) (entry i) := by
+  simp only [check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range] at ok
+  obtain ⟨⟨⟨_,_,less,first⟩,base⟩,blocks⟩ := ok
+  refine ⟨first, Classical.axiomOfChoice (r := fun i f => Frame (start xs parts i) f) fun i => ?_⟩
+  by_cases hi : i < src.blocks.size
+  · exact placed_frame (blocks i hi).1
+  · have none : parts[i]? = none := Array.getElem?_eq_none (by omega)
+    simpa [start,none] using placed_frame base
+
+theorem walk_lift {src dst : Flow} {parts : Array Part} {entry : ℕ → (Fin n ↪ Fin m)}
+    (frame : ∀ i, Frame (start xs parts i) (entry i)) (ok : check n m xs src dst parts)
     (θ : String → ℝ) (fuel i : ℕ) (path : Path n) :
     List.Forall₂ Matches (walk src θ fuel i path)
-      (walk {dst with params := []} θ fuel i (embed f path)) := by
+      (walk {dst with params := []} θ fuel i (embed (entry i) path)) := by
   simp only [check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range] at ok
-  obtain ⟨⟨⟨_,_,params,size⟩,_⟩,blocks⟩ := ok
+  obtain ⟨⟨⟨params,size,_⟩,_⟩,blocks⟩ := ok
   induction fuel generalizing i path with
-  | zero => exact .cons ⟨f,rfl⟩ .nil
+  | zero => exact .cons ⟨entry i,rfl⟩ .nil
   | succ fuel ih =>
     let left := src.blocks[i]?.getD {}
     let right := dst.blocks[i]?.getD {}
-    obtain ⟨ms,valid⟩ : ∃ ms, agrees m xs left right ms := by
+    obtain ⟨ms,valid⟩ : ∃ ms, agrees m (start xs parts) (start xs parts i) left right ms := by
       by_cases hi : i < src.blocks.size
-      · exact ⟨_,blocks i hi⟩
+      · exact ⟨_,(blocks i hi).2⟩
       · have hj : ¬ i < dst.blocks.size := by omega
-        exact ⟨[],by simp [left,right,hi,hj,agrees,Transport.valid,decode]⟩
+        exact ⟨[],by simp [left,right,hi,hj,agrees,Transport.valid,decode,next]⟩
     simp only [agrees,Bool.and_eq_true,decide_eq_true_eq] at valid
     obtain ⟨⟨a,b,test,one,zero,out,join⟩,cert⟩ := valid
-    obtain ⟨g,fg,body⟩ := stream_lift frame ms cert θ
-    have equality : Dynamic.code θ [] right.ops [embed f path] =
+    obtain ⟨g,fg,body⟩ := stream_lift (frame i) ms cert θ
+    have equality : Dynamic.code θ [] right.ops [embed (entry i) path] =
         (Dynamic.code θ [] left.ops [path]).map (embed g) := by
       rw [b,a]
       exact body [path]
@@ -290,11 +306,18 @@ theorem walk_lift {src dst : Flow} {parts : Array Part}
     · dsimp only [left] at endOfPath
       simp only [endOfPath,↓reduceIte]
       exact .cons ⟨g,rfl⟩ .nil
-    · rw [join endOfPath] at fg
-      have eq := fg.unique frame
-      subst g
-      dsimp only [left] at endOfPath
+    · dsimp only [left] at endOfPath join
       simp only [endOfPath,↓reduceIte]
+      have target : (if left.test = -2 ∨ z.bits left.test.toNat = true then left.one
+          else left.zero) ∈ next left := by
+        dsimp only [left]
+        by_cases jump : (src.blocks[i]?.getD {}).test = -2
+        · simp [next,jump]
+        · simp only [next,endOfPath,jump,↓reduceIte,false_or]
+          split <;> simp
+      have fg := join _ target ▸ fg
+      have eq := fg.unique (frame _)
+      subst g
       exact ih _ z
 
 end LLVQM.Routing.Transport

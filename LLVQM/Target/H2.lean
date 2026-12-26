@@ -35,7 +35,7 @@ def scalar (q : Nat) (a : Angle) : Result (List Op) := do
     | _ => ["tdg"]
   return ⟨"rz",[q],[t.render],0⟩ :: gates.map (single · q)
 
-def backend (alternate : Bool) : Backend := ⟨.h2, expand alternate, scalar⟩
+def backend (alternate : Bool) : Backend := { family := .h2, expand := expand alternate, scalar }
 
 abbrev Addresses := List Nat
 

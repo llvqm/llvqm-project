@@ -27,6 +27,9 @@ def examples(folder):
     build("failed", adaptive, 1, targets="forte")
     identity = flow(1, [block([op("id", 0), op("measure", 0)], [0])], 1)
     build("identity", identity, 0, targets="h2", samples=[.5])
+    folds = [op("t", 0), op("t", 0), op("rx", 1, angles=["pi/3"]), op("rx", 1, angles=["-pi/3"]),
+             op("h", 2), op("h", 2)] + [op("measure", q, slot=q) for q in range(3)]
+    build("folded", flow(3, [block(folds, [0, 1, 2])], 3), 0, targets="forte")
     build("simulation-only-error", named, 3, targets="forte", simulate=True, max_qubits=0)
     with patch("llvqm.h2._validator", side_effect=llvqm.core.UnknownCapability(
             "install python/requirements-h2.txt for H2 validation")):

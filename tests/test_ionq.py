@@ -185,5 +185,8 @@ class IonQ(unittest.TestCase):
         encoded = write(p)
         verify(p, CODEC, encoded)
         pulses = read(encoded)["pulses"]
-        self.assertIn(0.875, [u["turns"] for u in pulses])
-        self.assertTrue(all(0 <= u["turns"] <= 1 for u in pulses))
+        # 1/7 rad as a part of a turn. Negative axes wrap into the range [0, 1].
+        r = 1/(14*math.pi)
+        for u, turns in zip(pulses, [0.25, 0.75 + r, 0, 0.875 - r/2], strict=True):
+            self.assertAlmostEqual(u["turns"], turns, places=14)
+            self.assertTrue(0 <= u["turns"] <= 1)

@@ -62,15 +62,28 @@ theorem lift_marks (frame : Frame xs f) (ms : List Mark) (ok : valid m xs ms)
       simp only [List.map_cons,Mark.emit,decode,matrix]
       rw [Matrix.mul_assoc, lift_action frame u w, ← Matrix.mul_assoc, next, Matrix.mul_assoc]
 
+/-- A program with one block has one layout at its entry. -/
+theorem single_start {src dst : Flow} {parts : Array Part} (ok : check n m xs src dst parts)
+    (size : dst.blocks.size = 1) (i : ℕ) : start xs parts i = xs := by
+  simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨_,same,less,first⟩,_⟩,_⟩ := ok
+  by_cases hi : i = 0
+  · subst i
+    rwa [same,size] at first
+  · have none : parts[i]? = none := Array.getElem?_eq_none (by omega)
+    simp [start,none]
+
 theorem lift_route {src dst : Flow} {parts : Array Part}
     (ok : check n m xs src dst parts) (size : dst.blocks.size = 1) (θ : String → ℝ) :
     ∃ f g : Fin n ↪ Fin m, Frame xs f ∧ Frame (decode xs (marks parts 0)).2 g ∧
       product m θ {dst with params := []} * Placement.J f =
         Placement.J g * product n θ src := by
+  have first := single_start ok size
   simp only [check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range] at ok
-  obtain ⟨⟨⟨width,nd,params,len⟩,bound⟩,blocks⟩ := ok
-  obtain ⟨f,frame⟩ := initial width nd bound
-  have h := blocks 0 (by omega)
+  obtain ⟨⟨⟨params,len,_⟩,base⟩,blocks⟩ := ok
+  obtain ⟨f,frame⟩ := placed_frame base
+  have h := (blocks 0 (by omega)).2
+  rw [first] at h
   simp only [agrees,Bool.and_eq_true,decide_eq_true_eq] at h
   obtain ⟨⟨a,b,_⟩,cert⟩ := h
   obtain ⟨g,last,eq⟩ := lift_marks frame _ cert θ

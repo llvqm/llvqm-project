@@ -13,15 +13,20 @@ read from disk. A candidate passes when the following agree.
 
 Publishing moves that file to its final name. It never calls the writer a
 second time. Files inherit the usual permissions from the process umask.
-The run directory itself remains private to its owner. Receipts belong to the active staging directory and can only
+The published run directory uses mode 0755 subject to that umask. Only the
+staging directory is private to its owner. Receipts belong to the active staging directory and can only
 be used once. Recheck an existing output with `recheck`, its target program,
 the corresponding codec and the saved receipt. This also detects an older
 device revision or a changed file with identical decoded instructions.
 
 ## Build manifest versions
 
-Current builds write `llvqm.build/2`. The verifier also accepts
-`llvqm.build/1` with the full phase evidence introduced in v0.1.1.
+Current builds write `llvqm.build/3`. The verifier also accepts
+`llvqm.build/2` of v0.1.2, and `llvqm.build/1` with the full phase evidence
+introduced in v0.1.1. The schema selects the rules that the release used:
+the default passes, the structure of Kingston conditionals, and the pulses
+for a zero phase debt, which v0.1.1 wrote out. An older rule only changes
+which proposal is rebuilt. Every proposal passes the same kernel checks.
 Use the v0.1.0 `verify-build` command for a v0.1.0 manifest and its
 original artifacts. That version recorded no phase contract. The report
 reader can display both formats without reconstructing missing evidence.

@@ -1,4 +1,5 @@
 import io
+import random
 import unittest
 
 import llvqm as l
@@ -35,6 +36,19 @@ def assert_embedded(actual, expected, labels):
     np.testing.assert_allclose(actual @ embedding, embedding @ expected, atol=2e-12, rtol=0)
 
 
+def random_circuit(seed, n=2, size=12):
+    """One coherent interval of common gates with exact angles of every kind."""
+    rng = random.Random(seed)
+    ops = []
+    for _ in range(size):
+        name = rng.choice(["cx", "cx", "cz", "rz", "rx", "ry", "u3", "h", "s", "tdg", "x", "sx"])
+        width = 2 if name in ("cx", "cz") else 1
+        angles = [rng.choice(["pi/2", "-pi/2", "pi", "3*pi/4", "1/7", "-9/4+pi/3", "7*pi/2"])
+                  for _ in range({"u3": 3, "rx": 1, "ry": 1, "rz": 1}.get(name, 0))]
+        ops.append(op(name, *rng.sample(range(n), width), angles=angles))
+    return flow(n, [block(ops)], 0)
+
+
 class PhysicalKingston(unittest.TestCase):
     def test_bell(self):
         ir = l.load(ROOT / "examples/bell.llq")
@@ -50,6 +64,32 @@ class PhysicalKingston(unittest.TestCase):
         self.assertEqual(ops[-2:], [op("measure", 4), op("measure", 3, slot=1)])
         with self.assertRaises(RouteError):
             lower(ir, "kingston", labels=[0, 2])
+
+    def test_joined_pulses(self):
+        """Neighboring templates share their pulses, with the same exact operator (issue #206)."""
+        from llvqm.metrics import device_metrics
+        bell = lower(l.load(ROOT / "examples/bell.llq"), "kingston", phase_spare=True)
+        cost = device_metrics("kingston", bell["program"]["flow"])
+        self.assertEqual((cost["two_qubit"], cost["pulses"]), (1, 3))
+        # Two gates contribute to the Hadamard that the CX template opens with.
+        origins = bell["program"]["origins"][0]
+        self.assertTrue(all(o["block"] == 0 and 0 <= o["instruction"] < 4 for o in origins))
+        # Nothing is joined across a barrier.
+        h = op("h", 0)
+        for ops, pulses in (([h, h], 0), ([h, op("barrier", 0), h], 2)):
+            out = lower(flow(1, [block(ops)], 0), "kingston", phase_spare=True)["program"]["flow"]
+            self.assertEqual(device_metrics("kingston", out)["pulses"], pulses)
+        for seed in range(12):
+            with self.subTest(seed=seed):
+                ir = random_circuit(seed)
+                separate, joined = (lower(ir, "kingston", labels=[1, 2], rules=rules) for rules in (2, 3))
+                before, after = (device_metrics("kingston", r["program"]["flow"])
+                                 for r in (separate, joined))
+                self.assertLessEqual(after["two_qubit"], before["two_qubit"])
+                self.assertLess(after["pulses"], before["pulses"])
+                p = joined["program"]
+                self.assertEqual(len(p["flow"]["blocks"][0]["ops"]), len(p["origins"][0]))
+                assert_embedded(native_matrix(p["flow"]), reference(ir), [1, 2])
 
     def test_correction_path(self):
         from llvqm.core import UnknownCapability

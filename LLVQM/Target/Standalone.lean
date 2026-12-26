@@ -6,22 +6,25 @@ import LLVQM.Target.Projective
 namespace LLVQM.Target.Projective
 open IR Native
 
-def emit (b : Backend) (n : Nat) : Group → Result Segment
+def emit (b : Backend) (n : Nat) (merge : Bool) : Group → Result Segment
   | .event op => do
     unless Phase.fence op do throw "unexpected projective event"
-    return ⟨.event op,⟨[op],[1],Phase.zero⟩,[]⟩
+    return ⟨.event op,⟨[op],[1],Phase.zero,none⟩,[]⟩
   | .run xs => do
-    let d ← raw b n xs
+    let plain ← raw b n xs
+    -- The scalar is free here, so a merged run never costs more pulses.
+    let d := (if merge then Native.shorten b n plain else none).getD plain
     unless d.ops.all (fun u => !Phase.fence u && (decide (b.family = .forte) || standardPulse u)) do
       throw "projective output contains an unreadable pulse"
     return ⟨.run xs,d,[]⟩
 
-def lower (b : Backend) (g : Routing.Graph) (p : Program) : Result Native.Output := do
+def lower (b : Backend) (g : Routing.Graph) (p : Program) (rules : Nat := Routing.currentRules) :
+    Result Native.Output := do
   let s ← eligible p.flow
-  let segments ← (groups s.block.ops).mapM (emit b p.flow.qubits)
+  let segments ← (groups s.block.ops).mapM (emit b p.flow.qubits (rules ≥ 3))
   unless segments.flatMap (·.group.inputs) = s.block.ops do
     throw "projective segmentation mismatch"
-  let c : Context := ⟨b,p.flow.qubits,p.placement,none,g⟩
+  let c : Context := ⟨b,p.flow.qubits,p.placement,none,g,false⟩
   return ⟨p,c,#[⟨s.block,segments⟩],⟨none,"standalone measured output with global phase witness"⟩⟩
 
 def amount (ss : List Segment) : Angle :=
@@ -44,11 +47,11 @@ def rebuild (p : Checked) (s : Check.Proposal) (keep : Nat := 0) : Result Output
   let r ← reduce q keep
   let expanded ← OpenQASM.kingston r.reduced s.bindings false
   let routed ← Routing.route expanded s.device s.revision s.placement s.graph s.hints
-  let out ← lower (Check.backend s.alternate f) s.graph routed.program
+  let out ← lower (Check.backend s.alternate f) s.graph routed.program s.rules
   unless Routing.Transport.check p.flow.qubits out.ctx.n s.placement expanded.flow
       routed.program.flow routed.parts do
     throw "failed to match logical and physical routing traces"
-  let v ← Check.project out.program f
+  let v ← Check.project out.program s.rules f
   unless (← parseAngle [] (nativeAngle out).render) = nativeAngle out do
     throw "projective angle serialization mismatch"
   return ⟨⟨q,⟨expanded,routed,out⟩,v⟩,r.exponent⟩

@@ -60,13 +60,13 @@ theorem edge_agrees (e : Edge) (ha : e.a < m) (hb : e.b < m) (i : Fin m) :
   simp [Edge.flip, Equiv.swap_apply_def, Fin.ext_iff]
   split_ifs <;> rfl
 
-theorem lower_sound {g : Graph} {labels : List ℕ} {node : Block × List Hint} {part : Part}
+theorem lower_sound {g : Graph} {labels : List ℕ} {node : Leg} {part : Part}
     (ok : lowerBlock g labels node = .ok part) :
-    (∀ mark ∈ part.trace, Mark.supported g labels mark) ∧
-    decode labels part.trace = (node.1.ops, part.exit) ∧
-    (node.1.test ≠ -1 → part.exit = labels) := by
+    (∀ mark ∈ part.trace, Mark.supported g labels mark) ∧ part.entry = node.entry ∧
+    decode (node.entry.getD labels) part.trace = (node.block.ops, part.exit) := by
   unfold lowerBlock at ok
-  cases hp : propose labels 0 node.1.ops node.2 with
+  dsimp only at ok
+  cases hp : propose (node.entry.getD labels) 0 node.block.ops node.hints with
   | error e => rw [hp] at ok; contradiction
   | ok trace =>
     simp only [hp, bind, Except.bind] at ok
@@ -75,25 +75,22 @@ theorem lower_sound {g : Graph} {labels : List ℕ} {node : Block × List Hint} 
     split at ok
     case isFalse => contradiction
     rename_i supported
-    cases hd : decode labels trace with
+    cases hd : decode (node.entry.getD labels) trace with
     | mk ops final =>
       simp only [hd] at ok
       split at ok
       case isFalse => contradiction
       rename_i same
-      split at ok
-      case isFalse => contradiction
-      rename_i exit
       cases ok
       subst ops
-      exact ⟨List.all_eq_true.mp supported, hd, fun nonterminal => exit.resolve_left nonterminal⟩
+      exact ⟨List.all_eq_true.mp supported, rfl, hd⟩
 
 
 def recover (r : Routed) : Flow :=
   {r.program.flow with
     qubits := r.program.placement.length
     blocks := r.program.flow.blocks.zipWith (fun b part =>
-      {b with ops := (decode r.program.placement part.trace).1}) r.parts}
+      {b with ops := (decode (part.entry.getD r.program.placement) part.trace).1}) r.parts}
 
 theorem successful {p : Checked} {d rev : String} {labels : List ℕ} {g : Graph}
     {hints : Array (List Hint)} {r : Routed}
@@ -102,7 +99,7 @@ theorem successful {p : Checked} {d rev : String} {labels : List ℕ} {g : Graph
     recover r = p.flow ∧ r.parts.size = p.flow.blocks.size ∧
     ∀ i (hi : i < p.flow.blocks.size) (hj : i < r.parts.size),
       (∀ mark ∈ r.parts[i].trace, Mark.supported g labels mark) ∧
-      (p.flow.blocks[i].test ≠ -1 → r.parts[i].exit = labels) := by
+      ∀ k ∈ next p.flow.blocks[i], r.parts[i].exit = start labels r.parts k := by
   unfold route at ok
   cases hc : Placement.check p.flow labels g.capacity none with
   | error e => rw [hc] at ok; contradiction
@@ -111,10 +108,21 @@ theorem successful {p : Checked} {d rev : String} {labels : List ℕ} {g : Graph
     split at ok
     case isFalse => contradiction
     rename_i len
-    cases hm : (p.flow.blocks.zip hints).mapM (lowerBlock g labels) with
+    generalize hn : (p.flow.blocks.mapIdx fun i b => Leg.mk b (hints[i]?.getD [])
+      ((arrange labels (p.flow.blocks.zip hints))[i]?.join)) = nodes at ok
+    have blockAt (i : ℕ) (hi : i < p.flow.blocks.size) :
+        ∃ hs e, nodes[i]? = some ⟨p.flow.blocks[i],hs,e⟩ := by
+      subst nodes
+      refine ⟨hints[i]?.getD [],(arrange labels (p.flow.blocks.zip hints))[i]?.join,?_⟩
+      simp only [Array.getElem?_mapIdx, Array.getElem?_eq_getElem hi, Option.map_some]
+    have count : nodes.size = p.flow.blocks.size := by subst nodes; simp
+    cases hm : nodes.mapM (lowerBlock g labels) with
     | error e => rw [hm] at ok; contradiction
     | ok parts =>
       simp only [hm] at ok
+      split at ok
+      case isFalse => contradiction
+      rename_i edges
       cases hv : (render p d rev labels parts).flow.check with
       | error e => rw [hv] at ok; contradiction
       | ok t =>
@@ -127,33 +135,38 @@ theorem successful {p : Checked} {d rev : String} {labels : List ℕ} {g : Graph
           · contradiction
           · exact Decidable.of_not_not (by assumption)
         obtain ⟨size, each⟩ := Optimize.array_mapM_spec _ _ _ hm
-        rw [Array.size_zip, len, min_self] at size
+        rw [count] at size
         have atIndex (i : ℕ) (hi : i < p.flow.blocks.size) (hj : i < parts.size) :
-            lowerBlock g labels (p.flow.blocks[i], hints[i]'(by omega)) = .ok parts[i] := by
+            (∀ mark ∈ parts[i].trace, Mark.supported g labels mark) ∧
+            decode (parts[i].entry.getD labels) parts[i].trace =
+              (p.flow.blocks[i].ops, parts[i].exit) := by
           have h := each i
-          rw [Array.getElem?_eq_getElem (by simp [len, hi]), Array.getElem_zip,
-            Array.getElem?_eq_getElem hj] at h
+          obtain ⟨hs,e,node⟩ := blockAt i hi
+          rw [node, Array.getElem?_eq_getElem hj] at h
           simp only [Option.mapM] at h
-          cases hl : lowerBlock g labels (p.flow.blocks[i], hints[i]'(by omega)) with
+          cases hl : lowerBlock g labels ⟨p.flow.blocks[i],hs,e⟩ with
           | error e => rw [hl] at h; contradiction
           | ok part =>
             rw [hl] at h
             cases h
-            rfl
+            obtain ⟨a,b,c⟩ := lower_sound hl
+            exact ⟨a, by rw [b]; exact c⟩
         refine ⟨rfl, hv, ?_, size, ?_⟩
         · have blocks : (p.flow.blocks.zipWith
               (fun b part => {b with ops := part.trace.map Mark.emit}) parts).zipWith
-              (fun b part => {b with ops := (decode labels part.trace).1}) parts =
+              (fun b part => {b with ops := (decode (part.entry.getD labels) part.trace).1}) parts =
               p.flow.blocks := by
             apply Array.ext
             · simp [size]
             intro i hi hj
-            have h := (lower_sound (atIndex i hj (by omega))).2.1
+            have h := (atIndex i hj (by omega)).2
             simp only [Array.getElem_zipWith, h]
           simp only [recover, render, width, blocks]
         · intro i hi hj
-          have ha := lower_sound (atIndex i hi hj)
-          exact ⟨ha.1, ha.2.2⟩
+          refine ⟨(atIndex i hi hj).1, fun k hk => ?_⟩
+          simp only [joined, List.all_eq_true, List.mem_range, beq_iff_eq] at edges
+          have h := edges i hi k (by simpa [hi] using hk)
+          simpa [hj] using h
 
 
 open LLVQM.Dynamic
@@ -331,15 +344,15 @@ private theorem memo_sound {c : Flow} {ns : Array Node} {memo : Memo} {live : Li
 
 /-- Every successful compact view has the source's full ordered path semantics.
     The certificate checks shared suffixes once, independent of path count. -/
-theorem structured_preserves {c : Flow} {ns : Array Node}
-    (ok : structuredFlow c = .ok ns) (θ : String → ℝ) (fuel : Nat) (p : Path n) :
+theorem structured_preserves {c : Flow} {ns : Array Node} {rules : Nat}
+    (ok : structuredFlow c rules = .ok ns) (θ : String → ℝ) (fuel : Nat) (p : Path n) :
     executeNodes c ns θ fuel (ns.size-1) p = walk c θ fuel (c.blocks.size-1) p := by
   unfold structuredFlow at ok
   cases hq : c.validate with
   | error => rw [hq] at ok; contradiction
   | ok q =>
     simp only [hq, bind, Except.bind, structured] at ok
-    cases hp : proposeView q with
+    cases hp : proposeView q rules with
     | error => rw [hp] at ok; contradiction
     | ok view =>
       obtain ⟨nodes, memo, live⟩ := view

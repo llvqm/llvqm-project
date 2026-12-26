@@ -7,7 +7,7 @@ import random
 from . import h2, ionq, kingston
 from .artifacts import Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
-from .metrics import metrics
+from .metrics import device_metrics
 from .native import THEOREM, contract, lower, residual_scalar, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
@@ -166,14 +166,14 @@ def check_capacity(ir, data):
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def _layouts(ir, data, budget, seed, *, lookahead=True, folding=True):
+def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
     graph = _interaction_graph(ir, data)
     layout = _layout(ir, data, graph=graph)
-    passes = default_passes(ir, folding=folding)
+    passes = default_passes(ir, omit=omit)
     rz = ["merge-rz"] if "merge-rz" in passes else []
     orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()
@@ -181,7 +181,7 @@ def _layouts(ir, data, budget, seed, *, lookahead=True, folding=True):
     def attempts():
         yield first, 0, False, False, False
         if lookahead:
-            refined = refine_layout(ir, topology(data), layout, random.Random(seed))
+            refined = refine_layout(ir, topology(data), layout, random.Random(seed), rules)
             if refined is not None:
                 yield refined, 0, True, True, False
         yield layout, 0, True, False, False
@@ -207,41 +207,71 @@ def _layouts(ir, data, budget, seed, *, lookahead=True, folding=True):
             return
 
 
+def _optional_wire(ir, data, passes, bindings, rules=None):
+    """Return "optional" when a clean wire can carry a phase of the separate
+    templates, "merged" when only joined pulses leave a phase, otherwise None."""
+    try:
+        preview = kernel(ir, "phasePlan", passes=passes, bindings=bindings, device=data["device"],
+                         capacity=data["qubits"], initialZero=data["initial_zero"],
+                         **({} if rules is None else {"rules": rules}))
+        return "optional" if preview["optionalWire"] else "merged" if preview["mergedWire"] else None
+    except Error:
+        # The regular trial reports invalid bindings or expansion failures.
+        return None
+
+
 def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False,
-              lookahead=True, folding=True):
+              lookahead=True, omit=(), rules=None):
     """Count both exact phase strategies against the same proposal budget.
 
     The preview is independent of synthesis and its limits. Only Kingston
     inserts routing swaps, which have zero phase debt there. The kernel
     rechecks the allocation on the actual routed program in every trial.
     """
-    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy, folding=folding)
+    plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy, omit=omit,
+                     rules=rules)
     if legacy:
         yield from plans
         return
-    optional = {}
+    eligible = global_phase == "exact" and data["initial_zero"] and ir["qubits"] < data["qubits"]
+    kinds = {}
+
+    def kind(plan):
+        order = tuple(plan["passes"])
+        if eligible and order not in kinds:
+            kinds[order] = _optional_wire(ir, data, order, bindings, rules)
+        return kinds.get(order)
+
     remaining = budget
-    for plan in plans:
-        yield dict(plan, phaseSpare=False)
+    for i, plan in enumerate(plans):
+        # Joined pulses use the wire only when that lowers the cost, so a pair of
+        # proposals would take the place of another layout.
+        merged = i > 0 and kind(plan) == "merged"
+        yield dict(plan, phaseSpare=merged)
         remaining -= 1
         if not remaining:
             return
-        if global_phase != "exact" or not data["initial_zero"] or ir["qubits"] >= data["qubits"]:
-            continue
-        order = tuple(plan["passes"])
-        if order not in optional:
-            try:
-                preview = kernel(ir, "phasePlan", passes=order, bindings=bindings, device=data["device"],
-                                 capacity=data["qubits"], initialZero=data["initial_zero"])
-                optional[order] = preview["optionalWire"]
-            except Error:
-                # The regular trial reports invalid bindings or expansion failures.
-                optional[order] = False
-        if optional[order]:
+        if kind(plan) == "optional":
             yield dict(plan, phaseSpare=True)
             remaining -= 1
             if not remaining:
                 return
+
+
+def not_tried(ir, data, plans, budget, *, bindings=(), global_phase="exact"):
+    """Name an eligible clean-spare variant that the budget excluded.
+
+    This is only the bounded preview of the allocation. The variant was not
+    routed, checked or compared, so nothing is said about its cost.
+    """
+    if (global_phase != "exact" or not data["initial_zero"] or ir["qubits"] >= data["qubits"]
+            or len(plans) < budget or budget == MAX_BUDGET or any(p["phaseSpare"] for p in plans)):
+        return []
+    # An earlier proposal with the same passes already had an ineligible preview.
+    order = plans[-1]["passes"]
+    if any(p["passes"] == order for p in plans[:-1]) or _optional_wire(ir, data, order, bindings) != "optional":
+        return []
+    return [dict(variant="phaseSpare", reason="budget", budget=budget+1)]
 
 
 def diagnostic(exc, stage):
@@ -355,13 +385,21 @@ def _check(ir, data, bindings, plan, optimized, lines, global_phase):
     return result
 
 
+TRANSFORMATION = ("source", "bindings", "profile", "proposal", "transformation", "target", "equivalence")
+
+
+def transformation_fields(ir, bindings, data, plan, result):
+    """The part of the evidence that needs no file."""
+    return dict(source=digest(ir), bindings=digest(bindings), profile=digest(data),
+                proposal=digest(plan), transformation=digest(result),
+                target=digest(result["program"]), equivalence=digest(result["equivalence"]))
+
+
 def evidence(ir, bindings, data, plan, result, receipt, global_phase="exact"):
     """Bind one reconstruction to the selected bytes, including classical decoding."""
     _coverage(result, data, plan, result["optimized"], global_phase)
-    doc = dict(source=digest(ir), bindings=digest(bindings), profile=digest(data),
-               proposal=digest(plan), transformation=digest(result),
-               target=digest(result["program"]), artifact=receipt.sha256,
-               readback=receipt.readbackHash, equivalence=digest(result["equivalence"]))
+    doc = dict(transformation_fields(ir, bindings, data, plan, result),
+               artifact=receipt.sha256, readback=receipt.readbackHash)
     if receipt.tools:
         doc["tools"] = digest(receipt.tools)
     if (doc["target"] != receipt.targetHash or receipt.device != data["device"]
@@ -396,7 +434,7 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             result["trace"] = records
             target = result["program"]
             checks.update(proof="checked", constraints="checked")
-            row.update(metrics=metrics(target["flow"]), theorem=result["theorem"],
+            row.update(metrics=device_metrics(name, target["flow"]), theorem=result["theorem"],
                        ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
                        phase=result["phase"], equivalence=result["equivalence"])
             if global_phase == "projective":
@@ -420,6 +458,8 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             key = "proof" if failure["code"] == "proof" or stage == "optimization" else "constraints"
             checks["readback" if stage == "readback" else key] = row["verdict"]
     report["tried"] = len(trials)
+    report["notTried"] = not_tried(ir, data, [r["plan"] for r in trials], budget,
+                                   bindings=bindings, global_phase=global_phase)
     qualified = rank(trials, objective, global_phase=global_phase)
     report["eligible"] = len(qualified)
     if not qualified:

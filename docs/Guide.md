@@ -229,8 +229,9 @@ A source build records `input.family.status` in its manifest and HTML report.
 `unproved` means the entry had no reference. `reference-checked` means that
 the graphs agreed for this request. A semantic theorem about the reference
 is a separate obligation. Neither label changes the device verdict.
-Rechecking a manifest checks consistency with the recorded IR and does
-not rerun trusted Lean source. A plain `.llqir` carries no producer claim.
+The status is recorded at build time. `verify-build` checks the recorded
+IR and does not rerun trusted Lean source, so it does not confirm the
+status, and the report shows it as recorded. A plain `.llqir` carries no producer claim.
 
 Length and type mismatches fail during Lean elaboration. The empty request
 `request 0 #v[]` produces zero wires and an empty result. A physical format
@@ -273,22 +274,40 @@ A Lean function that builds a `Circuit α` can take types, values, dependent typ
 
 The compiler compares the two continuations of each `measure` before assigning global measurement IDs. A result that is unused or returned directly adds no conditional. A conditional with gate-only arms can rejoin before a common measurement. For example, [feedback.llq](../examples/feedback.llq) measures the second wire once after a conditional X. Run `bin/llvqm build examples/feedback.llq --target kingston` to check that layout.
 
-A straight-line `for` loop can collect measurements without enumerating
-their values, even with resets and gates between observations. Start with
-an empty `Array Bool`, append every measured value in order and return the
-projection shown here. Lean checks the elaborated terms for dependence on
-the accumulator and the measured bits. Discarded results still consume draws.
+A block that only collects measurements compiles without enumerating their
+values, in time proportional to its length. Start with an empty `Array Bool`,
+append every measured value in order and read the array only in the vector
+that you return. Loops can be nested or follow each other. Gates, resets, new
+qubits, conditions on loop indices and calls to helper functions can stand
+between the observations.
 
 ```lean
-def recordRounds (n : Nat) : Circuit (Vector Bool n) := do
-  let q ← qubit
+def parity (a b s : Qubit) : Circuit Unit := do
+  cx a s
+  cx b s
+
+def syndrome (rounds d : Nat) : Circuit (Vector Bool (rounds*(d-1))) := do
+  let qs ← (Vector.range d).mapM fun _ => qubit
+  let s ← qubit
   let mut bits : Array Bool := #[]
-  for _ in [:n] do
-    gate .h q
-    bits := bits.push (← measure q)
-    reset q
+  for _ in [:rounds] do
+    for i in [:d-1] do
+      if h : i + 1 < d then
+        parity qs[i] qs[i+1] s
+        bits := bits.push (← measure s)
+        reset s
   return Vector.ofFn fun i => bits.getD i.val false
 ```
+
+Lean checks this by leaving the type of a measured bit open in the elaborated
+block. A block that uses a measured value in a gate, an operand, an angle, a
+condition or a computation such as `!b` keeps a continuation for each outcome,
+also if a helper function does so. A helper can itself return measured bits as
+a `Bool` or a `Vector Bool n`. The returned vector has to list consecutive
+measurements in the order of their execution, and can end with a constant, as
+from `getD`. Another order, an omitted measurement in between, a pair of
+vectors and a function that calls itself still enumerate the values. Discarded
+results consume draws in either case.
 
 An arbitrary Lean function on a measured `Bool` still requires examining both outcomes. The number of cases can be exponential even when their final IR is compact. By default `maxBranches` allows 65,536 distinct conditional blocks. The separate continuation visit limit is the greater of 1,048,575 and 16 times `maxBranches`. Set the budget with `#circuit body with { maxBranches := 128 }`. For a large final readout, prefer the direct vector forms below.
 
@@ -389,15 +408,15 @@ Each measurement ID has a single writer. At a join, the circuit can read only ID
 
 ### Angles and coefficients
 
-Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
+Angle expressions combine rational numbers, `pi` or `π`, and declared parameters with rational coefficients. Write a scalar on either side of a generator, for example `2/3*pi`, `pi*2/3`, `0.5*theta` or `theta*0.5`. A terminating decimal in a sum or a binding is exact, including signed exponents such as `1e+3+pi`. For example, `0.5+pi/2` and `1/2+pi/2` have the same value. A coefficient in parentheses is a number or a fraction such as `(1e+0/2)*pi` or `-(1/3)*theta`. A decimal can be divided by an integer, as in `1.5/3`. Without a leading digit `e` is a parameter name, so `e+3` adds 3 to `e`. To subtract a term, use `+-` as in `2*theta/3+-pi/4`. Bind a parameter to a closed expression with `--bind theta=pi/2`. The numerical backend accounts for the period of each gate parameter before rounding.
 
-For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names.
+For `llqir` and `llq` output, each `--bind` substitutes the named parameter exactly. Other parameters remain symbolic. The result must still satisfy its coefficient theory, so a phase containing `pi` needs the `cyclotomic` feature when a theory is specified. All formats reject undeclared names. `opt` and `replay` check the bindings against the input circuit before rewriting it, even when a rewrite would remove the bound gate.
 
 The supported coefficient `features` are `hadamard`, `phase`, `cyclotomic`, and `half`. LLVQM can store and validate circuits with custom equations. Numerical execution requires the compiler to recognize a realization of those equations in the standard complex model.
 
 ## Command-line interface
 
-Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. Put command options after the command name. For example, `build --target kingston,forte` also accepts `--target kingston --target forte`. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. By default, output goes to standard output.
+Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAND INPUT` from the project root. Put command options after the command name. For example, `build --target kingston,forte` also accepts `--target kingston --target forte`. For circuit import and conversion LLVQM infers the input format from the filename extension. To read standard input, use `-` with `--from FORMAT`. Supply `-o PATH` to write a file and `--to FORMAT` to select the output format explicitly. Otherwise the extension of `PATH` selects it, in upper or lower case. An unknown extension stops the command before it reads the input. By default, output goes to standard output.
 
 | Command | Purpose |
 | --- | --- |
@@ -412,7 +431,7 @@ Start with `bin/llvqm --help` or `bin/llvqm build --help`. Run `bin/llvqm COMMAN
 | `inspect` | Report block, gate, measurement and result slot counts and an upper bound on depth. |
 | `run` | Execute a circuit. Use `--json` for public bits, measurement history, and sample count. Use `--jit` for LLVM ORC execution. |
 | `export` | Write `llq`, `llqir`, `ll`, `qasm`, `qpy`, or explicitly request [CUDA-Q C++](Cudaq.md) with `--to cudaq`. |
-| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
+| `opt` | The standard order is `--passes fold-phase,fold-rotations,x,cx,ccx,h,y,z,cy,cz,ch,swap,cswap,s,t,merge-rz,fold-nested`. The default skips unavailable rules. Consecutive cancellation passes share one stack and remove nested pairs within a block. Save the trace with `--trace PATH`. |
 | `replay` | Check the input, edit locations, original and replacement instructions, and result against the trace at `--trace PATH`. |
 | `check-isa` | Check the circuit against `--isa FILE` or `--target ibm-kingston-composer-v1`. |
 
@@ -426,7 +445,8 @@ LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circu
 
 The QIR reader charges up to 100,000 units for blocks, operations,
 result reads and output entries after resolving reused result addresses.
-Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
+A second budget charges each operation one unit plus one for each wire and
+each character of its angles, up to 4,000,000 units plus twice the source length. Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
 sequential feedback rounds with an explicit stack.
 
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
@@ -447,12 +467,16 @@ register. When the caller already has ascending classical bits, use
 
 OpenQASM import allows up to 100,000 declared qubits and classical bits combined. The 100,000-unit expansion budget charges statements, iterations, generated operations and the individual wires of register-wide measurements, resets and barriers. A second 100,000-unit budget limits the
 materialized graph, including branch visits, copied operations and output
-entries. OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+entries. A third budget limits its size. Each materialized operation costs one unit plus one for each
+wire and each character of its angles. The limit is 4,000,000 units plus twice the source length and 40 for
+each unit used in the first budget, so it mainly stops wide operations copied across many branches.
+OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
 
 IR limits qubits, output width and measurement storage to 100,000 each.
 Measurement IDs range from 0 through 99,999. OpenQASM export rejects
-literals outside the finite binary64 range. When a coefficient theory
-restricts the domain, supply all bindings with `--bind` so Lean can
+an angle when its constant part or a coefficient is outside the finite
+binary64 range. It writes a very small value as an exact decimal such as
+`1e-320`, with at most 2,048 digits. When a coefficient theory restricts the domain, supply all bindings with `--bind` so Lean can
 check them before export. OpenQASM has no equivalent stage restriction.
 
 OpenQASM export keeps symbolic angle names where possible. The exporter writes `πtheta+π/4` as `πtheta+pi/4`, so `πtheta` and `pitheta` remain distinct. Names outside the supported identifier grammar, keywords, built-ins and gate names such as `input`, `U` and `x` receive unused names such as `llvqm_param_0`. LLVQM restores the original names on import using the `// llvqm.params` comment. If a tool strips the comment, bind the exported names instead.
@@ -544,6 +568,12 @@ about the same axis with identical wires and controls, including `crx`,
 can be observed on a controlled branch. Both passes reparse the proposed
 gate and check all rational, π and free-parameter terms. The debugger
 lists the original instructions for every merged or erased word.
+
+`fold-nested` needs the same laws as `fold-rotations`. It applies both
+folding rules and all inverse rules on one stack, so that removing a pair
+exposes the gates around it to the next step. One run removes a whole
+`U; U⁻¹` whose pairs are nested, such as a QFT followed by its inverse.
+Only gates that are adjacent in the instruction list are considered.
 
 Each environment action runs one pass. In a pipeline, a trace records a group of adjacent cancellation passes as one step, with a list in the `pass` field. A single pass still uses a string. Replay accepts both forms. An explicit `merge-rz` ends a group. It adds adjacent Z rotations on each wire and drops exact zero angles, including symbolic sums that cancel. It retains a rotation of 2π because its global phase is −1. If a removal exposes another pair, the preceding cancellation group and rotation pass run again. Each retry appears in the trace.
 

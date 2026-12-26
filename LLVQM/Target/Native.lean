@@ -1,3 +1,4 @@
+import LLVQM.Target.Merge
 import LLVQM.Target.Parity
 import LLVQM.Routing
 
@@ -10,6 +11,9 @@ structure Backend where
   family : Family
   expand : Op → Result (List Op)
   scalar : Nat → Angle → Result (List Op)
+  /-- Proposals that merge the pulses of neighboring templates. -/
+  shorten : Option Merge.Strategy := none
+  finish : Merge.Strategy := fun _ _ => none
 
 /-- A level of d provides one-wire multiples of π/d. -/
 def units (d : Nat) (a : Angle) : Result Nat := do
@@ -18,13 +22,16 @@ def units (d : Nat) (a : Angle) : Result Nat := do
   unless r = 0 ∧ x = (x.floor : Rat) do throw "no exact one-wire scalar for this phase"
   return (x.floor % (2 * d : Int)).toNat
 
+/-- `sizes` counts the pulses of each input gate. Merged pulses are no longer
+in that order, so `marks` names the input gate of each one. -/
 structure Data where
   ops : List Op
   sizes : List Nat
   amount : Angle
+  marks : Option (List Nat) := none
 
 def raw (backend : Backend) (n : Nat) : List Op → Result Data
-  | [] => .ok ⟨[],[],zero⟩
+  | [] => .ok ⟨[],[],zero,none⟩
   | op :: ops => do
     if fence op then throw "measurement, reset or barrier inside a coherent run"
     let emitted ← backend.expand op
@@ -32,7 +39,24 @@ def raw (backend : Backend) (n : Nat) : List Op → Result Data
     Exact.verify n op emitted offset
     let tail ← raw backend n ops
     return ⟨emitted ++ tail.ops, emitted.length :: tail.sizes,
-      OpenQASM.addAngle offset tail.amount⟩
+      OpenQASM.addAngle offset tail.amount, none⟩
+
+/-- Merge the pulses of a run. Every replacement is checked against the pulses
+that it replaces, and its scalar is added to the residual of the run. A
+strategy that fails only loses the shorter form. -/
+def shorten (backend : Backend) (n : Nat) (d : Data) : Option Data := do
+  let plan ← backend.shorten
+  let input := (d.sizes.zipIdx.flatMap fun (k,i) => List.replicate k i).zipWith
+    (fun i op => Merge.Entry.mk op i) d.ops
+  guard (input.map (·.op) = d.ops)
+  let fuel := 64 * (input.length + 1)
+  let s ← (Merge.run n plan fuel ⟨[],input,d.amount⟩).toOption
+  let s ← (Merge.run n backend.finish fuel ⟨[],s.tape.reverse,s.amount⟩).toOption
+  let (r,k) := Exact.parts s.amount
+  let amount := Angle.closed r (k - 2*((k-1)/2).ceil)
+  guard (Exact.wave amount = Exact.wave s.amount)
+  let out := s.tape.reverse
+  return ⟨out.map (·.op), d.sizes, amount, some (out.map (·.source))⟩
 
 def scalar (backend : Backend) (n q : Nat) (a : Angle) : Result (List Op) := do
   unless q < n do throw "invalid phase carrier"
@@ -57,6 +81,26 @@ def Group.inputs : Group → List Op
   | .event op => [op]
   | .run ops => ops
 
+/-- The checked pulses of a group before its scalar is corrected. -/
+structure Draft where
+  group : Group
+  plain : Data
+  short : Option Data := none
+
+def draft (backend : Backend) (n : Nat) (merge : Bool) : Group → Result Draft
+  | .event op => do
+    unless fence op do throw "invalid fence"
+    return ⟨.event op,⟨[op],[1],zero,none⟩,none⟩
+  | .run xs => do
+    let d ← raw backend n xs
+    return ⟨.run xs, d, if merge then shorten backend n d else none⟩
+
+/-- The residual scalar of each coherent run. -/
+def Draft.residual (d : Draft) : Option Angle :=
+  match d.group with
+  | .event _ => none
+  | .run _ => some (d.short.getD d.plain).amount
+
 structure Segment where
   group : Group
   data : Data
@@ -70,6 +114,7 @@ structure Context where
   labels : List Nat
   aux : Option Nat
   graph : Routing.Graph
+  explicitZero : Bool := false
 
 def parityFor (c : Context) (a : Angle) : Result (List Op) :=
   Parity.synthesize c.n c.labels (c.backend.family == .kingston) c.graph a
@@ -78,23 +123,67 @@ def parityFor (c : Context) (a : Angle) : Result (List Op) :=
 on the proposed corrections. A resource limit cannot justify a new wire. -/
 def correctionLimit : Nat := 8192
 
-def correctionSize (c : Context) (a : Angle) : Result Nat := do
-  if c.aux.isSome then return (pulses c.backend.family a).length
+/-- Two-wire gates, pulses and all gates. A rotation about Z is a change of
+frame and no pulse. -/
+structure Cost where
+  double : Nat := 0
+  pulses : Nat := 0
+  gates : Nat := 0
+
+def Cost.of (ops : List Op) : Cost :=
+  let double := ops.countP (·.wires.length == 2)
+  ⟨double, ops.countP (·.name != "rz") - double, ops.length⟩
+
+def Cost.add (a b : Cost) : Cost := ⟨a.double+b.double, a.pulses+b.pulses, a.gates+b.gates⟩
+
+def Cost.atMost (a b : Cost) : Bool :=
+  a.double < b.double || (a.double == b.double &&
+    (a.pulses < b.pulses || (a.pulses == b.pulses && a.gates ≤ b.gates)))
+
+def correctionCost (c : Context) (a : Angle) : Result Cost := do
+  if c.aux.isSome then
+    -- The spare wire carries rotations or GPi pulses.
+    let k := (pulses c.backend.family a c.explicitZero).length
+    return ⟨0, if c.backend.family == .forte then k else 0, k⟩
   let q := c.labels.headD 0
   match c.backend.scalar q a with
-  | .ok ops => return ops.length
+  | .ok ops => return .of ops
   | .error _ =>
     let parity ← parityFor c a
-    let mut size := 0
+    let mut cost : Cost := {}
     for op in parity do
-      size := size + (← c.backend.expand op).length
+      cost := cost.add (.of (← c.backend.expand op))
     let residual ← total c.backend.family parity
-    return size + (← c.backend.scalar q residual).length
+    return cost.add (.of (← c.backend.scalar q residual))
 
-def preflight (c : Context) (debts : List Angle) : Result Nat := do
+/-- A group with the pulses that will be used and the size of its correction. -/
+structure Choice where
+  group : Group
+  data : Data
+  correction : Nat
+
+/-- Merged pulses can leave a scalar that costs more than they save. Compare
+both forms together with their corrections. -/
+def select (c : Context) (d : Draft) : Result Choice := do
+  match d.group with
+  | .event _ => return ⟨d.group,d.plain,0⟩
+  | .run _ =>
+    let plain := correctionCost c d.plain.amount
+    match d.short with
+    | none => return ⟨d.group,d.plain,(← plain).gates⟩
+    | some s =>
+      match correctionCost c s.amount, plain with
+      | .ok a, .ok b =>
+        if ((Cost.of s.ops).add a).atMost ((Cost.of d.plain.ops).add b) then
+          return ⟨d.group,s,a.gates⟩
+        else return ⟨d.group,d.plain,b.gates⟩
+      | .ok a, .error _ => return ⟨d.group,s,a.gates⟩
+      | .error _, _ => return ⟨d.group,d.plain,(← plain).gates⟩
+
+def preflight (sizes : List Nat) : Result Nat := do
   let mut size := 0
-  for a in debts do
-    size := size + (← correctionSize c a)
+  for k in sizes do
+    size := size + k
     if size > correctionLimit then
       throw s!"phase synthesis requires at least {size} native correction gates (limit {correctionLimit})"
   return size
@@ -114,17 +203,13 @@ def onData (c : Context) (a : Angle) : Result (List Op) := do
 
 def fixup (c : Context) (a : Angle) : Result (List Op) :=
   match c.aux with
-  | some q => correction c.backend.family q a
+  | some q => correction c.backend.family q a c.explicitZero
   | none => onData c a
 
-def lower (c : Context) : Group → Result Segment
-  | .event op => do
-    unless fence op do throw "invalid fence"
-    return ⟨.event op,⟨[op],[1],zero⟩,[]⟩
-  | .run xs => do
-    let data ← raw c.backend c.n xs
-    let extra ← fixup c data.amount
-    return ⟨.run xs, data, extra⟩
+def lower (c : Context) (d : Choice) : Result Segment :=
+  match d.group with
+  | .event _ => .ok ⟨d.group,d.data,[]⟩
+  | .run _ => do return ⟨d.group, d.data, ← fixup c d.data.amount⟩
 
 structure Trace where
   input : Block
@@ -139,10 +224,14 @@ def Trace.origins (t : Trace) (sources : List Origin) : List Origin := Id.run do
   let mut out := #[]
   let mut last : Origin := ⟨0,0⟩
   for seg in t.segments do
-    for size in seg.data.sizes do
-      last := rest.headD last
-      rest := rest.drop 1
-      out := out ++ (List.replicate size last).toArray
+    let inputs := rest.toArray.extract 0 seg.data.sizes.length
+    match seg.data.marks with
+    | some marks => out := out ++ (marks.map fun i => inputs[i]?.getD last).toArray
+    | none =>
+      for (size,i) in seg.data.sizes.zipIdx do
+        out := out ++ (List.replicate size (inputs[i]?.getD last)).toArray
+    last := inputs.back?.getD last
+    rest := rest.drop seg.data.sizes.length
     out := out ++ (List.replicate seg.extra.length last).toArray
   return out.toList
 
@@ -167,8 +256,19 @@ def readable (c : Context) (s : Segment) : Bool :=
     (c.aux.isNone || decide (ops = s.data.ops)) &&
       ops.all fun u => !fence u && (decide (c.backend.family = .forte) || standardPulse u)
 
-def lowerBlock (c : Context) (b : Block) : Result Trace := do
-  let segments ← (groups b.ops).mapM (lower c)
+def draftBlock (backend : Backend) (n : Nat) (merge : Bool) (b : Block) :
+    Result (Block × List Draft) := do
+  return (b, ← (groups b.ops).mapM (draft backend n merge))
+
+def selectBlock (c : Context) (b : Block × List Draft) : Result (Block × List Choice) := do
+  return (b.1, ← b.2.mapM (select c))
+
+def residuals (blocks : Array (Block × List Draft)) : List Angle :=
+  blocks.toList.flatMap fun b => b.2.filterMap Draft.residual
+
+def lowerBlock (c : Context) (block : Block × List Choice) : Result Trace := do
+  let b := block.1
+  let segments ← block.2.mapM (lower c)
   unless segments.flatMap (·.group.inputs) = b.ops do throw "native segmentation mismatch"
   unless segments.all (readable c) do throw "native readback does not isolate the clean phase wire"
   return ⟨b,segments⟩
@@ -210,16 +310,21 @@ def stats (traces : Array Trace) : CorrectionStats := Id.run do
   return result
 
 def translate (backend : Backend) (graph : Routing.Graph) (initialZero : Bool) (p : Program)
-    (spare : Bool := false) : Result Output := do
+    (spare : Bool := false) (rules : Nat := Routing.currentRules) : Result Output := do
   let capacity := graph.capacity
-  let debts ← amounts backend.family p.flow
+  let merge : Bool := rules ≥ 3
+  let drafts ← p.flow.blocks.mapM (draftBlock backend p.flow.qubits merge)
+  let debts := residuals drafts
+  -- Merged pulses can cancel every residual. Then the optional wire is not used.
+  let spare := spare && (!merge || debts.any (fun a => decide (a ≠ zero)))
   let plan ← allocate backend.family p.placement capacity initialZero true debts spare
   unless plan.wire.all (fun q => q < capacity && !p.placement.contains q &&
       p.flow.blocks.all (fun b => b.ops.all fun op => !op.wires.contains q)) do
     throw "phase wire overlaps data or exceeds device capacity"
-  let c : Context := ⟨backend,p.flow.qubits,p.placement,plan.wire,graph⟩
-  let predicted ← preflight c debts
-  let traces ← p.flow.blocks.mapM (lowerBlock c)
+  let c : Context := ⟨backend,p.flow.qubits,p.placement,plan.wire,graph,rules == 1⟩
+  let chosen ← drafts.mapM (selectBlock c)
+  let predicted ← preflight (chosen.toList.flatMap fun b => b.2.map (·.correction))
+  let traces ← chosen.mapM (lowerBlock c)
   unless (stats traces).gates = predicted do throw "phase correction size mismatch"
   return ⟨p,c,traces,plan⟩
 
@@ -239,11 +344,12 @@ def Candidate.json (r : Candidate) : Lean.Json :=
 from an external search. None of the proposed operations are trusted. -/
 def compile (p : Checked) (bindings : Bindings) (b : Backend) (device revision : String)
     (labels : List Nat) (g : Routing.Graph) (initialZero : Bool)
-    (hints : Array (List Routing.Hint)) (spare : Bool := false) : Result Candidate := do
+    (hints : Array (List Routing.Hint)) (spare : Bool := false)
+    (rules : Nat := Routing.currentRules) : Result Candidate := do
   unless (← family device) = b.family do throw "inconsistent native backend"
   let expanded ← OpenQASM.kingston p bindings false
   let routed ← Routing.route expanded device revision labels g hints
-  let native ← translate b g initialZero routed.program spare
+  let native ← translate b g initialZero routed.program spare rules
   return ⟨expanded,routed,native⟩
 
 end LLVQM.Target.Native

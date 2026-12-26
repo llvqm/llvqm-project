@@ -14,7 +14,7 @@ open IR LLVQM.Dynamic
 
 def Published (p : Program) : Phase.Family → View → Prop
   | .kingston, .kingston =>
-    ∃ ns, Routing.structuredFlow p.flow = .ok ns ∧
+    ∃ rules ns, Routing.structuredFlow p.flow rules = .ok ns ∧
       ∀ (θ : String → ℝ) (fuel : ℕ) (path : Path p.flow.qubits),
         Routing.executeNodes p.flow ns θ fuel (ns.size-1) path =
           walk p.flow θ fuel (p.flow.blocks.size-1) path
@@ -43,13 +43,13 @@ theorem image_eq {p : Program} {im : H2.Image} (ok : H2.pack p = .ok im) :
   cases r
   rfl
 
-theorem project_sound {p : Program} {f : Phase.Family} {v : View}
-    (ok : project p f = .ok v) : Published p f v := by
+theorem project_sound {p : Program} {rules : Nat} {f : Phase.Family} {v : View}
+    (ok : project p rules f = .ok v) : Published p f v := by
   cases f with
   | kingston =>
     obtain ⟨ns, h, e⟩ := Exact.bind_ok ok
     cases e
-    exact ⟨ns, h, Routing.structured_preserves h⟩
+    exact ⟨rules, ns, h, Routing.structured_preserves h⟩
   | forte =>
     obtain ⟨t,h,r⟩ := Exact.bind_ok ok
     cases r
@@ -119,8 +119,8 @@ theorem program_json (r : Output) :
   rcases r with ⟨q,c,v⟩
   cases v <;> rfl
 
-theorem program_sound {c : Native.Candidate} {v : View} {f : Phase.Family} (q : Checked)
-    (ok : project c.native.program f = .ok v) (same : c.native.ctx.backend.family = f)
+theorem program_sound {c : Native.Candidate} {v : View} {rules : Nat} {f : Phase.Family} (q : Checked)
+    (ok : project c.native.program rules f = .ok v) (same : c.native.ctx.backend.family = f)
     (covered : Native.Covered c.native) :
     let r := Output.mk q c v
     r.program.flow.blocks = emittedBlocks c.native v ∧
@@ -200,7 +200,7 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
     r.program.ancilla = r.candidate.native.program.ancilla ∧
     (∀ wire, r.program.ancilla = some wire →
       Native.Authorized (backend s.alternate f) r.candidate.routed.program s.graph.capacity
-        s.initialZero s.phaseSpare wire) ∧
+        s.initialZero s.phaseSpare s.rules wire) ∧
     (∀ fuel i (path : Path r.candidate.native.ctx.n),
       Native.execute r.candidate.native fuel i path =
         walk {r.candidate.routed.program.flow with params := []} Exact.θ fuel i path) ∧
@@ -212,12 +212,12 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
       (∀ (fuel i : ℕ) (path : Path p.flow.qubits),
         walk (Routing.recover r.candidate.routed) Exact.θ fuel i path =
         walk p.flow (OpenQASM.Kingston.assignment env) fuel i path) ∧
-      ∃ entry : Fin p.flow.qubits ↪ Fin r.candidate.native.ctx.n,
-        Routing.Transport.Frame s.placement entry ∧
+      ∃ entry : ℕ → (Fin p.flow.qubits ↪ Fin r.candidate.native.ctx.n),
+        Routing.Transport.Frame s.placement (entry (p.flow.blocks.size-1)) ∧
         ∀ (fuel i : ℕ) (path : Path p.flow.qubits),
           List.Forall₂ Routing.Transport.Matches
             (walk p.flow (OpenQASM.Kingston.assignment env) fuel i path)
-            (executeProgram r fuel i (Routing.Transport.embed entry path)) := by
+            (executeProgram r fuel i (Routing.Transport.embed (entry i) path)) := by
   have alg := rebuild_segments (R:=ℂ) ok
   unfold rebuild at ok
   obtain ⟨f,hf,h⟩ := Exact.bind_ok ok
@@ -229,8 +229,8 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
   rename_i transport
   obtain ⟨v,hv,rfl'⟩ := Exact.bind_ok h
   cases rfl'
-  obtain ⟨src,backend_eq,pl,covered,aux,native,recover,env,henv,paths⟩ := Native.compile_sound hc
-  obtain ⟨width,_,_,params,_⟩ := Optimize.successful p q s.passes hq
+  obtain ⟨src,backend_eq,pl,covered,aux,native,recover,count,env,henv,paths⟩ := Native.compile_sound hc
+  obtain ⟨width,_,sizes,params,_⟩ := Optimize.successful p q s.passes hq
   rw [width] at paths
   rw [params] at henv
   have shape : (Output.mk q c v).program.placement = s.placement ∧
@@ -251,11 +251,9 @@ theorem rebuild_sound {p : Checked} {s : Proposal} {r : Output}
   · intro wire hwire
     exact aux wire (shape.2.symm.trans hwire)
   · exact alg
-  · have props := transport
-    simp only [Routing.Transport.check,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at props
-    obtain ⟨⟨⟨width,unique,_⟩,bound⟩,_⟩ := props
-    obtain ⟨entry,frame⟩ := Routing.Transport.initial width unique bound
-    refine ⟨entry,frame,?_⟩
+  · obtain ⟨first,entry,frame⟩ := Routing.Transport.layouts transport
+    have size : c.expanded.flow.blocks.size = p.flow.blocks.size := count.trans sizes
+    refine ⟨entry,by rw [← size]; exact first ▸ frame _,?_⟩
     intro fuel i path
     dsimp only
     rw [program,native,← same,recover]

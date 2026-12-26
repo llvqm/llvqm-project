@@ -78,9 +78,14 @@ circuit and parameter values.
 
 An independent `verify-build` reconstructs each winning proposal from
 the recorded IR and checks the existing bytes, without regenerating
-the files or executing the original DSL. Use `--directory` or the
-`directory` argument if the files have moved. Rechecking a partial result
-keeps its original failure status. It does not retest rejected candidates.
+the files or executing the original DSL. It also rebuilds the other
+candidates that passed and compares their recorded costs, because the
+choice of the winner depends on them. This takes up to about as long as the
+build. Use `--directory` or the `directory` argument if the files have
+moved. Rechecking a partial result keeps its original failure status.
+It does not retest rejected candidates or devices, and it does not check
+the recorded status of a [circuit family](Guide.md). A missing capability
+of one device does not hide a definite failure of another one.
 For older projective builds, replay retains the prefix kept by the
 original compiler. The kernel checks every omitted scalar word even when
 the current compiler could shorten a larger part of the circuit.

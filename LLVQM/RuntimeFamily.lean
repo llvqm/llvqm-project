@@ -1,6 +1,7 @@
 import LLVQM.Family
 import Lean.Elab.Command
 import Lean.Compiler.ImplementedByAttr
+import Lean.Util.CollectAxioms
 
 /-! Runtime specialization of an open, trusted family. Only the closed
     checked flow crosses the native boundary. Type indices and decoders
@@ -88,13 +89,16 @@ private def runOne (h : Host sig) (r : Request sig) : IO Unit := do
       ("width", toJson (sig.width r.T r.n r.args)), ("ir", toJson p.program.flow)])
     let line ← (← IO.getStdin).getLine
     if line.isEmpty then return
-    match Lean.Json.parse line >>= fromJson? (α := Option (List Bool)) with
+    match Lean.Json.parse line >>= fromJson? (α := Option (List (List Bool))) with
     | .error msg => reject msg
     | .ok none => pure ()  -- backend rejected this instance
-    | .ok (some bits) =>
-      match p.complete bits with
-      | .error msg => reject msg
-      | .ok value => send (Json.mkObj [("decoded", h.encode r value)])
+    | .ok (some shots) =>
+      let mut decoded := #[]
+      for bits in shots do
+        match p.complete bits with
+        | .error msg => return ← reject (if shots.length == 1 then msg else s!"shot {decoded.size}: {msg}")
+        | .ok value => decoded := decoded.push (h.encode r value)
+      send (Json.mkObj [("decoded", toJson decoded)])
 
 def serve (h : Host sig) : IO Unit := do
   send (Json.mkObj [("ready", toJson true)])
@@ -115,33 +119,66 @@ end LLVQM.QJIT
 namespace LLVQM.QJIT
 open Lean Elab Command
 
+private def trusted (module : Name) : Bool :=
+  [`Init,`Lean,`Std].contains module.getRoot
+
+/-- With `@[csimp]` on a proof of `@f = @g` the compiler calls `g` instead
+    of `f`. A local attribute leaves no entry behind, so read every equality
+    of two constants outside the trusted modules as such a replacement. -/
+private def replacements (env : Environment) : NameMap (List (Name × Name)) := Id.run do
+  let add (found : NameMap (List (Name × Name))) (info : ConstantInfo) :=
+    match info.type.eq? with
+    | some (_, .const f _, .const g _) => found.insert f ((g, info.name) :: (found.find? f).getD [])
+    | _ => found
+  let mut found := {}
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    unless trusted name do found := data.constants.foldl add found
+  return env.constants.foldStage2 (fun found _ info => add found info) found
+
 /-- Check producer definitions, including user imports, before the host
-    starts. Lean's compiler checks executability after erasure. The host
-    loop, standard library and compiler itself are trusted infrastructure. -/
+    starts. Follow the code that the compiler uses, then the axioms behind
+    the producer's proofs. Lean's compiler checks executability after erasure.
+    The host loop, standard library and compiler itself are trusted. -/
 private def checkProducer (env : Environment) (entry : Name) : CommandElabM Unit := do
+  let replaced := replacements env
   let mut pending := [entry]
+  let mut roots := [entry]
   let mut seen : NameSet := {}
   while let name :: rest := pending do
     pending := rest
     if seen.contains name then continue
     seen := seen.insert name
+    for (code, proof) in (replaced.find? name).getD [] do
+      pending := code :: proof :: pending
+      roots := proof :: roots
     if let some idx := env.getModuleIdxFor? name then
-      let root := env.header.moduleNames[idx.toNat]!.getRoot
-      if [`Init,`Lean,`Std].contains root then continue
+      if trusted env.header.moduleNames[idx.toNat]! then continue
     let some info := env.find? name | continue
     if info.isTheorem then continue
     -- Lean generates this runtime projection for inductive types.
     if let .str parent "ctorIdx" := name then
       if let some (.inductInfo _) := env.find? parent then continue
-    -- A partial function is opaque to the kernel. Its executable
-    -- companion carries the partial flag, even for imported definitions.
-    let partialBody := (info matches .opaqueInfo _) &&
-      (env.find? (Compiler.mkUnsafeRecName name)).any (·.isPartial)
-    if info.isPartial || partialBody || info.isUnsafe || isExtern env name ||
+    -- Lean compiles a recursive function from a generated companion with the
+    -- partial flag. A partial function itself is opaque to the kernel. Any
+    -- other companion was declared by hand and is unrelated to the kernel term.
+    let companion := env.find? (Compiler.mkUnsafeRecName name)
+    let otherBody := companion.any fun c => (info matches .opaqueInfo _) || !c.isPartial
+    -- An initializer replaces the value at startup with the result of an IO action.
+    if info.isPartial || otherBody || info.isUnsafe || isExtern env name || hasInitAttr env name ||
         (Compiler.implementedByAttr.getParam? env name).isSome then
       throwError "qJIT needs a total Lean producer, unsupported definition '{name}'"
-    if let some body := info.value? (allowOpaque := true) then
-      pending := body.getUsedConstants.toList ++ pending
+    if let some body := (companion.getD info).value? (allowOpaque := true) then
+      let used := body.getUsedConstants.map fun c => (Compiler.isUnsafeRecName? c).getD c
+      pending := used.toList ++ pending
+  for root in roots do
+    let extra := (← collectAxioms root).filter fun a =>
+      !([``propext, ``Classical.choice, ``Quot.sound].contains a)
+    unless extra.isEmpty do
+      -- Lean has already reported the error behind a synthetic sorry.
+      let body (n : Name) := (env.find? n).bind (·.value? (allowOpaque := true))
+      if seen.any fun n => (body n).any (·.hasSyntheticSorry) then throwAbortCommand
+      throwError "qJIT needs a producer without sorry, native_decide or axioms of its own, \
+        '{root}' depends on {extra.toList}"
 
 elab "#llvqm_host " host:ident : command => do
   let entry ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo host

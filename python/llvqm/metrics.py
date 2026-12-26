@@ -36,6 +36,18 @@ def metrics(ir):
             "cost": gates + 2*multi + depths[-1]}
 
 
+# A rotation about Z is a change of frame on IBM hardware and costs no pulse.
+PULSES = {"kingston": ("sx", "x"), "forte": ("gpi", "gpi2")}
+
+
+def device_metrics(device, ir):
+    """Add the number of one-qubit pulses on a device with a native gate set."""
+    result = metrics(ir)
+    if device in PULSES:
+        result["pulses"] = sum(op["name"] in PULSES[device] for b in ir["blocks"] for op in b["ops"])
+    return result
+
+
 def _memory_reader():
     """Return a sampler scoped to this process and its current descendants."""
     import psutil

@@ -77,6 +77,178 @@ private def projected : Circuit (Vector Bool 4) := do
   gate h b
   measureWith #v[a, b] fun bits => #v[bits[1], .fixed true, bits[0], bits[1]]
 
+open Lean Elab Command in
+/-- Elaborate a definition as `Fast.f`, and as `Slow.f` without looking for recorded blocks. -/
+elab "both " c:command : command => do
+  for (name, plain) in [(`Fast,false), (`Slow,true)] do
+    elabCommand (← `(namespace $(mkIdent name)))
+    withScope (fun s => {s with opts := s.opts.setBool ReadoutLoop.inside plain}) (elabCommand c)
+    elabCommand (← `(end $(mkIdent name)))
+
+both def parity (a b s : Qubit) : Circuit Unit := do
+  cx a s
+  cx b s
+
+both def check (a b s : Qubit) : Circuit Bool := do
+  parity a b s
+  let bit ← measure s
+  reset s
+  return bit
+
+both def correct (q : Qubit) : Circuit Unit := do
+  if ← measure q then gate .x q
+
+both def invert (q : Qubit) : Circuit Bool := do
+  return !(← measure q)
+
+both def nested (r d : Nat) : Circuit (Vector Bool (r*(d-1))) := do
+  let qs ← (Vector.range d).mapM fun _ => qubit
+  let s ← qubit
+  let _ ← measure s
+  let mut seen : Array Bool := #[]
+  let mut k := 0
+  for _ in [:r] do
+    for i in [:d-1] do
+      if h : i + 1 < d then
+        cx qs[i] s
+        cx qs[i+1] s
+        seen := seen.push (← measure s)
+        reset s
+      k := k + i
+    unless k % 2 == 0 do gate .x s
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def consecutive (r d : Nat) : Circuit (Vector Bool (2*r*(d-1)+d)) := do
+  let qs ← (Vector.range d).mapM fun _ => qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:r] do
+    let s ← qubit
+    for i in [:d-1] do
+      if h : i + 1 < d then seen := seen.push (← check qs[i] qs[i+1] s)
+  for q in qs do gate .h q
+  for i in List.range (r*(d-1)) do
+    if h : 0 < d then
+      unless i % 3 == 1 do parity qs[0] qs[d-1] ⟨d⟩
+    seen := seen.push (← measure ⟨d⟩)
+  let data ← measureAll qs
+  return Vector.ofFn (n := 2*r*(d-1)) (fun i => seen.getD i.val true) ++ data
+
+both def short (n m : Nat) : Circuit (Vector Bool m) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for i in [:n] do
+    if i == 9 then break
+    gate .h q
+    seen := seen.push (← measure q)
+  let _ ← measure q
+  return Vector.ofFn fun i => seen.getD i.val true
+
+both def last (n : Nat) : Circuit Bool := do
+  let q ← qubit
+  let mut bit := true
+  for _ in [:n] do
+    gate .h q
+    bit ← measure q
+  gate .x q
+  return bit
+
+/-! Each of the following uses a measured value. -/
+
+both def condition (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    if seen.getD 0 false then gate .x q
+    seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def operand (n : Nat) : Circuit (Vector Bool n) := do
+  let qs ← (Vector.range 2).mapM fun _ => qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    let bit ← measure qs[0]
+    gate .x (if bit then qs[1] else qs[0])
+    seen := seen.push bit
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def angle (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    let bit ← measure q
+    applyGate .rz [q] [if bit then "pi/2" else "pi/4"]
+    seen := seen.push bit
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def bound (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    seen := seen.push (← measure q)
+    for _ in [:(seen.filter id).size] do gate .x q
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def helper (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    correct q
+    seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false
+
+both def negated (n : Nat) (inside : Bool) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do
+    seen := seen.push (← if inside then invert q else measure q)
+  return Vector.ofFn fun i => !(seen.getD i.val false)
+
+both def conjunction (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n+1] do seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false && seen.getD (i.val+1) false
+
+both def reversed (n : Nat) : Circuit (Vector Bool n) := do
+  let q ← qubit
+  let mut seen : Array Bool := #[]
+  for _ in [:n] do seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD (n-1-i.val) false
+
+/-- Recording must not change a program, its source sites or its errors. -/
+private def testRecorded : IO Unit := do
+  let same {α} [Readout α] (name : String) (fast slow : Circuit α) : IO Unit := do
+    let text (c : Circuit α) := match compileWithSites c with
+      | .ok (p,sites) => p.render ++ (Lean.toJson sites).compress
+      | .error e => e
+    requireTest (text fast == text slow) s!"recording changed {name}"
+  let recorded {α} [Readout α] (name : String) (c : Circuit α) : IO Unit :=
+    requireTest ((Compiler.build c).run {remaining := 0, visits := 2}).isOk s!"{name} is not recorded"
+  for (r,d) in [(0,3), (1,1), (2,3), (3,3)] do
+    same "nested loops" (Fast.nested r d) (Slow.nested r d)
+  for (r,d) in [(0,2), (1,2), (1,3), (2,2)] do
+    same "consecutive loops" (Fast.consecutive r d) (Slow.consecutive r d)
+  for (n,m) in [(0,0), (0,2), (3,2), (3,5), (10,9)] do
+    same "padding" (Fast.short n m) (Slow.short n m)
+  for n in [0,1,4] do
+    same "last bit" (Fast.last n) (Slow.last n)
+    same "condition" (Fast.condition n) (Slow.condition n)
+    same "operand" (Fast.operand n) (Slow.operand n)
+    same "angle" (Fast.angle n) (Slow.angle n)
+    same "loop bound" (Fast.bound n) (Slow.bound n)
+    same "helper with feedback" (Fast.helper n) (Slow.helper n)
+    same "negated output" (Fast.negated n false) (Slow.negated n false)
+    same "negated twice" (Fast.negated n true) (Slow.negated n true)
+    same "conjunction" (Fast.conjunction n) (Slow.conjunction n)
+    same "reversed output" (Fast.reversed n) (Slow.reversed n)
+  let .error message := (Compiler.build (Slow.nested 2 3)).run {remaining := 0, visits := 2}
+    | throw (IO.userError "continuation visit limit")
+  requireTest ((message.splitOn "visit limit").length == 2 && (message.splitOn "Array Bool").length == 2)
+    "the limit must name the form of a readout loop"
+  recorded "nested" (Fast.nested 10 20)
+  recorded "consecutive" (Fast.consecutive 5 10)
+  recorded "last" (Fast.last 100)
+
 private def testPlacement : IO Unit := do
   let c : Circuit (Vector Bool 2) := do
     let a ← qubit
@@ -129,6 +301,28 @@ private def testPhysical : IO Unit := do
     for i in [:8] do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 4)))
 
+/-- A strategy cannot change the operator, its scalar or the order of
+    pulses that do not commute. -/
+private def testMerge : IO Unit := do
+  let x : Op := ⟨"x",[0],[],0⟩
+  let cz : Op := ⟨"cz",[0,1],[],0⟩
+  let sx : Op := ⟨"sx",[0],[],0⟩
+  let attempt (ops : List Op) (step : Target.Merge.Step) :=
+    let last := ops.length - 1
+    Target.Merge.run 2 (fun tape _ => if tape.length = last then some step else none) 9
+      ⟨[],ops.map (⟨·,0⟩),Target.Phase.zero⟩
+  requireTest (attempt [x,x] ⟨[0],1,[],Target.Phase.zero⟩).isOk "two equal pulses cancel"
+  requireTest (!(attempt [sx,sx] ⟨[0],1,[],Target.Phase.zero⟩).isOk) "pulse dropped"
+  requireTest (attempt [sx,sx] ⟨[0],1,[x],Target.Phase.zero⟩).isOk "two half pulses"
+  requireTest (!(attempt [sx,sx] ⟨[0],1,[x],Target.Phase.pi 1⟩).isOk) "wrong scalar"
+  requireTest (!(attempt [x,cz,x] ⟨[0],2,[],Target.Phase.zero⟩).isOk) "pulse moved across a CZ"
+  requireTest (attempt [x,⟨"x",[1],[],0⟩,x] ⟨[0],2,[],Target.Phase.zero⟩).isOk "pulse on another wire"
+  -- The scalar of a run is recorded between -π and π.
+  let b := Target.Forte.backend false
+  let d ← IO.ofExcept (Target.Native.raw b 1 [⟨"tdg",[0],[],0⟩])
+  let some short := Target.Native.shorten b 1 d | throw (IO.userError "joined pulses")
+  requireTest (short.amount.render == "-pi/8") "small scalar"
+
 private def testForte : IO Unit := do
   let b := Target.Forte.backend false
   let u := Op.mk "cx" [0,1] [] 0
@@ -137,7 +331,7 @@ private def testForte : IO Unit := do
   requireTest (!(Target.Exact.verify 2 u xs Target.Phase.zero).isOk) "Forte scalar omitted"
   requireTest (!(Target.Exact.verify 2 u (xs.drop 1) (Target.Phase.pi (-1/4))).isOk)
     "Forte pulse removed"
-  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none,⟨3,none,true⟩⟩
+  let ctx : Target.Native.Context := ⟨b,3,[1,0,2],none,⟨3,none,true⟩,false⟩
   discard <| IO.ofExcept (Target.Native.onData ctx (Target.Phase.pi (1/4)))
   requireTest (!(Target.Native.onData ctx (Target.Phase.pi (1/8))).isOk) "no extra data wire"
 
@@ -150,10 +344,10 @@ private def testH2 : IO Unit := do
       discard <| IO.ofExcept (Target.Native.scalar b 2 0 (Target.Phase.pi ((i : Rat) / 8)))
 
 private def testReadback : IO Unit := do
-  let ctx : Target.Native.Context := ⟨Target.Kingston.backend false,2,[0,1],some 2,⟨3,none,true⟩⟩
+  let ctx : Target.Native.Context := ⟨Target.Kingston.backend false,2,[0,1],some 2,⟨3,none,true⟩,false⟩
   let gate := Op.mk "x" [0] [] 0
   let pulse := Op.mk "rz" [2] ["pi/4"] 0
-  let seg : Target.Native.Segment := ⟨.run [gate],⟨[gate],[1],Target.Phase.zero⟩,[pulse]⟩
+  let seg : Target.Native.Segment := ⟨.run [gate],⟨[gate],[1],Target.Phase.zero,none⟩,[pulse]⟩
   requireTest (Target.Native.readable ctx seg) "ordinary data and phase pulses"
   requireTest (!Target.Native.readable ctx {seg with extra := [{pulse with wires := [0]}]})
     "correction address leaks into the data"
@@ -170,13 +364,17 @@ private def testTransport : IO Unit := do
   let path := [a,b]
   let src : Block := { ops := [physical] }
   let dst : Block := { ops := path.map Routing.Mark.emit }
-  let ok := Routing.Transport.agrees 3 xs
+  let ok := Routing.Transport.agrees 3 (fun _ => xs) xs
   requireTest (ok src dst path) "terminal relabeling"
   requireTest (!ok src src path) "missing exchange"
   requireTest (!ok src {dst with one := 1} path) "wrong branch target"
   requireTest (!ok {src with test := -2} {dst with test := -2} path) "layout at join"
   requireTest (ok {src with test := -2} {dst with test := -2, ops := [a,b,a].map Routing.Mark.emit}
     [a,b,a]) "restored layout"
+  let moved := Routing.Transport.agrees 3 (fun k => if k = 1 then [0,2] else xs) xs
+  let jump := {src with test := -2, one := 1}
+  requireTest (moved jump {dst with test := -2, one := 1} path) "layout of the next block"
+  requireTest (!moved {jump with test := 0} {dst with test := 0, one := 1} path) "layout of one arm"
   requireTest (!Routing.Transport.valid 3 xs [⟨0,.execute ⟨"x",[1],[],0⟩⟩])
     "unassigned physical operand"
 
@@ -192,7 +390,7 @@ private def testGateSupport : IO Unit := do
   let bad := {p with coefficients := {p.coefficients with features := []}}
   match bad.check with
   | .error msg =>
-    requireTest (msg == "block 0, instruction 1: h: missing LLVQM.IR.Feature.hadamard")
+    requireTest (msg == "block 0, instruction 1: h: missing coefficient feature hadamard")
       "coefficient feature location"
   | .ok _ => throw (IO.userError "accepted h without declared support")
 
@@ -303,8 +501,10 @@ def main : IO Unit := do
   testH2
   testReadback
   testForte
+  testMerge
   testPhysical
   testPlacement
+  testRecorded
   let failed := Target.Phase.allocate .forte [0] 2 true false [Target.Phase.pi (-1/4)]
   requireTest (!failed.isOk) "unproved auxiliary restoration"
   let cancelled ← IO.ofExcept (Target.Phase.allocate .forte [0] 1 false false [Target.Phase.zero])

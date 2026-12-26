@@ -72,6 +72,10 @@ def advance (layout : List Nat) (moves : List Edge) : List Nat :=
 
 def propose (layout : List Nat) (i : Nat) : List Op → List Hint → Result (List Mark)
   | [], [] => .ok []
+  -- One more hint than operations gives the exchanges before the terminator.
+  | [], [hint] =>
+    if hint.keep then .ok (hint.moves.map fun e => ⟨i,.exchange e⟩)
+    else .error "exchanges at the end of a block must be kept"
   | op :: ops, hint :: hints => do
     let middle := advance layout hint.moves
     let after := if hint.keep then [] else hint.moves.reverse
@@ -81,19 +85,52 @@ def propose (layout : List Nat) (i : Nat) : List Op → List Hint → Result (Li
     return swaps hint.moves ++ [⟨i,.execute physical⟩] ++ swaps after ++ rest
   | _, _ => .error "wrong number of routing hints"
 
+/-- `entry` is the layout at the start of the block. Without it the block
+starts in the initial placement. -/
 structure Part where
   trace : List Mark
   exit : List Nat
-  deriving ToJson, Repr
+  entry : Option (List Nat) := none
+  deriving Repr
 
-def lowerBlock (g : Graph) (labels : List Nat) (node : Block × List Hint) : Result Part := do
-  let trace ← propose labels 0 node.1.ops node.2
+instance : ToJson Part where
+  toJson p := Json.mkObj ([("trace", toJson p.trace), ("exit", toJson p.exit)] ++
+    (p.entry.map fun xs => ("entry", toJson xs)).toList)
+
+/-- The layout in which block `i` starts. -/
+def start (labels : List Nat) (parts : Array Part) (i : Nat) : List Nat :=
+  ((parts[i]?).bind Part.entry).getD labels
+
+/-- The blocks that can follow. A jump reads only its first field. -/
+def next (b : Block) : List Nat :=
+  if b.test = -1 then [] else if b.test = -2 then [b.one] else [b.one, b.zero]
+
+/-- Propose the entry layouts from the hints. The first block that reaches
+another one determines the layout there. The result is checked at every edge. -/
+def arrange (labels : List Nat) (nodes : Array (Block × List Hint)) : Array (Option (List Nat)) := Id.run do
+  let mut entries := Array.replicate nodes.size none
+  for j in [0:nodes.size] do
+    let i := nodes.size - 1 - j
+    let (b,hints) := nodes[i]?.getD ({},[])
+    let first := (entries[i]?.join).getD labels
+    let final := hints.foldl (fun l h => if h.keep then advance l h.moves else l) first
+    for k in next b do
+      if entries[k]?.join.isNone then entries := entries.modify k fun _ => some final
+  return entries.map fun xs => xs.filter (· ≠ labels)
+
+structure Leg where
+  block : Block
+  hints : List Hint
+  entry : Option (List Nat)
+
+def lowerBlock (g : Graph) (labels : List Nat) (node : Leg) : Result Part := do
+  let first := node.entry.getD labels
+  let trace ← propose first 0 node.block.ops node.hints
   if !g.allToAll && g.edges.isNone then throw "unknown coupling graph"
   unless trace.all (Mark.supported g labels) do throw "unsupported routing edge or direction"
-  let (original, final) := decode labels trace
-  unless original = node.1.ops do throw "routing changed the logical operation stream"
-  unless node.1.test = -1 ∨ final = labels do throw "inconsistent routing at join"
-  return ⟨trace, final⟩
+  let (original, final) := decode first trace
+  unless original = node.block.ops do throw "routing changed the logical operation stream"
+  return ⟨trace, final, node.entry⟩
 
 structure Routed where
   program : Target.Program
@@ -108,11 +145,20 @@ def render (p : Checked) (device revision : String) (labels : List Nat) (parts :
     flow := {p.flow with qubits := span labels, blocks}
     origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source⟩}
 
+/-- Every edge connects equal layouts. -/
+def joined (labels : List Nat) (blocks : Array Block) (parts : Array Part) : Bool :=
+  (List.range blocks.size).all fun i =>
+    (next (blocks[i]?.getD {})).all fun k =>
+      (parts[i]?.map Part.exit).getD labels == start labels parts k
+
 def route (p : Checked) (device revision : String) (labels : List Nat) (g : Graph)
     (hints : Array (List Hint)) : Result Routed := do
   Placement.check p.flow labels g.capacity none
   unless hints.size = p.flow.blocks.size do throw "missing block routing hints"
-  let parts ← (p.flow.blocks.zip hints).mapM (lowerBlock g labels)
+  let entries := arrange labels (p.flow.blocks.zip hints)
+  let nodes := p.flow.blocks.mapIdx fun i b => Leg.mk b (hints[i]?.getD []) (entries[i]?.join)
+  let parts ← nodes.mapM (lowerBlock g labels)
+  unless joined labels p.flow.blocks parts do throw "inconsistent routing at join"
   let program := render p device revision labels parts
   program.flow.check
   return ⟨program,parts⟩
@@ -159,6 +205,12 @@ structure Node where
   one : Nat := 0
   zero : Nat := 0
   deriving Inhabited, BEq, Hashable, ToJson
+
+/-- The version of the rules for structured branches and zero phase debts,
+    as recorded by the schema of a build manifest: 1 in v0.1.1, 2 in v0.1.2.
+    An older version only reproduces an older proposal. The certificate and
+    the proofs are the same for every version. -/
+def currentRules : Nat := 3
 
 abbrev Live := Nat → (Nat × Bool) → Bool
 abbrev Memo := Std.HashMap (Nat × Facts) Nat
@@ -232,7 +284,7 @@ private def arriveFacts (ins : Array (Option Incoming)) (dst : Nat) (facts : Fac
 /-- Edges go to smaller indices, so every predecessor has contributed before
     we visit a block. Follow known tests along their feasible edge only.
     At an internal join, keep any enclosing condition common to all arrivals. -/
-private def liveFacts (c : Flow) : Live := Id.run do
+private def liveFacts (c : Flow) (rules : Nat) : Live := Id.run do
   let n := c.blocks.size
   let mut lastUse : Std.HashMap Nat Nat := {}
   for i in [:n] do
@@ -240,6 +292,7 @@ private def liveFacts (c : Flow) : Live := Id.run do
     if test ≥ 0 && !lastUse.contains test.toNat then
       lastUse := lastUse.insert test.toNat i
   let needed : Live := fun i f => lastUse.getD f.1 n ≤ i
+  if rules == 1 then return needed
   let mut ins := (Array.replicate n (none : Option Incoming)).set! (n-1) (some { facts := [] })
   for k in [:n] do
     let i := n-1-k
@@ -252,8 +305,9 @@ private def liveFacts (c : Flow) : Live := Id.run do
     | some dst => ins := arriveFacts ins dst facts
     | none =>
       if b.one == b.zero then
-        -- Two edges from the same predecessor form a straight line.
+        -- Both edges arrive at one block, which cannot know the outcome.
         ins := arriveFacts ins b.one facts
+        if rules != 2 then ins := arriveFacts ins b.one facts
       else
         ins := arriveFacts ins b.one ((b.test.toNat, true) :: facts)
         ins := arriveFacts ins b.zero ((b.test.toNat, false) :: facts)
@@ -261,18 +315,18 @@ private def liveFacts (c : Flow) : Live := Id.run do
     | some entry => !entry.joined || entry.facts.contains f
     | none => false
 
-def proposeView (p : Checked) : Result (Array Node × Memo × Live) := do
+def proposeView (p : Checked) (rules : Nat := currentRules) : Result (Array Node × Memo × Live) := do
   let n := p.flow.blocks.size
-  let live := liveFacts p.flow
+  let live := liveFacts p.flow rules
   let (_, st) ← buildView p.flow live n (n-1) [] |>.run {}
   return (st.nodes, st.memo, live)
 
-def structured (p : Checked) : Result (Array Node) := do
-  let (ns, memo, live) ← proposeView p
+def structured (p : Checked) (rules : Nat := currentRules) : Result (Array Node) := do
+  let (ns, memo, live) ← proposeView p rules
   unless validView p.flow ns memo live do throw "invalid structured branch certificate"
   return ns
 
-def structuredFlow (c : Flow) : Result (Array Node) := do
-  structured (← c.validate)
+def structuredFlow (c : Flow) (rules : Nat := currentRules) : Result (Array Node) := do
+  structured (← c.validate) rules
 
 end LLVQM.Routing

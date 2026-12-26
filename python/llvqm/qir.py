@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, build_successors, flow, instruction, invoke, width
+from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, build_successors, flow, instruction, invoke, size, size_limit, width
 
 RESULT_EXPANSION_LIMIT = 100_000
 QIS = "__quantum__qis__"
@@ -339,7 +339,7 @@ def parse(text, *, locations=None, filename="<QIR>"):
     build_successors(build(entry))
     if reachable != table.keys():
         raise Error("unreachable QIR block")
-    blocks = _resolve_results(blocks, rename=len(writes) != len(set(writes)))
+    blocks = _resolve_results(blocks, rename=len(writes) != len(set(writes)), room=size_limit(text))
     if profile == ["base_profile"]:
         if len(blocks) != 1 or any(i < 0 for i in blocks[0]["output"]):
             raise Error("invalid Base Profile control flow")
@@ -360,7 +360,7 @@ def parse(text, *, locations=None, filename="<QIR>"):
     return flow(qubits, blocks, len(blocks[0]["output"]), registers=registers)
 
 
-def _resolve_results(blocks, *, rename):
+def _resolve_results(blocks, *, rename, room=size_limit("")):
     """Bind each read to the measurement visible at that point on its path."""
     result, memo = [], {}
     next_slot = 0
@@ -368,7 +368,7 @@ def _resolve_results(blocks, *, rename):
     env = {}
 
     def visit(i):
-        nonlocal next_slot, remaining
+        nonlocal next_slot, remaining, room
         # With unique writes the original IDs already identify their values,
         # so shared successors need only one copy.
         key = (i, tuple(sorted(env.items()))) if rename else i
@@ -377,8 +377,10 @@ def _resolve_results(blocks, *, rename):
         b = blocks[i]
         # Charge every materialized copy, including reads, output entries
         # and branch-only blocks. Shared successors consume the budget once.
+        # The second budget covers the wires and angle text of each copy.
         remaining -= 1 + len(b["ops"]) + len(b["output"])
-        if remaining < 0:
+        room -= size(op for op in b["ops"] if not isinstance(op, _ResultRead))
+        if remaining < 0 or room < 0:
             raise Error("QIR expansion limit exceeded")
         undo = {}
         captured = {}
@@ -556,7 +558,40 @@ def _terminal_readout(ir):
         index = b["one"]
 
 
-def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None):
+def _fewest_draws(ir):
+    """Every path through the acyclic graph consumes at least this many draws."""
+    need = []
+    for b in ir["blocks"]:
+        count = sum(op["name"] in ("measure", "reset") for op in b["ops"])
+        if b["test"] != -1:
+            count += min(need[b["one"]], need[b["zero"]])
+        need.append(count)
+    return need[-1]
+
+
+def _runtime(ir, directory, observe):
+    """Compile the local runtime once per directory, compiler and source text."""
+    code = (ROOT / "native/runtime.c").read_text()
+    if observe:
+        code = "#define LLVQM_OBSERVE 1\n" + code
+    elif _terminal_readout(ir):
+        code = "#define LLVQM_TERMINAL 1\n" + code
+    for n in sorted({len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}):
+        params = ", ".join(f"Handle a{j}" for j in range(n))
+        code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
+    clang = llvm("clang")
+    lib = Path(directory) / (hashlib.sha256(f"{clang}\n{code}".encode()).hexdigest() + ".so")
+    if not lib.exists():
+        source, part = lib.with_suffix(".c"), lib.with_suffix(".part")
+        source.write_text(code)
+        llvm_run([clang, "-std=c11", "-O2", "-fPIC", "-shared", source, "-lm", "-o", part])
+        # An interrupted compiler leaves no library for a later request.
+        part.replace(lib)
+    return lib
+
+
+def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None, runtimes=None):
+    """Run each batch in one ORC session. A caller can keep compiled runtimes in its own directory."""
     if ir["qubits"] > min(24, max_qubits):
         raise LocalLimit(f"qJIT capacity exceeded: {ir['qubits']} qubits "
                     f"(--max-qubits {max_qubits}, hard limit 24)")
@@ -566,31 +601,24 @@ def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None):
     qir = render(ir)
     verify_generated(ir, qir)
     with tempfile.TemporaryDirectory() as d:
-        module = Path(d) / "run.ll"
-        module.write_text((_instrument(qir) if observe else qir) + _DRIVER)
-        lib = Path(d) / "runtime.so"
-        runtime = Path(d) / "runtime.c"
-        code = (ROOT / "native/runtime.c").read_text()
-        if observe:
-            code = "#define LLVQM_OBSERVE 1\n" + code
-        elif _terminal_readout(ir):
-            code = "#define LLVQM_TERMINAL 1\n" + code
-        for n in {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}:
-            params = ", ".join(f"Handle a{j}" for j in range(n))
-            code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
-        runtime.write_text(code)
-        llvm_run([llvm("clang"), "-std=c11", "-O2", "-fPIC", "-shared", runtime, "-lm", "-o", lib])
+        lib = _runtime(ir, runtimes or d, observe)
         bitcode = Path(d) / "run.bc"
-        llvm_run([llvm("llvm-as"), module, "-o", bitcode])
+        # LLVM stores the input name in the module. Standard input has a fixed one.
+        llvm_run([llvm("llvm-as"), "-", "-o", bitcode], (_instrument(qir) if observe else qir) + _DRIVER)
         command = [llvm("lli"), "--jit-kind=orc", "--entry-function=llvqm_batch",
                    f"--dlopen={lib}", bitcode]
         if emission is not None:
             # Capture the actual verified source and the bytes handed to lli.
             emission.update(engine="llvm-orc", entry="llvqm_batch", qir=qir,
                             qirSha256=hashlib.sha256(qir.encode()).hexdigest(),
+                            driverSha256=hashlib.sha256(_DRIVER.encode()).hexdigest(),
                             bitcodeSha256=hashlib.sha256(bitcode.read_bytes()).hexdigest())
         resources = f'{ir["qubits"]} {slots(ir)}'
+        need = _fewest_draws(ir)
         for shots in batches:
+            for row in shots:
+                if len(row) < need:
+                    raise Error(f"qJIT: need at least {need} draws on this path, got {len(row)}")
             stdin = f"{resources} {len(shots)}\n" + "".join(
                 f"{len(row)} " + " ".join(map(str, row)) + "\n" for row in shots)
             output = llvm_run(command, stdin).splitlines()

@@ -1,5 +1,7 @@
 """Physical Kingston OpenQASM. The file contains no logical qubit declaration."""
+from dataclasses import replace
 from fractions import Fraction
+from functools import partial
 import json
 import math
 import re
@@ -145,14 +147,14 @@ class _Tape:
         return [{k: v for k, v in op.items() if k != "next"} for op in reversed(self.nodes)]
 
 
-def expected(program, rounding):
+def expected(program, rounding, rules=None):
     # Read the Lean graph independently of the writer's scheduling decisions.
     data = profile("kingston")
     if program["revision"] != data["revision"] or program["angleUnit"] != "radian":
         raise UnknownCapability("unexpected Kingston profile revision or angle unit")
     ir = program["flow"]
     register, addresses, count = _layout(ir)
-    graph = control_graph(ir)
+    graph = control_graph(ir, rules)
     blocks = []
     for b in ir["blocks"]:
         body = []
@@ -345,3 +347,8 @@ def check(data, observed):
 
 
 CODEC = Codec("kingston", ".qasm", write, expected, read, check, readout)
+
+
+def codec(rules):
+    """Compare a file with the branch structure of the release that wrote it."""
+    return replace(CODEC, expected=partial(expected, rules=rules))

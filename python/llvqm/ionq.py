@@ -39,9 +39,11 @@ def expected(program, rounding):
             (text,) = op["angles"]
             if name == "zz":
                 r, k = coefficients(text)
-                if r or not 0 <= k/2 <= Fraction(1, 4):
+                if not r and not 0 <= k/2 <= Fraction(1, 4):
                     raise Error("unsupported exact Forte ZZ angle")
             value = rounding(text, "turn", periodic=name in ("gpi", "gpi2"))
+            if name == "zz" and not 0 <= value <= 0.25:
+                raise Error("unsupported exact Forte ZZ angle")
             ops.append(dict(name=name, wires=op["wires"], turns=value))
     return dict(qubits=ir["qubits"], pulses=ops)
 

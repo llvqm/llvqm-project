@@ -41,8 +41,18 @@ of the Aₖ for k ≥ 3. A request uses one finite stage inside its model.
 stage check applies to each gate, even when the entire product has a
 smaller realization. An error produces a JSON line with an `error` field.
 The host accepts subsequent requests and the CLI exits with status 1 if
-any request failed. `--samples` supplies the same row to each request.
+any request failed. If the host itself stops, each remaining request gets
+an `error` line too. `--samples` supplies the same row to each request.
 Use `--seed` for reproducible draws or omit both flags for random draws.
+
+To sample one instance several times, add `--shots`. The host specializes
+the family once, LLVM runs all shots in one batch, and the host decodes
+each of them. `--counts` groups the shots by decoded value.
+
+```sh
+bin/llvqm qjit examples/runtime-family.llq --shots 1000 --seed 1 --counts \
+  --request '{"model":"Rinf","gate":"pi/16"}'
+```
 
 ## Use a type with no runtime representation
 
@@ -70,6 +80,11 @@ executable width. The third supplies an integer, checks an equality
 a `Vector Bool width`. It returns `[True, False]`. Neither enumeration
 nor decidable equality on the index is required.
 
+`session.run(request, shots=1000, seed=1)` runs several shots of one
+instance, and `rows=[[.25], [.75]]` supplies the draws of each shot. If an
+exception such as Ctrl-C interrupts the exchange with the host, or if the
+host stops, later calls raise an `Error`. Open a new session then.
+
 ## Write a producer
 
 Define `qjit : LLVQM.QJIT.Host sig` in a trusted `llq 1` file.
@@ -80,6 +95,7 @@ Use `-I` or `FamilySession(..., paths=[...])` for built Lean imports.
 1. `Host.select` converts classical JSON to a `Request sig`. Keep the
    index `T`, width `n` and `sig.Args T n` together. Supply executable
    values for every datum the generator needs. Lean erases proof fields.
+   Work in two steps, as in the sketch below.
 2. `RuntimeFamily.generator` supplies a [FamilyV1](Guide.md#select-a-circuit-family)
    with an ordered measured reference for each admitted request. Declare
    extra allocation in `workspace`. `RuntimeFamily.realization` supplies
@@ -89,24 +105,56 @@ Use `-I` or `FamilySession(..., paths=[...])` for built Lean imports.
    dependent decoder. `Host.encode` serializes that result. Types, proofs,
    functions and the decoder stay in Lean. Only concrete data enters the IR.
 
+A `Request sig` contains a type, so it lives one universe above ordinary
+data. One `do` block cannot both read JSON fields and return the request.
+Parse the JSON into an ordinary value first, then build the request from
+it with `match`.
+
+```lean
+def parse (input : Lean.Json) : Except String Bool :=
+  input.getObjValAs? Bool "swapped"
+
+def select (input : Lean.Json) : Except String (Request sig) :=
+  match parse input with
+  | .error e => .error e
+  | .ok swapped => .ok ⟨Unit, 2, swapped⟩
+```
+
+If the compiled circuit differs from the reference, the error names the
+first difference, for example `block 0, operation 1: compiled cx [0, 1],
+declared cx [1, 0]`. Write angles as the body does. The comparison treats
+`2*pi/8` and `pi/4` as different.
+
 Source and imported modules must be trusted. They execute with the user's
 permissions. Lean checks executable definitions after erasure. The host
-also rejects reachable partial, unsafe, foreign and `implemented_by`
+also rejects reachable partial, unsafe, foreign, `initialize` and `implemented_by`
 producer definitions outside trusted runtime and compiler infrastructure.
-These checks do not sandbox elaboration or bound resources. The local
-backend defaults to 20 qubits with a hard limit of 24.
+It follows `@[csimp]` replacements to the code that runs. Without looking
+for the attribute, it treats every theorem `@f = @g` outside `Init`, `Lean`
+and `Std` as a replacement of `f` by `g`. The proofs of the producer may
+depend on `propext`, `Classical.choice` and `Quot.sound` only. This rules
+out `sorry`, `native_decide` and axioms of your own. Lean's warnings about
+the source go to standard error. These checks do not sandbox elaboration
+or bound resources. The local backend defaults to 20 qubits with a hard
+limit of 24.
 
 ## What the record establishes
 
 Each successful `llvqm.qjit/1` record includes the original request, the
 SHA-256 of the top-level source, selected model, stage, data and workspace
 sizes, public width, checked `ir`, exact and lowered IR hashes, samples,
-native result and decoded value. `orc` contains the emitted QIR text,
-entry point and hashes of the QIR and assembled bitcode. The source hash
+native result and decoded value. With `shots` or `rows` the last three are
+listed per shot under `shots`. `--counts` replaces this list by `counts`.
+`orc` contains the emitted QIR text, entry point and hashes of the QIR, the
+batch driver and the assembled bitcode. `bitcodeSha256` covers the output
+of `llvm-as` for the QIR followed by the driver (`_DRIVER` in
+[qir.py](../python/llvqm/qir.py)), read from standard input. The same LLVM
+build gives the same hash for the same QIR and driver. The source hash
 covers the file alone. The record is a trace of this run and assumes a
 trusted host. Each call rechecks the instance, lowers its numeric angles,
-verifies fresh QIR, assembles it and invokes `lli --jit-kind=orc`. No
-cross-request code cache is used.
+verifies fresh QIR, assembles it and invokes `lli --jit-kind=orc`. Only the
+compiled C runtime is shared between the requests of a session. It contains
+no circuit.
 
 The [generic proofs](../proofs/LLVQMProofs/RuntimeFamily.lean) connect
 successful specialization to the reference, widths, allocation and decoder.

@@ -54,6 +54,42 @@ def EntryV1.conforms {m} (e : EntryV1 m) (cfg : Config) (p : Checked) : Bool :=
   | none => true
   | some ref => decide (p.flow = e.specification cfg (ref ()))
 
+private def showOp (op : Op) : String :=
+  let angles := if op.angles.isEmpty then "" else s!" {op.angles}"
+  let slot := if op.name == "measure" then s!" to slot {op.slot}" else ""
+  s!"{op.name}{angles} {op.wires}{slot}"
+
+private def showEdge (b : Block) : String := s!"test {b.test}, one {b.one}, zero {b.zero}"
+
+private def blockDifference (a b : Block) : Option String :=
+  let op := (a.ops.zip b.ops).zipIdx.findSome? fun ((x, y), j) =>
+    if x = y then none
+    else some s!", operation {j}: compiled {showOp x}, declared {showOp y}"
+  if op.isSome then op
+  else if a.ops.length ≠ b.ops.length then
+    some s!": compiled {a.ops.length} operations, declared {b.ops.length}"
+  else if a.output ≠ b.output then
+    some s!": compiled output {a.output}, declared {b.output}"
+  else if a ≠ b then
+    some s!": compiled {showEdge a}, declared {showEdge b}"
+  else none
+
+/-- Name the first difference for the error message. `EntryV1.conforms`
+    alone decides whether the two programs agree. -/
+private def difference (compiled declared : Array Block) : String :=
+  let pairs := (compiled.toList.zip declared.toList).zipIdx
+  match pairs.findSome? fun ((a, b), i) => (blockDifference a b).map (s!" at block {i}{·}") with
+  | some place => place
+  | none =>
+    if compiled.size = declared.size then ""
+    else s!": compiled {compiled.size} blocks, declared {declared.size}"
+
+private def EntryV1.mismatch {m} (e : EntryV1 m) (p : Checked) : String :=
+  "family_v1 compiler output differs from the declared program" ++
+    match e.reference with
+    | none => ""
+    | some ref => difference p.flow.blocks (ref ())
+
 def EntryV1.compileWithSites {m} (e : EntryV1 m) (cfg : Config := {}) :
     Result (Checked × Array (List Site)) := do
   e.admissible
@@ -61,7 +97,7 @@ def EntryV1.compileWithSites {m} (e : EntryV1 m) (cfg : Config := {}) :
   unless p.flow.qubits == e.allocation do
     throw s!"family_v1 expected {e.allocation} allocated wires, got {p.flow.qubits}"
   unless p.flow.width == m do throw "family_v1 readout width mismatch"
-  unless e.conforms cfg p do throw "family_v1 compiler output differs from the declared program"
+  unless e.conforms cfg p do throw (e.mismatch p)
   if e.coherent then
     unless p.flow.blocks.size == 1 && p.flow.blocks.all (fun b =>
       b.test == -1 && b.ops.all fun op => op.name != "measure" && op.name != "reset") do

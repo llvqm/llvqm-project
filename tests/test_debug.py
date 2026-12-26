@@ -194,6 +194,13 @@ class Differential(unittest.TestCase):
                           for e in edits], [("fold-phase", [1, 2]), ("fold-rotations", [4]),
                                             ("fold-rotations", [3, 5]), ("swap", [0, 6])])
         self.assertTrue(all(e.get("zero") for e in edits[1:3]))
+        # The nested pass names both instructions of every pair it removes.
+        ops = [op("cp", 0, 1, angles=["pi/4"]), op("h", 1), op("rz", 1, angles=["pi/3"]),
+               op("rz", 1, angles=["-pi/3"]), op("h", 1), op("cp", 0, 1, angles=["-pi/4"])]
+        report = Debugger(flow(2, [block(ops)], 0), []).compare(passes=["fold-nested"])
+        self.assertTrue(report["matches"])
+        edits = [e for stage in report["stages"] for e in stage["changes"]]
+        self.assertEqual([[p["instruction"] for p in e["originals"]] for e in edits], [[2, 3], [1, 4], [0, 5]])
 
     def test_origins(self):
         x, cx = op("x", 0), op("cx", 0, 1)
@@ -201,7 +208,8 @@ class Differential(unittest.TestCase):
         ir = flow(2, [block([rz, x, cx, cx, x, rz, rz, op("measure", 0)], [0])], 1)
         report = Debugger(ir, [.25]).compare()
         self.assertTrue(report["matches"])
-        _, _, rotations, first, second = report["stages"]
+        _, _, rotations, first, second, nested = report["stages"]
+        self.assertEqual(nested["changes"], [])
         self.assertEqual([p["instruction"] for p in rotations["changes"][0]["originals"]], [5, 6])
         self.assertEqual([[p["instruction"] for p in edit["originals"]] for edit in first["changes"]],
                          [[2, 3], [1, 4]])

@@ -122,31 +122,38 @@ def Pulse.emit (q : Nat) (pulse : Pulse) : Result Op := do
   unless (← parseAngle [] text) = pulse.arg do throw "phase pulse serialization mismatch"
   return ⟨pulse.name,[q],[text],0⟩
 
-def pulses (device : Family) (a : Angle) : List Pulse :=
-  if a = zero then [] else
+/-- A zero debt needs no pulse. Builds of v0.1.1 emitted one anyway, which
+`explicit` reproduces. -/
+def pulses (device : Family) (a : Angle) (explicit : Bool := false) : List Pulse :=
+  if a = zero ∧ explicit = false then [] else
   match device with
   | .forte => [.gpi zero, .gpi (scaleAngle (-1) a)]
   | .kingston | .h2 => [.rz (scaleAngle (-2) a)]
 
-def correction (device : Family) (q : Nat) (a : Angle) : Result (List Op) :=
-  (pulses device a).mapM (Pulse.emit q)
+def correction (device : Family) (q : Nat) (a : Angle) (explicit : Bool := false) : Result (List Op) :=
+  (pulses device a explicit).mapM (Pulse.emit q)
 
 /-- Preview the allocation on the same expanded instructions as the emitter.
-A possible data-only correction is not a promise that synthesis will succeed. -/
+A possible data-only correction is not a promise that synthesis will succeed.
+`merged` gives the residuals after merging pulses, which can leave a debt that
+the separate templates do not have. It only suggests a plan with that wire. -/
 def preview (p : Checked) (bindings : Bindings) (name : String) (capacity : Nat)
-    (initialZero : Bool) (layout : Option (List Nat)) : Result Lean.Json := do
+    (initialZero : Bool) (layout : Option (List Nat))
+    (merged : Family → Flow → List Angle := fun _ _ => []) : Result Lean.Json := do
   let device ← family name
   let labels := layout.getD (List.range p.flow.qubits)
   Placement.check p.flow labels capacity none
   let source ← OpenQASM.kingston p bindings false
   let debts ← amounts device source.flow
   let plan ← allocate device labels capacity initialZero true debts
+  let optional := fun debts => (allocate device labels capacity initialZero true debts true).isOk
   let witnesses ← debts.mapM (obstructed device labels.length)
   let corrections ← match plan.wire with
     | none => pure []
     | some q => debts.mapM (correction device q)
   return Lean.Json.mkObj [("allocation", Lean.toJson plan), ("residuals", Lean.toJson (debts.map Angle.render)),
-    ("optionalWire", Lean.toJson (allocate device labels capacity initialZero true debts true).isOk),
+    ("optionalWire", Lean.toJson (optional debts)),
+    ("mergedWire", Lean.toJson (debts.all (fun a => decide (a = zero)) && optional (merged device source.flow))),
     ("requiresAuxiliary", Lean.toJson witnesses), ("corrections", Lean.toJson corrections)]
 
 end LLVQM.Target.Phase

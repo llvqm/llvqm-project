@@ -73,6 +73,18 @@
     const match = /^(\w+) (\d+) exceeds selected (\d+)$/.exec(text);
     return match ? valueLabel(match[1]) + "が " + match[2] + " で、採用候補の " + match[3] + " を上回ります。" : text;
   };
+  const rewriteReason = ({rule, zero, reason}) => {
+    if (!japanese) return reason;
+    if (rule.startsWith("fold-")) return zero ?
+      "位相を含めて厳密に恒等演算となるゲートを除去しました。" :
+      "同じ量子ビットに作用するゲートを厳密に一つにまとめました。";
+    if (rule === "merge-rz") return zero ?
+      "回転角が厳密にゼロの Z 回転を除去しました。" :
+      "同じ量子ビットの隣り合う Z 回転の角度を厳密に加算しました。";
+    if (reason === "Adjacent inverse gates cancel.") return "隣り合う逆ゲートの対を相殺しました。";
+    // A rule without its own sentence. This one holds for every recorded rewrite.
+    return "登録済みの規則で回路を厳密に書き換えました。";
+  };
   const diagnostic = issue => {
     const exact = sites.get(issue.block + "/" + issue.instruction);
     const point = issue.line ? (exact?.line === issue.line ? exact :
@@ -140,11 +152,13 @@
       span(input.blocks.length + tr(input.blocks.length === 1 ? " block" : " blocks", " ブロック")),
       code(input.hash.slice(0, 12)), ...data.bindings.map(pair => code(pair.join(" = ")))));
     if (input.family) {
-      const checked = input.family.status === "reference-checked";
+      // verify-build does not run the Lean source again, so this status is
+      // what the build recorded. Do not style it like a completed check.
+      const recorded = input.family.status === "reference-checked";
       const kind = input.family.entry === "coherent" ? tr("Coherent", "コヒーレント") : tr("Measured", "測定付き");
-      const label = checked ? tr("Family matches reference graph", "回路族は参照グラフと一致") :
+      const label = recorded ? tr("Recorded at build: family matches reference graph", "ビルド時の記録: 回路族は参照グラフと一致") :
         tr("Unproved family · no reference graph", "回路族は未証明 · 参照グラフなし");
-      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (checked ? "ok" : "unknown"))));
+      intro.firstChild.append(box("line meta", span(kind), span(label, "pill " + (recorded ? "" : "unknown"))));
     }
     const notes = data.diagnostics.filter(d => !d.device).map(item => {
       const status = item.severity === "unverified" ? 3 : 1;
@@ -245,6 +259,7 @@
       const score = c.metrics ? box("stats small-stats",
         metric(tr("Worst-path 2Q", "2量子ビットゲート数（最大）"), c.metrics.path_two_qubit_max),
         metric(tr("Depth bound", "深さ上限"), c.metrics.path_depth_bound),
+        c.metrics.pulses === undefined ? null : metric(tr("1Q pulses", "1量子ビットパルス数"), c.metrics.pulses),
         metric(tr("Phase ancillas", "位相補助"), c.ancillas)) : null;
       const plan = details(tr("Placement and reasoning", "配置と選定理由"),
         c.diagnostic ? null : el("p", "", reason(c, search)),
@@ -288,9 +303,14 @@
     next.title = tr("Next candidate", "次の候補");
     next.setAttribute("aria-label", next.title);
     next.disabled = selector.options.length < 2;
+    const skipped = (search.notTried || []).map(row => muted(
+      tr("Not tried (budget): the same plan with one clean spare wire for the phase correction. --budget " +
+           row.budget + " includes it.",
+         "未試行（探索数の上限）: 同じ計画で、位相補正に予備の量子ビットを1個使う候補があります。--budget " +
+           row.budget + " にすると試します。")));
     right.append(box("row", caption, box("picker", selector, next)),
       muted(search.eligible + " / " + search.tried + tr(" eligible · seed ", " 件合格 · シード ") + search.seed),
-      body);
+      ...skipped, body);
     change();
     host.replaceChildren(box("split", left, right));
   }
@@ -573,10 +593,7 @@
       for (const change of opt.rewrites || []) {
         const row = box("line edit", code(change.rule));
         for (const p of change.originals) row.append(link(locate(p.block,p.instruction)));
-        row.append(span(tr(change.reason, change.zero ?
-          "回転角が厳密にゼロの Z 回転を除去しました。" : change.rule === "merge-rz" ?
-          "同じ量子ビットの隣り合う Z 回転の角度を厳密に加算しました。" :
-          "隣り合う逆ゲートの対を相殺しました。")));
+        row.append(span(rewriteReason(change)));
         body.append(row);
       }
       body.append(passHistory(opt.trace));

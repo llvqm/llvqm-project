@@ -19,20 +19,28 @@ structure Proposal where
   alternate : Bool
   hints : Array (List Routing.Hint)
   phaseSpare : Bool := false
+  rules : Nat := Routing.currentRules
 
 def backend (alt : Bool) : Phase.Family → Native.Backend
   | .kingston => Kingston.backend alt
   | .forte => Forte.backend alt
   | .h2 => H2.backend alt
 
+/-- The residuals of the unrouted runs after merging their pulses. A failure
+only loses the suggestion of an optional phase wire. -/
+def mergedResiduals (f : Phase.Family) (c : Flow) : List Angle :=
+  match c.blocks.mapM (Native.draftBlock (backend false f) c.qubits true) with
+  | .ok drafts => Native.residuals drafts
+  | .error _ => []
+
 inductive View where
   | kingston
   | forte (tape : Forte.Tape)
   | h2 (image : H2.Image)
 
-def project (p : Program) : Phase.Family → Result View
+def project (p : Program) (rules : Nat := Routing.currentRules) : Phase.Family → Result View
   | .kingston => do
-    let _ ← Routing.structuredFlow p.flow
+    let _ ← Routing.structuredFlow p.flow rules
     return .kingston
   | .forte => do return .forte (← Forte.terminal p)
   | .h2 => do return .h2 (← H2.pack p)
@@ -58,11 +66,11 @@ def rebuild (p : Checked) (s : Proposal) : Result Output := do
   checkSource p s.bindings
   let q ← p.optimize s.passes
   let r ← Native.compile q s.bindings (backend s.alternate f) s.device s.revision
-    s.placement s.graph s.initialZero s.hints s.phaseSpare
+    s.placement s.graph s.initialZero s.hints s.phaseSpare s.rules
   unless Routing.Transport.check p.flow.qubits r.native.ctx.n s.placement r.expanded.flow
       r.routed.program.flow r.routed.parts do
     throw "failed to match logical and physical routing traces"
-  let v ← project r.native.program f
+  let v ← project r.native.program s.rules f
   return ⟨q,r,v⟩
 
 /-- Audit.lean checks this exported name against the actual composition theorem. -/

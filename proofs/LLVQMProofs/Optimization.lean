@@ -302,7 +302,9 @@ theorem fold_paths (θ : String → ℝ) (ps : List String) (pass : String)
     (ops : List Op) (paths : List (Path n)) :
     code θ ps (Fold.run ps pass ops) paths = code θ ps ops paths := by
   have law : Fold.Laws (standard θ) pass := fun f _ => standard_supports θ f
-  refine Fold.preserves (fun xs x => xs.flatMap (step θ ps x)) ps pass ?_ ?_ ops paths
+  refine Fold.preserves (fun xs x => xs.flatMap (step θ ps x)) ps pass ?_ ?_ (fun _ x y h xs => by
+    simp only [List.flatMap_assoc, cancelled θ ps _ x y h]
+    simp) ops paths
   · intro x ok xs
     have h := fold_acts θ ps (Fold.zero_sound (standard θ) n ps pass law x ok)
     have each (p : Path n) : step θ ps x p = [p] := by
@@ -379,7 +381,14 @@ private theorem fold_action (d : Scalars R) (ps : List String) {x : Op}
 theorem fold_segments (d : Scalars R) (ps : List String) (pass : String)
     (law : Fold.Laws d pass) (ops : List Op) (s : Segments R n) :
     (Fold.run ps pass ops).foldl (segment d ps) s = ops.foldl (segment d ps) s := by
-  refine Fold.preserves (segment d ps) ps pass ?_ ?_ ops s
+  have inverses (h : pass = Fold.nested) : PassLaws d Fold.inverses := by
+    subst h
+    intro name hn f hf
+    apply law f
+    revert hf
+    fin_cases hn <;> cases f <;> decide
+  refine Fold.preserves (segment d ps) ps pass ?_ ?_
+    (fun h => inverse_segment d ps Fold.inverses (inverses h)) ops s
   · intro x h r
     rw [fold_action d ps (Fold.zero_sound d n ps pass law x h), Matrix.one_mul]
   · intro x y z h r
@@ -443,7 +452,7 @@ theorem without_normalization :
     Dynamic.PassLaws d ["x"] ∧ ¬ Dynamic.PassLaws d ["h"] := by
   dsimp only
   constructor
-  · simp [Dynamic.PassLaws, Optimize.Fold.Laws, Optimize.requirements]
+  · simp [Dynamic.PassLaws, Optimize.Fold.Laws, Optimize.requirements, Optimize.Fold.nested]
   · intro bad
     have eq : (2:ℤ)*0*0 = 1 := (show HadamardLaw (0:ℤ) from bad "h" (by simp) .hadamard (by decide)).norm
     norm_num at eq

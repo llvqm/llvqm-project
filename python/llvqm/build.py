@@ -2,17 +2,20 @@
 from pathlib import Path
 import secrets
 
+from . import kingston
 from .artifacts import Artifacts, Verified, compare, recheck
 from .core import Error, FOLD_PASSES, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
-from .metrics import Compilation, metrics
+from .metrics import Compilation, device_metrics, metrics
 from .native import contract, lower, realization, residual_scalar, theorem_for
-from .profiles import DEVICES, profile
-from .search import (CODECS, DEFAULT_BUDGET, check_capacity, diagnostic, evidence,
-                     options, proposals, rank, ranking_order, search)
+from .profiles import DEVICES, UnknownCapability, profile
+from .search import (CODECS, DEFAULT_BUDGET, TRANSFORMATION, check_capacity, diagnostic, evidence, not_tried,
+                     options, proposals, rank, ranking_order, search, transformation_fields)
 
 
-BUILD_SCHEMA = "llvqm.build/2"
+BUILD_SCHEMA = "llvqm.build/3"
 LEGACY_SCHEMA = "llvqm.build/1"
+# The kernel rebuilds a manifest with the rules of the release that wrote it.
+RULES = {LEGACY_SCHEMA: 1, "llvqm.build/2": 2, BUILD_SCHEMA: 3}
 
 
 def devices(targets):
@@ -71,11 +74,18 @@ def _input(source, entry, fmt, paths):
     return src
 
 
-def _optimize(ir, timings, *, folding=True):
+def _omitted(rules, passes):
+    """The default passes that did not exist yet when a manifest was written."""
+    if rules >= 3:
+        return ()
+    return FOLD_PASSES[2:] if any(name in FOLD_PASSES for name in passes) else FOLD_PASSES
+
+
+def _optimize(ir, timings, *, omit=()):
     from .debug import _explain, _origins
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, {})
-    passes = default_passes(ir, folding=folding)
+    passes = default_passes(ir, omit=omit)
     for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _explain(optimized, current, record["pass"], origins)
         records.append(record)
@@ -117,32 +127,37 @@ def _artifact_name(name, global_phase):
     return name + (".projective" if global_phase == "projective" else "") + CODECS[name].suffix
 
 
-def _reconstruct(ir, bindings, data, winner, candidate, global_phase):
-    """Rebuild the selected proposal before publication and again during verification."""
-    plan = winner["plan"]
+def _rebuild(ir, bindings, data, row, global_phase, rules=None):
+    """Lower one accepted proposal again and compare everything recorded about it."""
+    plan = row["plan"]
     optimized, history = trace(ir, plan["passes"])
     prefix = 0
-    if global_phase == "projective" and "residualScalar" not in winner:
-        # Older builds either kept every gate or removed a scalar suffix
-        # after a preparation of X gates and barriers, each expanding 1:1.
-        # This length is only a hint. Lean reconstructs every retained
-        # instruction and independently checks all omitted operations.
-        if winner["equivalence"]["residual"]["zeta8Exponent"] == 0:
-            prefix = len(optimized["blocks"][0]["ops"])
-        else:
-            prefix = sum(op["name"] != "measure" for op in candidate["expanded"]["blocks"][0]["ops"])
+    if global_phase == "projective" and "residualScalar" not in row:
+        # Older builds either kept every gate or removed one scalar suffix of
+        # nine gates per wire. This length is only a hint. Lean reconstructs
+        # every retained instruction and independently checks all omitted ones.
+        prefix = sum(op["name"] != "measure" for op in optimized["blocks"][0]["ops"])
+        if row["equivalence"]["residual"]["zeta8Exponent"]:
+            prefix = max(0, prefix - 9*optimized["qubits"])
     rebuilt = lower(ir, data, bindings, labels=plan["placement"], alternate=plan["alternate"],
                     retain=plan["retain"], reverse=plan["reverse"], passes=plan["passes"],
                     optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False),
-                    lookahead=plan.get("lookahead", False), projective_prefix=prefix)
+                    lookahead=plan.get("lookahead", False), projective_prefix=prefix, rules=rules)
     rebuilt["trace"] = history
+    cost = device_metrics(data["device"], rebuilt["program"]["flow"])
+    if rules in (1, 2):
+        cost.pop("pulses", None)
+    compare(cost, row["metrics"], "$.metrics")
+    for key in ("allocation", "phase", "equivalence", "theorem"):
+        compare(rebuilt[key], row[key], f"$.{key}")
+    compare(int(rebuilt["program"]["ancilla"] is not None), row["ancillas"], "$.ancillas")
+    return rebuilt
+
+
+def _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules=None):
+    """Rebuild the selected proposal before publication and again during verification."""
+    rebuilt = _rebuild(ir, bindings, data, winner, global_phase, rules)
     compare(rebuilt, candidate)
-    compare(metrics(rebuilt["program"]["flow"]), winner["metrics"])
-    compare(rebuilt["allocation"], winner["allocation"])
-    compare(rebuilt["phase"], winner["phase"])
-    compare(rebuilt["equivalence"], winner["equivalence"])
-    compare(int(rebuilt["program"]["ancilla"] is not None), winner["ancillas"])
-    compare(rebuilt["theorem"], winner["theorem"])
     return rebuilt
 
 
@@ -301,6 +316,7 @@ def describe(result):
                          f"{eq['effective']} ({eq['scope']})  "
                          f"max 2Q {best['metrics']['path_two_qubit_max']}  "
                          f"depth ≤ {best['metrics']['path_depth_bound']}  "
+                         + (f"1Q pulses {best['metrics']['pulses']}  " if "pulses" in best["metrics"] else "") +
                          f"phase wires {best['ancillas']}  "
                          f"phase correction {best['phase']['gates']}/{best['metrics']['gates']} gates, "
                          f"{best['phase']['two_qubit']}/{best['metrics']['two_qubit']} 2Q  "
@@ -313,6 +329,9 @@ def describe(result):
             lines.append(f"  {name}  {item['verdict']}")
         for issue in item["diagnostics"]:
             lines.append(f"    {issue['message']}  {issue['suggestion']}")
+        for skipped in item.get("search", {}).get("notTried", ()):
+            lines.append("    Not tried (budget): the same plan with one clean spare wire for the phase correction. "
+                         f"--budget {skipped['budget']} includes it.")
     for issue in result["diagnostics"]:
         if "device" in issue:
             continue
@@ -324,7 +343,7 @@ def describe(result):
     return "\n".join(lines)
 
 
-def _recheck_device(ir, bindings, item, folder, global_phase, *, folding):
+def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules):
     name = item["device"]
     data = profile(name)
     try:
@@ -344,7 +363,7 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, folding):
     legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
     compare(ranking_order(report["objective"], legacy=legacy), report["order"])
     plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
-                           global_phase=global_phase, legacy=legacy, folding=folding,
+                           global_phase=global_phase, legacy=legacy, omit=omit, rules=rules,
                            lookahead=any("lookahead" in r["plan"] for r in trials)))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
@@ -364,26 +383,42 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, folding):
     compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])
     if not ordered or ordered[0]["id"] != report["selected"]:
         raise Error("unverified or inconsistent winner")
+    if rules >= 3:
+        compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase),
+                report["notTried"], "$.notTried")
+    for row in ordered[1:]:
+        # The ranking relies on these costs too. Their files were not kept.
+        try:
+            rebuilt = _rebuild(ir, bindings, data, row, global_phase, rules)
+            compare(transformation_fields(ir, bindings, data, row["plan"], rebuilt),
+                    {k: v for k, v in row["evidence"]["fields"].items() if k in TRANSFORMATION}, "$.evidence")
+        except UnknownCapability as exc:
+            raise UnknownCapability(f"candidate #{row['id']}: {exc}") from exc
+        except Error as exc:
+            raise Error(f"candidate #{row['id']}: {exc}") from exc
     winner = ordered[0]
     plan = winner["plan"]
     candidate = item["transformation"]
-    rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase)
-    codec = CODECS[name]
+    rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules)
+    codec = kingston.codec(rules) if name == "kingston" else CODECS[name]
     path = folder/_artifact_name(name, global_phase)
+    # Changed bytes with an updated receipt contradict the winning candidate,
+    # whether or not the installed tools can read the file.
+    compare(winner["evidence"]["fields"]["artifact"], item["artifact"]["sha256"], "$.artifact.sha256")
     if codec.tools:
         # A changed receipt is a manifest error even if the installed tools differ.
         compare(winner["evidence"]["fields"]["tools"], digest(item["artifact"]["tools"]))
     info = recheck(rebuilt["program"], codec, path, item["artifact"])
     compare(dict(proof="checked", constraints="checked", **info["checks"]), winner["checks"])
     compare(evidence(ir, bindings, data, plan, rebuilt, Verified(path, **info), global_phase), winner["evidence"])
-    return path.name
 
 
 def recheck_build(result, directory=None):
     """Reconstruct selected candidates and inspect their original bytes without writing."""
     try:
-        if result["schema"] not in (BUILD_SCHEMA, LEGACY_SCHEMA):
+        if result["schema"] not in RULES:
             raise Error("invalid build schema")
+        rules = RULES[result["schema"]]
         if result["schema"] == LEGACY_SCHEMA and "globalPhase" not in result:
             raise Error("llvqm.build/1 lacks phase evidence. For a v0.1.0 manifest, "
                         "use the v0.1.0 verify-build command with the original artifacts. "
@@ -393,8 +428,8 @@ def recheck_build(result, directory=None):
         ir = kernel(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
         family_info(result["input"])
-        folding = any(p in FOLD_PASSES for p in result["optimization"]["passes"])
-        optimization, _ = _optimize(ir, None, folding=folding)
+        omit = _omitted(rules, result["optimization"]["passes"])
+        optimization, _ = _optimize(ir, None, omit=omit)
         # llvqm.build/1 predates explanatory source ranges. Keep all original
         # replay fields mandatory, and recheck the new ranges whenever present.
         if "rewrites" not in result["optimization"]:
@@ -404,7 +439,7 @@ def recheck_build(result, directory=None):
         if set(names) != set(result["devices"]):
             raise Error("incomplete device set")
         location = directory if directory is not None else result["directory"]
-        files, states = [], []
+        files, states, unverified = [], [], None
         for name in names:
             item = result["devices"][name]
             if item["device"] != name or (item["status"] == 0) != ("artifact" in item):
@@ -412,13 +447,20 @@ def recheck_build(result, directory=None):
             if not item["status"]:
                 if not location:
                     raise Error("missing artifact directory")
-                files.append(_recheck_device(ir, result["bindings"], item, Path(location), global_phase,
-                                             folding=folding))
+                files.append(_artifact_name(name, global_phase))
+                try:
+                    _recheck_device(ir, result["bindings"], item, Path(location), global_phase,
+                                    omit=omit, rules=rules)
+                except UnknownCapability as exc:
+                    # A definite failure of another device takes precedence.
+                    unverified = unverified or exc
             states.append(item["status"])
         states.extend(3 if issue["severity"] == "unverified" else 1 for issue in result["diagnostics"])
         compare(files, result["files"])
         compare(aggregate(states), result["status"])
         compare({0: "checked", 1: "failed", 3: "unverified"}[result["status"]], result["verdict"])
+        if unverified:
+            raise unverified
         return dict(status=result["status"], files=files, rechecked=len(files))
     except (LookupError, TypeError, AttributeError) as exc:
         raise Error(f"incomplete build evidence: {exc}") from exc

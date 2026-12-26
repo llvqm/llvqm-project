@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 from llvqm import __version__, load, run, export, trace, replay
-from llvqm.core import EXPORT_PHASE_HINT, PASSES, input_format, run_samples, run_shots
+from llvqm.core import EXPORT_PHASE_HINT, PASSES, input_format, kernel, run_samples, run_shots
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -73,17 +73,31 @@ def qjit_command(argv):
     draws = p.add_mutually_exclusive_group()
     draws.add_argument("--samples", type=_path_samples)
     draws.add_argument("--seed", type=_natural)
+    p.add_argument("--shots", type=int, help="run each instance several times in one batch")
+    p.add_argument("--counts", action="store_true", help="group the shots by decoded value")
     a = p.parse_args(argv)
+    if a.counts and a.shots is None:
+        p.error("--counts requires --shots")
+    if a.shots is not None and a.shots < 1:
+        p.error("--shots must be positive")
+    if a.shots is not None and a.samples is not None:
+        p.error("--samples requires a single shot, use --seed with --shots instead")
     status = 0
     with FamilySession(a.input, paths=a.include, max_qubits=a.max_qubits) as session:
-        for line in a.request if a.request is not None else sys.stdin:
+        # Decode each line on its own. An invalid byte belongs to one request.
+        for line in a.request if a.request is not None else sys.stdin.buffer:
             try:
-                request = strict_json(line.encode())
-                record = session.run(request, samples=a.samples, seed=a.seed)
-            except (ValueError, LookupError) as exc:
+                request = strict_json(line.encode() if isinstance(line, str) else line)
+                record = session.run(request, samples=a.samples, seed=a.seed, shots=a.shots)
+                if a.counts:
+                    values = Counter(json.dumps(s["decoded"], sort_keys=True) for s in record.pop("shots"))
+                    record["counts"] = [dict(decoded=json.loads(key), count=n, fraction=n/a.shots)
+                                        for key, n in sorted(values.items())]
+                text = json.dumps(record, allow_nan=False)
+            except (ValueError, LookupError, RecursionError) as exc:
                 status = 1
-                record = {"error": str(exc)}
-            print(json.dumps(record, allow_nan=False), flush=True)
+                text = json.dumps({"error": str(exc)})
+            print(text, flush=True)
     return status
 
 
@@ -418,6 +432,18 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             p.error("--shots must be positive")
         if a.shots > 1 and a.samples is not None:
             p.error("--samples requires a single shot, use --seed with --shots instead")
+    if a.command in ("compile", "opt", "replay", "export"):
+        suffix = Path(a.output or "").suffix[1:].lower()
+        fmt = a.dst or suffix or ("llcir" if source == "llc" else "llqir")
+        if source == "llc" and fmt not in ("llcir", "llqir", "json", "ir"):
+            p.error("compile .llc to .llcir or compatible LLQIR only")
+        if suffix == "llcir" and fmt != "llcir":
+            p.error("an .llcir output requires LLCIR 1 validation")
+        if fmt == "cudaq" and a.dst is None:
+            p.error("select CUDA-Q explicitly with export --to cudaq")
+        if fmt not in (*FORMATS, "llcir", "cudaq"):
+            p.error(f"unknown output format {fmt!r} (from {a.output}), use --to or one of "
+                    + ", ".join("." + name for name in FORMATS))
     if a.command == "check-isa" or (a.command == "verify" and (a.isa or a.target)):
         from llvqm.physical import check_input
         isa = json.loads(a.isa.read_text()) if a.isa else a.target
@@ -464,20 +490,15 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
         from llvqm.qir import slots
         data = (json.dumps(dict(metrics(ir), result_slots=slots(ir)), indent=2) + "\n").encode()
     else:
+        if a.command in ("opt", "replay") and a.bind:
+            # Folding can remove the gate that would reject a bound angle.
+            kernel(ir, "bind", bindings=a.bind)
         if a.command == "opt":
             ir, history = trace(ir, a.passes)
             if a.trace:
                 a.trace.write_text(json.dumps(history, indent=2) + "\n")
         if a.command == "replay":
             ir = replay(ir, json.loads(a.trace.read_text()))
-        suffix = Path(a.output).suffix[1:] if a.output else None
-        fmt = a.dst or suffix or ("llcir" if source == "llc" else "llqir")
-        if source == "llc" and fmt not in ("llcir", "llqir", "json", "ir"):
-            p.error("compile .llc to .llcir or compatible LLQIR only")
-        if suffix == "llcir" and fmt != "llcir":
-            p.error("an .llcir output requires LLCIR 1 validation")
-        if fmt == "cudaq" and a.dst is None:
-            raise ValueError("select CUDA-Q explicitly with export --to cudaq")
         data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
                       global_phase=getattr(a, "global_phase", "exact"))
     if a.output and a.output != "-":

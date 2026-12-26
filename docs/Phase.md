@@ -37,7 +37,8 @@ never enters logical result registers.
 The baseline reserves a wire only when at least one segment fails the
 determinant test. If every segment passes and at least one phase debt is
 nonzero, the search can also propose a free, initially zero wire to
-reduce cost. The kernel checks the routed debts, physical address and
+reduce cost. When only the [joined pulses](Native.md#joined-pulses) leave a phase
+debt, every plan after the baseline may use such a wire. The kernel checks the routed debts, physical address and
 pulse restoration for that proposal. `allocation.reason` distinguishes
 the mandatory and optional cases. A zero debt throughout the program
 leaves the wire free.
@@ -77,7 +78,8 @@ adding one can make a costly data-only correction possible. For example,
 a single `p(pi/4)` on four data wires needs 505 extra gates in the primary
 Kingston template, including 70 CZ operations. Eight consecutive
 `cp(pi/4)` operations on the same pair of five data wires share one
-correction and use only the 16 entanglers of the decompositions.
+correction. On Kingston and H2 they use only the 16 entanglers of the
+decompositions, and on Forte the joined interactions leave two.
 
 For example, apply H to five qubits, then one `cp(pi/4)` on wires 0
 and 1, then measure all five. With `--budget 2` and the default
@@ -87,7 +89,7 @@ passes and decomposition. The offline profiles give the following counts.
 | Target | Two-qubit gates on data alone | Two-qubit gates with one spare | Selected wire |
 | --- | ---: | ---: | ---: |
 | Kingston | 186 | 2 | 5 |
-| Forte | 54 | 2 | 5 |
+| Forte | 53 | 1 | 5 |
 | H2 | 54 | 2 | 5 |
 
 Both proposals preserve exact phase. The [ranking](Metrics.md#verified-search)
@@ -176,16 +178,16 @@ Changing the metadata cannot restore the phase.
 
 [The measured example](../examples/phase-cost.llq) uses H on wire 0,
 controlled SWAP on 0, 1, 2 and measurement of wire 0. Wire 3 stays idle.
-These v0.1.1 baseline counts use `--budget 1`, seed 0, the identity
+These baseline counts use `--budget 1`, seed 0, the identity
 placement and the pinned offline profiles. Both modes passed
 `verify-build` on all three devices. Counts include the correction.
 
 | Profile | Mode | All gates | Two-qubit gates | Correction gates | Two-qubit corrections | Residual angle |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Kingston | exact | 661 | 90 | 505 | 70 | 0 |
-| Kingston | projective | 156 | 20 | 0 | 0 | π/8 |
-| Forte | exact | 323 | 30 | 231 | 22 | 0 |
-| Forte | projective | 92 | 8 | 0 | 0 | −15π/8 |
+| Kingston | exact | 592 | 88 | 505 | 70 | 0 |
+| Kingston | projective | 87 | 18 | 0 | 0 | 3π/8 |
+| Forte | exact | 255 | 28 | 231 | 22 | 0 |
+| Forte | projective | 24 | 6 | 0 | 0 | 5π/8 |
 | H2 | exact | 18 | 8 | 0 | 0 | 0 |
 | H2 | projective | 18 | 8 | 0 | 0 | 0 |
 

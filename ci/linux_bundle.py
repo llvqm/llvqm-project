@@ -46,7 +46,7 @@ def require(ok, reason):
 
 def index(source, version=package.VERSION):
     """Read the manifest of a source archive checked against a trusted reference."""
-    with tarfile.open(source, "r:gz") as tar:
+    with package.reading(source, package.MAX_SOURCE) as tar:
         member = tar.getmember(f"llvqm-{version}/{package.MANIFEST}")
         require(member.isfile() and 0 < member.size <= MAX_MANIFEST, "invalid source inventory size")
         raw = tar.extractfile(member).read()
@@ -94,11 +94,9 @@ def inspect(archive, source, commit, *, version=package.VERSION):
         expected.add(MANIFEST)
     files = {}
     record = None
-    total = 0
-    with tarfile.open(archive, "r:gz") as tar:
+    with package.reading(archive, MAX_TOTAL) as tar:
         for member in tar:
-            total += member.size
-            require(0 <= member.size <= MAX_MEMBER and total <= MAX_TOTAL, "Linux bundle size limit exceeded")
+            require(0 <= member.size <= MAX_MEMBER, "Linux bundle size limit exceeded")
             name = member.name.removeprefix(root + "/")
             if historical and member.isdir() and (member.name == root or (
                     member.name == root + "/" + name and any(p.startswith(name + "/") for p in expected))):

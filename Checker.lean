@@ -26,15 +26,18 @@ private structure Request where
   graph : Option Routing.Graph := none
   alternate : Option Bool := none
   hints : Option (Array (List Routing.Hint)) := none
+  rules : Option Nat := none
   deriving FromJson
 
 private def check (input : String) : LLVQM.Result String := do
   let r : Request ← readRequest input
   let p ← r.flow.validate
+  let rules := r.rules.getD Routing.currentRules
+  unless 1 ≤ rules && rules ≤ Routing.currentRules do throw "unknown version of the build rules"
   match r.action with
   | "check" => return p.render
   | "checkClassical" => return (← LLC.checkIR p).render
-  | "structure" => return (toJson (← Routing.structured p)).compress
+  | "structure" => return (toJson (← Routing.structured p rules)).compress
   | "native" | "pipeline" | "projectivePipeline" =>
     let some placement := r.placement | throw "missing placement"
     let some graph := r.graph | throw "missing routing graph"
@@ -42,7 +45,7 @@ private def check (input : String) : LLVQM.Result String := do
     let some device := r.device | throw "missing device"
     let some revision := r.revision | throw "missing revision"
     let s : Target.Check.Proposal := {
-      placement, graph, hints, device, revision
+      placement, graph, hints, device, revision, rules
       phaseSpare := r.phaseSpare.getD false
       bindings := r.bindings
       passes := if r.action == "native" then [] else r.passes.getD p.defaultPasses

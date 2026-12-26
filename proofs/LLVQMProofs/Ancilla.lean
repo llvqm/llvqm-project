@@ -28,16 +28,19 @@ def product (θ : String → ℝ) : List Pulse → Mat ℂ
   | [] => 1
   | u :: us => product θ us * pulseMatrix θ u
 
-theorem zero_column (device : Family) (θ : String → ℝ) (a : Angle) (b : Bool) :
-    product θ (pulses device a) b false =
+theorem zero_column (device : Family) (θ : String → ℝ) (a : Angle) (b : Bool)
+    (explicit : Bool := false) :
+    product θ (pulses device a explicit) b false =
       if b then 0 else cis (angleValue θ (IR.normalize a)) := by
   have z : angleValue θ (IR.normalize zero) = 0 := by
     simp [zero, Angle.closed, normalize_eval]
-  by_cases h : a = zero
-  · subst a
+  by_cases h : a = zero ∧ explicit = false
+  · obtain ⟨rfl, rfl⟩ := h
     cases b <;> simp [pulses, product, z, cis]
+  unfold pulses
+  rw [ite_eq_right h]
   cases device <;> cases b <;>
-    simp [pulses, h, product, pulseMatrix, z, gpi, twoByTwo, normalize_scaleAngle,
+    simp [product, pulseMatrix, z, gpi, twoByTwo, normalize_scaleAngle,
       Quantum.Gates.rz, Quantum.Gates.phases, Matrix.mul_apply, Matrix.diagonal_apply,
       Rat.smul_def, cis]
 
@@ -55,8 +58,9 @@ def paired (a : Matrix α α ℂ) (b : Mat ℂ) : Matrix (α × Bool) (α × Boo
 
 /-- The equality VJ = JU, on every column, fixes both the global phase
 and the state of the extra wire after the correction. -/
-theorem correct (device : Family) (θ : String → ℝ) (a : Angle) (U : Matrix α α ℂ) :
-    paired U (product θ (pulses device a)) * J α =
+theorem correct (device : Family) (θ : String → ℝ) (a : Angle) (U : Matrix α α ℂ)
+    (explicit : Bool := false) :
+    paired U (product θ (pulses device a explicit)) * J α =
       J α * (cis (angleValue θ (IR.normalize a)) • U) := by
   ext ⟨i,b⟩ j
   cases b <;> simp [paired, J, Matrix.mul_apply, zero_column, mul_comm]
@@ -280,10 +284,10 @@ theorem read_emit {q : ℕ} {p : Pulse} {op : LLVQM.Op}
     · contradiction
 
 theorem read_correction {device : Family} {a : Angle} {q : ℕ} {ops : List LLVQM.Op}
-    (ok : correction device q a = .ok ops) :
-    ops.mapM (readPulse q) = .ok (pulses device a) := by
+    {explicit : Bool} (ok : correction device q a explicit = .ok ops) :
+    ops.mapM (readPulse q) = .ok (pulses device a explicit) := by
   unfold correction at ok
-  generalize pulses device a = ps at *
+  generalize pulses device a explicit = ps at *
   induction ps generalizing ops with
   | nil => cases ok; rfl
   | cons p ps ih =>

@@ -72,7 +72,8 @@ class Phase(unittest.TestCase):
         from llvqm.native import lower
         cp = op("cp", 0, 1, angles=["pi/4"])
         ops = [op("h", q) for q in range(5)] + [cp]*8
-        for device in ("kingston", "forte", "h2"):
+        # Forte joins the interactions on one pair, up to its largest angle.
+        for device, count in (("kingston", 16), ("forte", 2), ("h2", 16)):
             with self.subTest(device=device):
                 base = plan(*ops, device=device, n=5, capacity=6)
                 self.assertEqual(len(base["residuals"]), 1)
@@ -80,7 +81,7 @@ class Phase(unittest.TestCase):
                 result = lower(flow(5, [block(ops)], 0), device)
                 actual = result["program"]["flow"]["blocks"][0]["ops"]
                 self.assertFalse(any(u["name"] == "barrier" for u in actual))
-                self.assertEqual(sum(len(u["wires"]) == 2 for u in actual), 16)
+                self.assertEqual(sum(len(u["wires"]) == 2 for u in actual), count)
                 self.assertEqual(result["phase"]["runs"], 1)
                 self.assertEqual(result["phase"]["two_qubit"], 0)
         # Authored fences still split the run, even on the same two wires.

@@ -21,12 +21,12 @@ theorem rebuilt (ok : rebuild p s keep = .ok o) :
       OpenQASM.kingston r.reduced s.bindings false = .ok o.result.candidate.expanded ∧
       Routing.route o.result.candidate.expanded s.device s.revision s.placement s.graph s.hints =
         .ok o.result.candidate.routed ∧
-      lower (Check.backend s.alternate f) s.graph o.result.candidate.routed.program =
+      lower (Check.backend s.alternate f) s.graph o.result.candidate.routed.program s.rules =
         .ok o.result.candidate.native ∧
       Routing.Transport.check p.flow.qubits o.result.candidate.native.ctx.n s.placement
         o.result.candidate.expanded.flow o.result.candidate.routed.program.flow
         o.result.candidate.routed.parts ∧
-      Check.project o.result.candidate.native.program f = .ok o.result.view := by
+      Check.project o.result.candidate.native.program s.rules f = .ok o.result.view := by
   unfold rebuild at ok
   obtain ⟨f,hf,h⟩ := Exact.bind_ok ok
   obtain ⟨⟨⟩,source,h⟩ := Exact.bind_ok h
@@ -73,8 +73,8 @@ theorem h2_matrix (g : Flow) (xs : H2.Addresses) :
   | none => rfl
   | some b => simp [H2.region,pulses,kept]
 
-theorem view_sound {r : Check.Output} {f : Phase.Family}
-    (ok : Check.project r.candidate.native.program f = .ok r.view)
+theorem view_sound {r : Check.Output} {rules : ℕ} {f : Phase.Family}
+    (ok : Check.project r.candidate.native.program rules f = .ok r.view)
     (aux : r.candidate.native.program.ancilla = none) :
     r.program.placement = r.candidate.native.program.placement ∧
     r.program.ancilla = none ∧
@@ -82,7 +82,7 @@ theorem view_sound {r : Check.Output} {f : Phase.Family}
     ∀ (fuel i : ℕ) (path : Path n), Check.executeProgram r fuel i path =
       Native.readWalk f r.candidate.native.program.flow fuel i path := by
   rcases r with ⟨q,c,v⟩
-  change Check.project c.native.program f = .ok v at ok
+  change Check.project c.native.program rules f = .ok v at ok
   change c.native.program.ancilla = none at aux
   cases f with
   | kingston =>
@@ -99,7 +99,7 @@ theorem view_sound {r : Check.Output} {f : Phase.Family}
   | h2 =>
     obtain ⟨im,h,e⟩ := Exact.bind_ok ok
     cases e
-    have pub := Check.project_sound (p:=c.native.program) (v:=.h2 im) (f:=.h2)
+    have pub := Check.project_sound (p:=c.native.program) (rules:=rules) (v:=.h2 im) (f:=.h2)
       (by simp only [Check.project,h]; rfl)
     simp only [Check.Published] at pub
     have none : im.program.ancilla = none := by rw [pub.1]; exact aux
@@ -207,7 +207,8 @@ theorem rebuild_sound (ok : rebuild p s keep = .ok o) :
     rw [family] at exec
     dsimp only
     rw [run,exec,← paths]
-    have matched := Routing.Transport.walk_lift start tr Exact.θ fuel i path
+    have matched := Routing.Transport.walk_lift (entry := fun _ => entry)
+      (fun j => by rw [single_start tr size j]; exact start) tr Exact.θ fuel i path
     exact ⟨matched, matched_readout matched⟩
 
 end LLVQM.Target.Projective

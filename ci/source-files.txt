@@ -35,6 +35,7 @@ LLVQM/Target/Forte.lean
 LLVQM/Target/ForteFile.lean
 LLVQM/Target/H2.lean
 LLVQM/Target/Kingston.lean
+LLVQM/Target/Merge.lean
 LLVQM/Target/Model.lean
 LLVQM/Target/Native.lean
 LLVQM/Target/Parity.lean
@@ -133,6 +134,7 @@ proofs/LLVQMProofs/Kingston/Wire.lean
 proofs/LLVQMProofs/Lawvere.lean
 proofs/LLVQMProofs/Map.lean
 proofs/LLVQMProofs/MathImports.lean
+proofs/LLVQMProofs/Merge.lean
 proofs/LLVQMProofs/Native.lean
 proofs/LLVQMProofs/Naturality.lean
 proofs/LLVQMProofs/Optimization.lean
@@ -218,6 +220,12 @@ tests/fixtures/targets/h2.ll
 tests/fixtures/targets/kingston.qasm
 tests/fixtures/v0.1.0/forte.json
 tests/fixtures/v0.1.0/manifest.json
+tests/fixtures/v0.1.1/retest/kingston.qasm
+tests/fixtures/v0.1.1/retest/manifest.json
+tests/fixtures/v0.1.1/zero-debt/forte.json
+tests/fixtures/v0.1.1/zero-debt/manifest.json
+tests/fixtures/v0.1.2/empty-if/kingston.qasm
+tests/fixtures/v0.1.2/empty-if/manifest.json
 tests/report_browser.cjs
 tests/test_artifacts.py
 tests/test_audit.py
