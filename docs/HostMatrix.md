@@ -170,9 +170,17 @@ python3 ci/check_hosts.py check records/*-to-*.json --output summary.json
   two measurement draws, then repeats it with ten one-step resumptions.
   The five final traces must agree.
 
-[The four GCC tasks](GCC.md) use a separate workload. [Issue 213](https://github.com/llvqm/llvqm-project/issues/213)
-tracks signing and notarization. [Issue 209](https://github.com/llvqm/llvqm-project/issues/209)
-tracks v0.1.4 distribution tests for three packages in four environments.
+## Distribution scope
+
+The v0.1.3 release candidates are the source archive and the supplementary
+Linux x86_64 bundle. The Mac rows above test building, linking and running
+standalone programs. They do not qualify a macOS installer.
+
+The Apple Developer ID signing and notarization work in
+[issue 213](https://github.com/llvqm/llvqm-project/issues/213) is deferred
+to v0.1.4. [Issue 209](https://github.com/llvqm/llvqm-project/issues/209)
+tracks the v0.1.4 distribution tests for three packages in four environments.
 Apple Silicon and Intel Mac each run their native package. Linux x86_64
 and WSL2 on Windows x86_64 must use the *same* Linux archive and SHA-256.
 The standalone programs transferred here are test inputs for issue 166.
+[The four GCC tasks](GCC.md) use a separate workload.

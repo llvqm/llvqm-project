@@ -351,15 +351,19 @@ The integration tests compare the entire list and all digests, match the theorem
 
 ## Verify an extracted candidate
 
-From the source checkout, first install the [toolchain](../README.md#compile-for-three-devices) and set `LLVM_BIN`. The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. For automatic GitHub archives, [the export list](../ci/source-files.txt) provides the same set of paths without Git metadata. The packaging test checks that the list matches the tracked sources. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
+From the source checkout, install the [toolchain](../README.md#compile-for-three-devices)
+and the [native test dependencies](../README.md#verify-and-package-the-project).
+Set `LLVM_BIN` and, on macOS, `LLVQM_GCC`.
+
+The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. For automatic GitHub archives, [the export list](../ci/source-files.txt) provides the same set of paths without Git metadata. The packaging test checks that the list matches the tracked sources. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
 
 ```sh
 python3.12 ci/package.py
-archive="$PWD/dist/llvqm-0.1.2.tar.gz"
+archive="$PWD/dist/llvqm-0.1.3.tar.gz"
 python3.12 ci/package.py --check "$archive"
 dest="$(mktemp -d)"
 tar -xzf "$archive" -C "$dest"
-cd "$dest/llvqm-0.1.2"
+cd "$dest/llvqm-0.1.3"
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt \
   -r python/requirements-h2.txt -r python/requirements-metrics.txt
@@ -378,11 +382,11 @@ On x86_64 Ubuntu 24.04 install the [build dependencies](../README.md#compile-for
 and GNU binutils. From a clean checkout with a matching source archive, run
 
 ```sh
-archive="$PWD/dist/llvqm-0.1.2.tar.gz"
+archive="$PWD/dist/llvqm-0.1.3.tar.gz"
 commit="$(git rev-parse HEAD)"
 out="$(mktemp -d)"
 .venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --output "$out" --adapters
-.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.2-linux-x86_64.tar.gz"
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.3-linux-x86_64.tar.gz"
 ```
 
 The [recipe](../ci/linux_bundle.py) compares the source with the checkout,
