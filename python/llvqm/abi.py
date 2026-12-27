@@ -56,16 +56,19 @@ def _toolchain(prefix, *, cache_write=True):
 
     files = {"bin/lean": prefix/"bin/lean"}
     for base, _, names in os.walk(prefix/"lib/lean", onerror=fail):
+        # Compute the relative directory once. Constructing two Path objects
+        # and walking their parents for every Lean artifact dominates a warm
+        # inventory scan. Keep the same portable names and per-file checks.
+        directory = os.path.relpath(base, prefix).replace(os.sep, "/") + "/"
         for name in names:
             if name.endswith(_LEAN_SUFFIXES):
-                path = Path(base)/name
-                files[path.relative_to(prefix).as_posix()] = path
+                files[directory + name] = os.path.join(base, name)
     if "lib/lean/Init.olean" not in files:
         raise Error(f"incomplete Lean installation at {prefix}")
     # Stat identity only invalidates the cache. It never enters an ABI digest.
     stamp = hashlib.sha256()
     for name, path in sorted(files.items()):
-        s = path.stat()
+        s = os.stat(path)
         stamp.update(repr((name, s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)).encode())
     key = stamp.hexdigest()
     cache = BUILD/"llvqm-lean-inventory-v1.json"

@@ -5,7 +5,7 @@ import os
 import struct
 
 from . import host_aot
-from .core import Error, invoke
+from .core import Error, invoke, invoke_parallel
 from .driver import report
 
 
@@ -124,29 +124,29 @@ def link_control(work, names, code, compiler, libraries, flags, env, *, target, 
     """Compile the selected Lean units only. Static SDK archives stay native."""
     try:
         modules = [work/f"unit{i}.bc" for i in range(len(names))]
-        commands = _control_commands(work, target, compiler, names, modules, libraries, flags)
-        for command, src in zip(commands, [*code, b""], strict=True):
-            invoke(command, src.decode("utf-8"), env)
+        *compile_commands, link = _control_commands(work, target, compiler, names, modules, libraries, flags)
+        invoke_parallel(((cmd, src.decode("utf-8"))
+                         for cmd, src in zip(compile_commands, code, strict=True)), env)
+        invoke(link, env=env)
         _record(work, target, names, modules, keep)
     except (Error, OSError, UnicodeError) as exc:
         raise failure(exc, target) from exc
 
 
-def _preview_units(inputs, entry):
-    """Use direct indexes only. Source elaboration and archive loading are deferred."""
+def preview_units(inputs, entry):
+    """Return [] for portable entries, None when direct indexes are insufficient."""
     from .objects import _indexed_object
     if len(inputs) == 1 and inputs[0].suffix in (".llcir", ".llqir"):
         return []
-    unknown = ["<selected user units, if any>"]
     indices = {}
     for path in inputs:
         if path.suffix != ".oq" or not path.is_file() or not (obj := _indexed_object(path)):
-            return unknown
+            return None
         indices[tuple(obj.index["module"])] = obj.index
     if entry is None:
         targets = [e["target"] for idx in indices.values() for e in idx["entries"] if e.get("target")]
         if len(targets) != 1:
-            return unknown
+            return None
         entry, = targets
     controls = {c["name"]: (key, c) for key, idx in indices.items() for c in idx["controls"]}
     todo, seen, units = [entry.strip().split()[0]], set(), {}
@@ -156,7 +156,7 @@ def _preview_units(inputs, entry):
         if name in seen:
             continue
         if name not in controls:
-            return unknown
+            return None
         seen.add(name)
         key, control = controls[name]
         hosts |= bool(control["hosts"])
@@ -174,13 +174,13 @@ def _preview_units(inputs, entry):
             continue
         imports = indices[key]["abi"].get("imports")
         if not isinstance(imports, list):
-            return unknown
+            return None
         for row in imports:
             if not isinstance(row, dict) or row.get("kind") != "oq":
                 continue
             module = row.get("module")
             if not isinstance(module, list) or not all(isinstance(x, str) for x in module):
-                return unknown
+                return None
             inventory[tuple(module)] = None
         for dep in map(tuple, indices[key]["imports"]):
             if dep not in units and dep in inventory:
@@ -190,8 +190,10 @@ def _preview_units(inputs, entry):
     return [".".join(key) for key in units]
 
 
-def preview_control(work, target, inputs, entry=None):
-    names = [*_preview_units(inputs, entry), host_aot.RUNNER]
+def preview_control(work, target, units):
+    if units is None:
+        units = ["<selected user units, if any>"]
+    names = [*units, host_aot.RUNNER]
     cc = ["leanc"]
     flags = ["-Wl,-fatal_warnings"] if target.os == "macos" else []
     libraries = [host_aot.ARCHIVE.name]

@@ -40,6 +40,8 @@ class Distribution(unittest.TestCase):
         for suffix in (".olean", ".ilean"):
             self.assertIn(".lake/build/lib/lean/LLVQM/Control/Device" + suffix, modules)
         self.assertIn(linux.CONTROL_ARCHIVE, modules)
+        self.assertIn(linux.PORTABLE_DRIVER, modules)
+        self.assertNotIn(linux.PORTABLE_DRIVER, linux.payload_paths(sources - {"LLVQM/Control/PortableMain.lean"})[1])
         self.assertNotIn(linux.CONTROL_ARCHIVE, linux.payload_paths(sources - {"python/llvqm/standalone.py"})[1])
 
     def test_round_trip(self):

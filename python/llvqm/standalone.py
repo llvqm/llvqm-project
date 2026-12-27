@@ -3,8 +3,11 @@ import json
 
 from . import executable, host_aot, macos
 from .control import _compact
-from .core import DRIVER, Error, LocalLimit, ToolUnavailable, _lean_env, invoke
+from .core import BUILD, DRIVER, Error, LocalLimit, ToolUnavailable, _lean_env, invoke
 from .driver import report
+
+PORTABLE = BUILD / "ir/LLVQM/Control/PortableMain.c"
+_OCTAL = tuple(f"\\{n:03o}" for n in range(256))
 
 
 def _name(parts):
@@ -62,7 +65,35 @@ def _argument(value):
     raise Error("invalid argument in checked control selection")
 
 
-def _driver(program, info, ir, limit, bindings, work):
+def _c_string(text):
+    # Only fixed-width octal escapes reach the C lexer. In particular a Lean
+    # name cannot end a literal, introduce a trigraph or extend an escape.
+    data = text.encode("utf-8")
+    return "\n".join('"' + "".join(_OCTAL[b] for b in data[i:i+128]) + '"'
+                     for i in range(0, len(data), 128))
+
+
+def _portable_driver(ir, bindings, limit):
+    """Keep the SDK driver and data together, including for full host LTO."""
+    report("qlink", "embed", PORTABLE)
+    data = f"""
+lean_object* llvqm_control_data(uint32_t field) {{
+    static const char program[] =
+{_c_string(ir)};
+    static const char config[] =
+{_c_string(_compact([bindings, limit]))};
+    return field == 0 ? lean_mk_string_from_bytes(program, sizeof program - 1)
+                      : lean_mk_string_from_bytes(config, sizeof config - 1);
+}}
+"""
+    return PORTABLE.read_bytes() + data.encode("ascii")
+
+
+def _main(header, call):
+    return header + "def main (args : List String) : IO UInt32 :=\n  LLVQM.Control.Standalone." + call + "\n"
+
+
+def _driver(program, info, ir, limit, bindings, work, *, save):
     """Reference the closed Fn constants, preserving private callbacks and instances."""
     code = work/"main.c"
     command = ["lean", "--stdin", "-DElab.async=false", "-c", code]
@@ -80,13 +111,20 @@ def _driver(program, info, ir, limit, bindings, work):
         call = f"run ({lower}) args {limit} {_literal(edits)} (some {executable.static_size(ir)})"
         if "prelude" in info:
             call += " " + _literal(_compact(info["prelude"]))
+        body = _main(header, call)
         env = program.env
     else:
+        data = _compact(ir)
+        template = PORTABLE.is_file()
+        body = None
+        if save or not template:
+            # Equivalent Lean source for inspection and older SDKs.
+            pairs = ", ".join(f"({_literal(k)}, {_literal(v)})" for k, v in bindings)
+            body = _main(header, f"runData {_literal(data)} [{pairs}] {limit} args")
+        if template:
+            return body, [(host_aot.RUNNER, _portable_driver(data, bindings, limit))]
         units = []
-        pairs = ", ".join(f"({_literal(k)}, {_literal(v)})" for k, v in bindings)
-        call = f"runData {_literal(_compact(ir))} [{pairs}] {limit} args"
         env = _lean_env([])
-    body = header + "def main (args : List String) : IO UInt32 :=\n  LLVQM.Control.Standalone." + call + "\n"
     invoke(command, body, env)
     units.append((host_aot.RUNNER, code.read_bytes()))
     return body, units
@@ -117,7 +155,7 @@ def build(work, program, info, ir, limit, bindings, target, index, files, *, hos
             raise ToolUnavailable(f"missing target Lean SDK for {target.cpu}. Pass --lean-sdk DIR.")
         else:
             tools = host_aot.native_tools(host_aot.ARCHIVE, target.minimum)
-        body, units = _driver(program, info, ir, limit, bindings, work)
+        body, units = _driver(program, info, ir, limit, bindings, work, save=files is not None)
         code = [c for _, c in units]
         code[-1] += executable.declaration(index).encode()
         if files is not None:

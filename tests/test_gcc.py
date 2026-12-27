@@ -94,6 +94,7 @@ class Native(unittest.TestCase):
             self.assertEqual(attempt.returncode, 0, attempt.stderr)
             check = subprocess.run([*runner, "--check", path], capture_output=True, text=True)
             self.assertEqual((check.returncode, check.stdout), (0, attempt.stdout), check.stderr)
+            self.assertIn("Link median ms", check.stdout)
             saved = json.loads(path.read_bytes())
         for tool, tasks in saved["results"].items():
             for name, assessment in tasks.items():
@@ -104,6 +105,9 @@ class Native(unittest.TestCase):
                 self.assertTrue(grade["internal"])
         for row in saved["records"]:
             tool, task = row["tool"], row["task"]
+            link, = (step for step in row["steps"] if step["action"] == "link")
+            measurement, = (line for line in check.stdout.splitlines() if line.startswith(f"| {task} | {tool} |"))
+            self.assertEqual(measurement.split("|")[7].strip(), f"{link['elapsed_ns']/1e6:.3f}")
             if task == "initial":
                 initial = row["after"]
                 row["steps"][-1]["stdout"] = "0\n"

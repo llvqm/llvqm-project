@@ -427,15 +427,19 @@ def summary(report):
     results = score(report)
     if results != report["results"]:
         raise ValueError("saved scores differ from the recorded commands and artifacts")
-    print("| Task | Driver | Passed | Failed | Missing | Median ms | Commands | Edits |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| Task | Driver | Passed | Failed | Missing | Median ms | Link median ms | Commands | Edits |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     status = 0
     for task in TASKS:
         for tool in TOOLS:
             r = results[tool][task]
             ms = "-" if r["median_ns"] is None else f"{r['median_ns']/1e6:.3f}"
+            rows = (row for row in report["records"] if row["tool"] == tool and row["task"] == task)
+            links = [s["elapsed_ns"] for row, grade in zip(rows, r["grades"], strict=True)
+                     if grade["status"] == "passed" for s in row["steps"] if s["action"] == "link"]
+            link_ms = f"{statistics.median(links)/1e6:.3f}" if links else "-"
             print(f"| {task} | {tool} | {r['passed']}/{r['total']} | {r['failed']} | {r['missing']} "
-                  f"| {ms} | {r['commands']} | {r['edits']} |")
+                  f"| {ms} | {link_ms} | {r['commands']} | {r['edits']} |")
             if r["failed"]:
                 status = 1
             elif r["missing"] and not status:

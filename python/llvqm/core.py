@@ -68,6 +68,25 @@ def binary64_angle(value: float, source: str) -> str:
 def invoke(args, text="", env=None):
     from .driver import report
     report(*args)
+    return _run(args, text, env)
+
+
+def invoke_parallel(commands, env=None):
+    """Run independent compiler jobs. Preserve command and error order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from .driver import report
+    jobs = list(commands)
+    if len(jobs) < 2:
+        return [invoke(args, text, env) for args, text in jobs]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = []
+        for args, text in jobs:
+            report(*args)
+            futures.append(pool.submit(_run, args, text, env))
+        return [future.result() for future in futures]
+
+
+def _run(args, text, env):
     p = subprocess.run(args, input=text, text=True, capture_output=True, env=env)
     if p.returncode:
         raise Error((p.stderr + p.stdout).strip() or f"{args[0]} failed ({p.returncode})")

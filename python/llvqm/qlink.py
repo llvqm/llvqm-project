@@ -1,5 +1,6 @@
 """Specialize trusted LLVQM modules and link verified QIR into a host executable."""
 from functools import cached_property
+from itertools import islice
 from pathlib import Path
 import tempfile
 
@@ -214,9 +215,13 @@ def _host(circuits, work, stages, *, index=None, keep=None, target=None, host_lt
     for i, ir in enumerate(circuits):
         sources[f"part{i}.qir"] = qir.render_part(ir, i, len(circuits))
     try:
-        for args, source in _host_commands(work, len(circuits), stages, bool(index), qir.llvm, target,
-                                           host_lto=host_lto):
-            qir.llvm_run(args, sources[source] if source else "")
+        commands = _host_commands(work, len(circuits), stages, bool(index), qir.llvm, target,
+                                  host_lto=host_lto)
+        # The C host and QIR parts are independent. Wait for every bitcode
+        # module before linking or verifying the aggregate.
+        qir.llvm_compile((args, sources[source]) for args, source in islice(commands, len(sources)))
+        for args, _ in commands:
+            qir.llvm_run(args)
     except (Error, OSError) as exc:
         if host_lto:
             raise host_lto_module.failure(exc, target) from exc

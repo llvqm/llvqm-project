@@ -229,6 +229,16 @@ def validate_route(doc, *, require_isolation=True):
             validate_trace(case["result"], exe["index"], case["keep"], case["samples"])
             require(case["resumes"] == case["result"]["steps"], f"{name}: missing resumption")
         reference = programs[flags+"-first"]
+        runtime = row["runtimeObjects"]
+        if pair[1] in MAC:
+            members = reference["runtimeObjects"]["compiled"]
+            require(type(members) is int and members > 0 and
+                    all(type(runtime[k]) is int and runtime[k] >= 0 for k in ("reused","compiled"))
+                    and runtime["reused"] + runtime["compiled"] == members, f"{name}: bad runtime counts")
+            if variant in ("reuse", "objects"):
+                require(runtime["compiled"] == 0, f"{name}: repeated SDK compilation")
+        else:
+            require(runtime is None, f"{name}: unexpected macOS runtime")
         for k in ("image", "index"):
             require(exe[k] == reference["executable"][k], f"{name}: {k} drift")
         require(row["intermediates"] == reference["intermediates"], f"{name}: intermediate changed")
@@ -275,7 +285,7 @@ def reconcile(paths, output):
                     f"{route}: logical digest drift for {flags}")
             table[route]["combinations"][flags] = dict(
                 links=[dict(bytes=r["executable"]["bytes"], sha256=r["executable"]["sha256"],
-                            seconds=r["linkSeconds"]) for r in rows],
+                            seconds=r["linkSeconds"], runtimeObjects=r["runtimeObjects"]) for r in rows],
                 intermediateCount=len(rows[0]["intermediates"]), image=rows[0]["executable"]["image"],
                 index=rows[0]["executable"]["index"], comparison=build["comparisons"][flags])
     require(set(table) == {f"{a}-to-{b}" for a,b in ROUTES}, "missing host routes")

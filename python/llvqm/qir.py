@@ -9,7 +9,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, build_successors, flow, instruction, invoke, size, size_limit, width
+from .core import (ROOT, Error, LocalLimit, ToolUnavailable, binary64_angle, block, build_successors,
+                   flow, instruction, invoke, invoke_parallel, size, size_limit, width)
 
 RESULT_EXPANSION_LIMIT = 100_000
 QIS = "__quantum__qis__"
@@ -474,6 +475,13 @@ def _llvm_env():
 def llvm_run(args, text=""):
     try:
         return invoke(args, text, _llvm_env())
+    except (PermissionError, FileNotFoundError) as exc:
+        raise ToolUnavailable(f"LLVM tool unavailable: {exc}") from exc
+
+
+def llvm_compile(commands):
+    try:
+        invoke_parallel(commands, _llvm_env())
     except (PermissionError, FileNotFoundError) as exc:
         raise ToolUnavailable(f"LLVM tool unavailable: {exc}") from exc
 

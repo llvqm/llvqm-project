@@ -23,6 +23,7 @@ RECIPE = "ci/linux_bundle.py"
 KERNEL = ".lake/build/bin/llvqm"
 CHECKER = ".lake/build/bin/llvqm-checker"
 CONTROL_ARCHIVE = ".lake/build/lib/libllvqm_LLVQM.a"
+PORTABLE_DRIVER = ".lake/build/ir/LLVQM/Control/PortableMain.c"
 EXECUTABLES = {KERNEL, CHECKER} | {p for p in package.EXECUTABLES if p.startswith("bin/")}
 EXAMPLES = ("bell", "order", "adaptive", "choose")
 NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-license.txt",
@@ -68,6 +69,8 @@ def payload_paths(sources):
     # linker additionally needs the compiled LLVQM runtime for leanc.
     if "python/llvqm/standalone.py" in sources:
         modules.add(CONTROL_ARCHIVE)
+    if "LLVQM/Control/PortableMain.lean" in sources:
+        modules.add(PORTABLE_DRIVER)
     require(all(package.allowed(p) for p in copied) and "bin/llvqm" in copied and modules,
             "invalid source inventory for Linux")
     return copied, modules
@@ -212,6 +215,12 @@ def smoke(archive, work, adapters):
         require(run(app, "--inputs", json.dumps({"n": str(n)}), cwd=work,
                     env={"PATH": "", "HOME": str(work)}) == bit, "incorrect standalone host result")
     log.append("Relocated version 2 host linker produced a standalone program for 25 and 29")
+    if (root/PORTABLE_DRIVER).is_file():
+        app = work/"parity"
+        run("bin/qlink", "examples/parity-v2.llcir", "-o", app, env=env)
+        require(run(app, "--inputs", '{"n":"7"}', cwd=work,
+                    env={"PATH": "", "HOME": str(work)}) == "1", "incorrect portable control result")
+        log.append("Relocated version 2 SDK linked and ran a portable control graph")
     if adapters:
         report = run("bin/llvqm", "build", "examples/bell.llqir", "--target", "all", "--budget", "2",
                      "--jit", "--samples", ".25,.25", "--report", "bell.html", "--json", env=env)

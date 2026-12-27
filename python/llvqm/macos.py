@@ -1,13 +1,16 @@
 """Build with an explicit macOS Lean SDK without executing target binaries."""
-from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import tempfile
 
 from . import host_aot
-from .core import Error, ToolUnavailable, invoke
+from .core import Error, ToolUnavailable, invoke, invoke_parallel
+from .driver import report
 
 
 def libraries(sdk, arch):
@@ -27,12 +30,54 @@ def libraries(sdk, arch):
     for path in files:
         if not path.is_file():
             raise Error(f"missing {arch} static library {path}")
-        if arch not in invoke(["lipo", "-archs", path]).split():
+    slices = invoke_parallel((["lipo", "-archs", path], "") for path in files)
+    for path, result in zip(files, slices, strict=True):
+        if arch not in result.split():
             raise Error(f"{path}: missing {arch} slice")
     return files
 
 
-def target_archive(compiler, work):
+def _fingerprint(compiler):
+    """Identify the actual tool behind xcrun, including in-place upgrades."""
+    path = invoke(["xcrun", "--sdk", "macosx", "--find", "clang"]).strip()
+    with open(path, "rb") as f:
+        binary = hashlib.file_digest(f, "sha256").hexdigest()
+    sdk = invoke(["xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip()
+    config = ["llvqm.macos-object/1", path, binary, invoke([*compiler, "--version"]),
+              sdk, host_aot._toolchain(), *map(str, compiler)]
+    return hashlib.sha256(json.dumps(config).encode()).digest()
+
+
+def _restore(slot, key, obj):
+    """Use a private copy of exactly the bytes we checked."""
+    try:
+        if slot.is_symlink() or not slot.is_file():
+            return False
+        record = slot.read_bytes()
+    except OSError:
+        return False
+    data = record[64:]
+    if not data or record[:32] != key or hashlib.sha256(data).digest() != record[32:64]:
+        return False
+    obj.write_bytes(data)
+    return True
+
+
+def _publish(slot, key, obj):
+    # One slot per CPU and Lake member. Concurrent links can replace a
+    # complete entry, never observe another build's half-written object.
+    try:
+        data = obj.read_bytes()
+        slot.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=slot.parent) as tmp:
+            staged = Path(tmp)/"object"
+            staged.write_bytes(key + hashlib.sha256(data).digest() + data)
+            staged.replace(slot)
+    except OSError:
+        pass  # A read-only SDK still supports linking.
+
+
+def target_archive(compiler, work, arch):
     # Lake records the actual library members. Scanning all cached C files
     # would pick up obsolete units, other backends or the compiler's own main.
     response = Path(str(host_aot.ARCHIVE) + ".rsp")
@@ -41,16 +86,39 @@ def target_archive(compiler, work):
     members = shlex.split(response.read_text(encoding="utf-8"))
     if not members or not all(s.endswith(".c.o.export") for s in members):
         raise Error(f"unexpected LLVQM archive member list: {response}")
+    cc = [*compiler, "-O2"]
+    cache = host_aot.BUILD/f"llvqm-macos-{arch}"
+    fingerprint = None
+    if os.environ.get("LLVQM_MACOS_CACHE") != "0" and not cache.is_symlink():
+        try:
+            fingerprint = _fingerprint(cc)
+        except (OSError, Error):
+            pass  # No reliable identity. Compile every member as usual.
 
-    def compile_one(pair):
-        i, name = pair
-        src = host_aot.ROOT / name.removesuffix(".o.export")
-        obj = work/f"sdk{i}.o"
-        invoke([*compiler, "-O2", "-c", src, "-o", obj])
-        return obj
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        objects = list(pool.map(compile_one, enumerate(members)))
+    sources = [host_aot.ROOT / name.removesuffix(".o.export") for name in members]
+    objects = [work/f"sdk{i}.o" for i in range(len(sources))]
+    pending = []
+    if fingerprint is not None:
+        # Ask the same compiler to resolve all nested headers and macros.
+        # On a miss compile this snapshot, not a second read of the inputs.
+        invoke_parallel(([*cc, "-E", src, "-o", obj.with_suffix(".i")], "")
+                        for src, obj in zip(sources, objects))
+        for obj in objects:
+            snapshot = obj.with_suffix(".i")
+            h = hashlib.sha256(fingerprint)
+            h.update(snapshot.read_bytes())
+            if not _restore(cache/(obj.name+".cache"), h.digest(), obj):
+                pending.append((snapshot, obj, h.digest()))
+    else:
+        pending = [(src, obj, None) for src, obj in zip(sources, objects)]
+    # Lake lists the large Lower and Frontend modules near the end. Start
+    # expensive compilations early, retaining Lake's original archive order.
+    pending.sort(key=lambda item: item[0].stat().st_size, reverse=True)
+    invoke_parallel(([*cc, "-c", src, "-o", obj], "") for src, obj, _ in pending)
+    for _, obj, key in pending:
+        if key is not None:
+            _publish(cache/(obj.name+".cache"), key, obj)
+    report("qlink", "runtime", arch, "reused", len(objects)-len(pending), "compiled", len(pending))
     archive = work/host_aot.ARCHIVE.name
     invoke(["xcrun", "ar", "rcs", archive, *objects])
     return archive
@@ -71,7 +139,7 @@ def tools(work, sdk, arch, minimum):
                                   "Install the Xcode command line tools or check PATH.")
     libs = libraries(sdk, arch)
     compiler, flags = commands(sdk, arch, minimum)
-    archive = target_archive(compiler, work)
+    archive = target_archive(compiler, work, arch)
     return compiler, [archive, *libs], flags, os.environ.copy()
 
 

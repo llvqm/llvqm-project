@@ -51,7 +51,7 @@ python3 ci/check_hosts.py build --cross-sdk "$other_sdk" --output transfers
 
 On Linux omit `--cross-sdk "$other_sdk"`. A Mac can also omit this option
 for its native row only. On both Mac routes the script explicitly supplies
-`--lean-sdk`, even for the native CPU. This rebuilds the LLVQM C runtime
+`--lean-sdk`, even for the native CPU. This selects runtime objects built
 for the requested deployment target. A prebuilt archive targeting a newer
 OS cannot be linked unchanged into a program targeting an older one.
 
@@ -60,8 +60,16 @@ contains `build.json` and 13 compressed programs. The manifest records
 the source digest, SDK profile, compiler, target, linker, clean source
 directories, hashes of inputs and generated stages, link times, file sizes,
 byte differences and retained indices. The link time is wall time for one
-`qlink` invocation with `-g -save-temps`, including validation, any runtime
+`qlink` invocation with `-v -g -save-temps`, including validation, any runtime
 rebuild and the final link. Times from CI are descriptive measurements.
+
+For each macOS LTO setting, `first` disables the [SDK cache](HostLink.md#repeated-macos-sdk-links)
+to provide an independently rebuilt reference. `second` uses fresh application
+inputs with the cache enabled. It can populate missing SDK objects. `reuse`
+and `objects` must reuse the entire SDK runtime. The `runtimeObjects` field
+records the two counts from the driver. It is `null` on Linux, which links
+the native Lake archive. Compare rows with the same settings and check
+the counts before comparing timings.
 
 ### One representative link
 

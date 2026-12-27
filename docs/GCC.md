@@ -140,7 +140,11 @@ llvqm -v Reuse.oq -L. -lparity -o app
   command until exit and output collection using Python's `perf_counter_ns`.
   The 300-second timeout applies per command. Exclude preparation, automated
   edits and grading. The table reports median milliseconds over successful
-  attempts only. Raw step timings, exit codes and output live in `records`.
+  attempts only. `Link median ms` measures just the link command in those
+  same attempts, including entry selection, checks and executable creation.
+  It is computed directly from the recorded link steps, independently of
+  the median for the whole task. Raw step timings, exit codes and output
+  live in `records`.
 - `procedure` lists commands, edits and expected answers. `results` gives
   the counts and individual grades. The compile trace distinguishes
   `compiled` and `rejected` inputs. `internal` counts recognized commands

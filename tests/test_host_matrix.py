@@ -1,5 +1,6 @@
 """Checks for the reproducible build and transfer protocol."""
 from copy import deepcopy
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -16,6 +17,77 @@ import host_trials as builder
 
 
 class Protocol(unittest.TestCase):
+    def test_sdk_cache_tracks_preprocessed_inputs_and_toolchain(self):
+        # Exercise the same protocol on machines without Apple's tools.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cc = root/"clang"
+            cc.write_bytes(b"compiler")
+            header = root/"nested.h"
+            header.write_bytes(b"one")
+            sources = [root/"first.c", root/"second.c"]
+            for src in sources:
+                src.write_bytes(src.name.encode())
+            archive = root/"library.a"
+            (root/"library.a.rsp").write_text("\n".join(f'"{src}.o.export"' for src in sources))
+            built = []
+
+            def run(args, text, env):
+                if "--find" in args:
+                    return str(cc)
+                if "--show-sdk-path" in args:
+                    return str(root)
+                if "--version" in args:
+                    return "same banner"
+                if "ar" in args:
+                    args[3].write_bytes(b"".join(obj.read_bytes() for obj in args[4:]))
+                else:
+                    src, _, out = args[-3:]
+                    data = src.read_bytes()
+                    if src == sources[0]:
+                        data += header.read_bytes()
+                    if "-c" in args:
+                        built.append(out.name)
+                    out.write_bytes(data)
+                return ""
+
+            def build(minimum="15.0", arch="arm64", count=0):
+                built.clear()
+                compiler, _ = macos.commands(root, arch, minimum)
+                with tempfile.TemporaryDirectory(dir=root) as work:
+                    actual = macos.target_archive(compiler, Path(work), arch).read_bytes()
+                self.assertEqual(actual, sources[0].read_bytes()+header.read_bytes()+sources[1].read_bytes())
+                self.assertEqual(len(built), count)
+
+            with patch("llvqm.core._run", side_effect=run), patch.dict(os.environ, LLVQM_MACOS_CACHE="1"), \
+                    patch.object(macos.host_aot, "ARCHIVE", archive), patch.object(macos.host_aot, "BUILD", root):
+                build(count=2)
+                build()
+                header.write_bytes(b"two")
+                build(count=1)
+                self.assertEqual(built, ["sdk0.o"])
+                sources[1].write_bytes(b"changed")
+                build(count=1)
+                self.assertEqual(built, ["sdk1.o"])
+                slot = root/"llvqm-macos-arm64/sdk1.o.cache"
+                slot.write_bytes(slot.read_bytes()[:-1] + b"!")
+                build(count=1)
+                self.assertEqual(built, ["sdk1.o"])
+                build(arch="x86_64", count=2)
+                build()
+                cc.write_bytes(b"upgraded")
+                build(count=2)
+                build("16.0", count=2)
+                build("16.0")
+                with patch.dict(os.environ, LLVQM_MACOS_CACHE="0"):
+                    build("16.0", count=2)
+                build("16.0")
+                with patch.object(macos, "_fingerprint", side_effect=OSError("no compiler identity")):
+                    build("16.0", count=2)
+                slot.unlink()
+                slot.mkdir()  # Cache cannot be written. Linking still works.
+                build("16.0", count=1)
+
     def test_coverage(self):
         self.assertEqual(set(hosts.ROUTES), {
             ("macos-arm64","macos-arm64"), ("macos-arm64","macos-x86_64"),

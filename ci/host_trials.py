@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -24,16 +25,18 @@ OBJECTS = ["Main.oq", "Feedback.oq", "Decision.oq"]
 ENTRY = 'retry (input Bool "want")'
 
 
-def command(work, *args, reject=()):
+def command(work, *args, reject=(), diagnostics=False, overrides=None):
     cmd = list(map(str,args))
     env = dict(os.environ, LLVQM_PYTHON=sys.executable)
+    if overrides:
+        env.update(overrides)
     p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=1200)
     if reject:
         require(p.returncode != 0 and all(text in p.stderr for text in reject),
                 f"expected diagnostic {reject} from {cmd}, got {p.returncode}: {p.stderr}")
         return p.stderr.strip()
     require(not p.returncode, f"{cmd} exited {p.returncode}:\n{p.stderr}")
-    return p.stdout.strip()
+    return (p.stderr if diagnostics else p.stdout).strip()
 
 
 def cli(work, tool, *args, **kwargs):
@@ -181,9 +184,19 @@ def link(work, output, inputs, target, sdk, flags, variant):
     if target in MAC:
         options.extend(["-arch",target.split("-")[1],"-mmacosx-version-min="+MINIMUM,"--lean-sdk",sdk])
     app = output/"app"
+    # Keep a fully uncached SDK rebuild as the reference for each LTO pair.
+    overrides = {"LLVQM_MACOS_CACHE": "0" if variant=="first" else "1"} if target in MAC else {}
     started = perf_counter()
-    cli(work, "qlink", *options, *args, "--stage", "preparePair", "-o", app)
+    trace = cli(work, "qlink", "-v", *options, *args, "--stage", "preparePair", "-o", app,
+                diagnostics=True, overrides=overrides)
     seconds = perf_counter()-started
+    runtime = None
+    if target in MAC:
+        cpu = target.split("-")[1]
+        counts = re.findall(rf"^ qlink runtime {cpu} reused (\d+) compiled (\d+)$", trace, re.M)
+        require(len(counts)==1, "missing target runtime counts")
+        reused, compiled = map(int, counts[0])
+        runtime = dict(reused=reused, compiled=compiled)
     for name, before in saved.items():
         path = work/name
         after = path.stat()
@@ -193,7 +206,7 @@ def link(work, output, inputs, target, sdk, flags, variant):
     exe = inspect_app(app, target, flags)
     require(exe["index"] == read(output/"app.temps/index.json"), "embedded/external index mismatch")
     return dict(executable=exe, inputs=hashes(inputs), intermediates=hashes(exact), logical=logical,
-                linkSeconds=round(seconds,6)), exact
+                linkSeconds=round(seconds,6), runtimeObjects=runtime), exact
 
 
 def same(before, after, label):

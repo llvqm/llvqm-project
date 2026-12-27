@@ -263,12 +263,21 @@ def preview(a, deps, *, objects=None):
             machine.report_selection(a.march, a.mtune, a.level, policy, a.device_inputs, a.cost)
             report("verify", machine.CODECS[a.march].device, "readback", "isa")
         if control and not stages and not a.march:
-            report("lean", "--stdin", "-DElab.async=false", "-c", work/"main.c")
+            from . import host_lto, standalone
+            units = host_lto.preview_units(a.inputs, a.entry)
+            template = standalone.PORTABLE.is_file()
+            if template and units == []:
+                report("qlink", "embed", standalone.PORTABLE)
+            elif template and units is None:
+                report("qlink", "embed", standalone.PORTABLE, "or", "lean", "--stdin", "for host calls")
+            else:
+                report("lean", "--stdin", "-DElab.async=false", "-c", work/"main.c")
             if a.target.sdk:
                 report("xcrun", "clang", *a.target.clang_flags, "-I", a.target.sdk/"include")
+                report("qlink", "runtime", a.target.cpu,
+                       "rebuild" if os.environ.get("LLVQM_MACOS_CACHE") == "0" else "check cache")
             if a.host_lto:
-                from . import host_lto
-                host_lto.preview_control(work, a.target, a.inputs, a.entry)
+                host_lto.preview_control(work, a.target, units)
             else:
                 report("leanc" if not a.target.sdk else "clang", "-O2", "<selected units>",
                        "libllvqm_LLVQM.a", "-o", work/"program")

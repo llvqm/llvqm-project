@@ -7,7 +7,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from llvqm import abi
 from llvqm.abi import inventory_digest
 from llvqm.core import BUILD, ROOT, VERSION
 
@@ -39,6 +41,34 @@ class ABI(unittest.TestCase):
     def lean(self, name, body, ext="olean"):
         (self.dir/f"{name}.lean").write_text(body)
         self.cli("lean", "-o", f"{name}.{ext}", f"{name}.lean")
+
+    def test_cached_inventory_still_checks_every_artifact(self):
+        prefix = self.dir/"Lean SDK"
+        names = ["bin/lean", "lib/lean/Init.olean", "lib/lean/A/B/判定.olean.private",
+                 "lib/lean/A/B/c.ir.sig", "lib/lean/A/B/c.dylib"]
+        for name in names + ["lib/lean/A/B/ignored.c"]:
+            path = prefix/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"one")
+        with patch.object(abi, "BUILD", self.dir):
+            original = abi._toolchain(prefix)
+            self.assertEqual(original, {n: digest(prefix/n)[7:] for n in names})
+            with patch.object(abi, "_sha", side_effect=AssertionError("unexpected cache miss")):
+                self.assertEqual(abi._toolchain(prefix), original)
+            # Replace an artifact of the same size and preserve its timestamp.
+            target = prefix/names[2]
+            date = target.stat().st_mtime_ns
+            replacement = self.dir/"replacement"
+            replacement.write_bytes(b"two")
+            os.utime(replacement, ns=(date, date))
+            replacement.replace(target)
+            current = abi._toolchain(prefix, cache_write=False)
+            self.assertNotEqual(current[names[2]], original[names[2]])
+            self.assertEqual(current, abi._toolchain(prefix))
+            (prefix/names.pop()).unlink()
+            names.append("lib/lean/new.olean.server")
+            (prefix/names[-1]).write_bytes(b"new")
+            self.assertEqual(abi._toolchain(prefix), {n: digest(prefix/n)[7:] for n in names})
 
     def test_relocatable_lean_object(self):
         src = ROOT/"examples/qlink"

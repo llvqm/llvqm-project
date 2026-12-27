@@ -16,7 +16,7 @@ import tempfile
 
 from .artifacts import strict_json
 from .core import (BUILD, DRIVER, ROOT, Error, ToolUnavailable, _lean_body, _lean_env,
-                   _object_name, _source_order, invoke)
+                   _object_name, _source_order, invoke, invoke_parallel)
 
 ARCHIVE = BUILD / "lib/libllvqm_LLVQM.a"
 RUNNER = "LLVQMHostMain"
@@ -144,14 +144,19 @@ def _link(directory, output, compiler, libraries, flags, env):
 
 def compile_units(work, units, compiler, libraries, flags, env):
     """The caller owns a fresh staging directory and publishes on success."""
-    objects = []
+    sources = []
     for i, data in enumerate(units):
         src = work/f"unit{i}.c"
         src.write_bytes(data)
-        obj = src.with_suffix(".o")
-        invoke([*compiler, "-O2", "-ffp-contract=off", "-c", src, "-o", obj], env=env)
-        objects.append(obj)
-    invoke([*compiler, *objects, *libraries, *flags, "-o", work/"program"], env=env)
+        sources.append(src)
+    cc = [*compiler, "-O2", "-ffp-contract=off"]
+    tail = [*libraries, *flags, "-o", work/"program"]
+    if len(sources) == 1:
+        invoke([*cc, *sources, *tail], env=env)
+        return
+    objects = [src.with_suffix(".o") for src in sources]
+    invoke_parallel((([*cc, "-c", src, "-o", obj], "") for src, obj in zip(sources, objects)), env)
+    invoke([*compiler, *objects, *tail], env=env)
 
 
 def native_tools(archive, minimum=None):

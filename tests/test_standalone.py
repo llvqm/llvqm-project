@@ -9,7 +9,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from llvqm import executable, host_aot, qlink
+from llvqm import executable, host_aot, qlink, standalone
 from llvqm.core import Error, ROOT
 from llvqm.debug_info import read_info, sidecar
 from test_driver import EX, LINK, Project
@@ -134,6 +134,35 @@ end Answers
                 self.cli(filename, "-o", "app", tool=LINK)
                 self.assertEqual(executable.read_index(self.root/"app")["staticInstructions"], size)
                 self.assertEqual(self.isolated("app", *args).stdout, bit+"\n")
+
+    def test_portable_runner_preserves_utf8_and_needs_no_lean_source(self):
+        text = (EX/"parity-v2.llcir").read_text()
+        src = self.root/"name.llcir"
+        invalid = '判定⚛"??/\\'
+        src.write_text(text.replace('"n"', json.dumps(invalid, ensure_ascii=False)))
+        p = self.cli("-v", src, "-o", "app", tool=LINK, error="invalid local name")
+        self.assertNotIn("qlink embed", p.stderr)
+        self.assertFalse((self.root/"app").exists())
+        name = "判定⚛" * 24
+        src.write_text(text.replace('"n"', json.dumps(name, ensure_ascii=False)))
+        args = ["--inputs", json.dumps({name: "7"})]
+        cmd = [src, "-save-temps", "-o", "app"]
+        for option in ("-###", "-v"):
+            log = self.cli(option, *cmd, tool=LINK).stderr
+            self.assertIn("qlink embed", log)
+            self.assertNotIn("lean --stdin", log)
+            if option == "-###":
+                self.assertFalse((self.root/"app").exists())
+        self.assertIn(b"llvqm_control_data", (self.root/"app.temps/unit0.c").read_bytes())
+        self.assertEqual(self.isolated("app", *args).stdout, "1\n")
+        lines = self.isolated("app", *args, "--session", stdin="1\n100\n").stdout.splitlines()
+        self.assertEqual([json.loads(line)["status"] for line in lines], ["running", "returned"])
+        self.assertEqual(json.loads(lines[-1])["bits"], [True])
+        # SDKs built before the template was added retain the older Lean path.
+        with patch.object(standalone, "PORTABLE", self.root/"absent"):
+            qlink.link([src], self.root/"legacy")
+        self.assertEqual(self.isolated("legacy", *args, "--session", stdin="1\n100\n").stdout.splitlines(),
+                         lines)
 
     def test_private_callback_and_static_argument_in_library(self):
         n = (1 << 100) + 3

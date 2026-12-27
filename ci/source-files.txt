@@ -18,6 +18,7 @@ LLVQM/Control/Inspection.lean
 LLVQM/Control/Interpreter.lean
 LLVQM/Control/Lower.lean
 LLVQM/Control/Plan.lean
+LLVQM/Control/PortableMain.lean
 LLVQM/Control/Session.lean
 LLVQM/Control/Source.lean
 LLVQM/Control/Standalone.lean

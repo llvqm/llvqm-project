@@ -48,6 +48,16 @@ For a portable entry, including one in a module with unused host calls,
 the driver embeds the checked data. No user code or user initializer is
 linked. A single saved `.llcir` or `.llqir` works as input too. The selected
 program's original angles and capacity are checked before optimization.
+`lake build` generates the [portable main](../LLVQM/Control/PortableMain.lean)
+once. The linker combines its C code with the UTF-8 data for this entry,
+its bindings and the qubit limit. A saved version 2 graph therefore needs
+no Lean source elaboration at link time. Selecting an entry from source or
+objects still runs the frontend. An SDK missing the generated C uses the
+original Lean driver. With `-save-temps`, `main.lean` is equivalent source
+for inspection and `unit0.c` is the portable unit actually compiled.
+
+The driver compiles up to four independent C or QIR inputs concurrently.
+The final link waits for their completion and uses the original input order.
 The driver can also prepend [coherent stages](LogicalLTO.md) to the
 entry. Use [`-fhost-lto`](HostLTO.md) to optimize the generated native
 units together, independently of the logical optimizer.
@@ -73,7 +83,7 @@ and mismatched files. They do not authenticate the producer.
 
 On macOS, `-arch arm64` or `-arch x86_64` selects the host CPU. A version 2
 cross link needs the matching distribution of Lean 4.36.0. The driver checks
-its headers and library slices and rebuilds the LLVQM runtime from Lake's C
+its headers and library slices and builds the LLVQM runtime from Lake's C
 inputs using the target compiler. Use the same `.oq` and `.aq` inputs as
 for the native link. For example on Apple Silicon with the Intel distribution
 unpacked into `$intel_sdk`, run the following command.
@@ -88,6 +98,24 @@ host's macOS version. The linker checks the resulting binary header
 against the requested target before replacing an existing output.
 Generating a binary does not establish that it runs on the oldest OS
 named in the header. Linux uses the native toolchain.
+
+### Repeated macOS SDK links
+
+With `--lean-sdk`, `-v` reports how many LLVQM runtime objects were reused
+and compiled. The cache under `.lake/build/llvqm-macos-<cpu>` stores one
+entry per archive member. Each link reads the Lake response file, checks
+the target libraries and preprocesses the runtime with the selected
+compiler. Reuse requires matching preprocessed bytes, compiler identity,
+Lean toolchain, SDK path, target and flags, including the deployment target.
+The linker verifies the stored object's SHA-256 before copying it into a
+private build directory. It always assembles the selected archive anew.
+
+Only this SDK runtime uses the object cache. The linker still checks
+`.oq` and `.aq` inputs and compiles the selected user units and driver.
+Missing or damaged entries trigger compilation. A read-only SDK can link
+without writing the cache. Set `LLVQM_MACOS_CACHE=0` for a full rebuild
+that neither reads nor updates the cache. `-###` previews the plan without
+probing the compiler or filling the cache.
 
 ## A · Check the split build
 

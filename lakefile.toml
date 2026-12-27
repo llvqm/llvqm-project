@@ -1,12 +1,18 @@
 name = "llvqm"
 version = "0.1.2"
-defaultTargets = ["LLVQM", "llvqm", "llvqm-checker"]
+defaultTargets = ["LLVQM", "LLVQMPortable", "llvqm", "llvqm-checker"]
 testDriver = "tests"
 
 [[lean_lib]]
 name = "LLVQM"
 roots = ["LLVQM", "LLVQM.Control.Frontend", "LLVQM.Control.Standalone"]
 defaultFacets = ["leanArts", "static"]
+
+# Keep the generated main and its external data hook out of libllvqm_LLVQM.
+[[lean_lib]]
+name = "LLVQMPortable"
+roots = ["LLVQM.Control.PortableMain"]
+defaultFacets = ["leanArts"]
 
 [[lean_exe]]
 name = "llvqm"

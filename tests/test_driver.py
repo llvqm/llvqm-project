@@ -4,10 +4,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 from llvqm import load, qir
-from llvqm.core import ROOT
+from llvqm.core import ROOT, Error, invoke_parallel
 from llvqm.metrics import metrics
 
 CLI, LINK, EX = ROOT/"bin/llvqm", ROOT/"bin/qlink", ROOT/"examples"
@@ -32,6 +34,21 @@ class Project(unittest.TestCase):
 
 
 class Driver(Project):
+    def test_parallel_compiler_reports_errors_in_input_order(self):
+        done = Event()
+
+        def compile_one(args, text, env):
+            if args == ["first"]:
+                self.assertTrue(done.wait(10))
+            else:
+                done.set()
+            raise Error(args[0])
+
+        with patch("llvqm.core._run", side_effect=compile_one), patch("llvqm.driver.report") as report:
+            with self.assertRaisesRegex(Error, "first"):
+                invoke_parallel([(["first"], ""), (["second"], "")])
+            self.assertEqual([c.args for c in report.call_args_list], [("first",), ("second",)])
+
     def test_preview_never_compiles(self):
         # A dry run may parse imports, but neither Lean code nor build tools may run.
         src = (EX/"bell.llq").read_text()
