@@ -197,6 +197,24 @@ def _advance(before, after, trace, sources):
     stage = trace["pass"]
     if stage == "bind":
         return sources, []
+    if "origins" in trace:
+        old = {b["id"]: [*b["ops"], b["term"]] for b in before["blocks"]}
+        result, edits, kept = {}, [], set()
+        for block, row in zip(after["blocks"], trace["origins"], strict=True):
+            for i, (op, origin) in enumerate(zip([*block["ops"], block["term"]], row, strict=True)):
+                label, index = origin
+                key = (label, index)
+                kept.add(key)
+                result[block["id"], i] = sources[key]
+                if op != old[label][index] or label != block["id"]:
+                    edits.append(dict(rule=stage, block=label, instruction=index, originals=sources[key],
+                                      reason="Moved invariant computation." if label != block["id"]
+                                      else "Rewrote operands or control transfer."))
+        for (label, index), points in sources.items():
+            if (label, index) not in kept:
+                edits.append(dict(rule=stage, block=label, instruction=index, originals=points,
+                                  reason="Removed dead computation or unreachable instruction."))
+        return result, edits
     if before["format"] != "llvqm.ir/1":
         from .control_opt import project
         labels = [b["id"] for b in before["blocks"]]

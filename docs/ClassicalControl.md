@@ -88,6 +88,49 @@ def spin : Program :=
 #eval spin.validate.isOk  -- true
 ```
 
+## Optimize a control graph
+
+The portable version 2 graph passes are opt-in. Keep the usual level
+policy for existing pipelines, version 1 programs and host calls.
+
+```sh
+bin/llvqm opt examples/first-hit-v2.llqir \
+  --passes=control-const,control-dead,control-hoist --trace passes.json -o fast.llqir
+bin/llvqm replay examples/first-hit-v2.llqir --trace passes.json
+```
+
+* `control-const` starts with unknown port values. It visits only executable
+  edges. A slot keeps a literal until an incoming edge disagrees. Revisit
+  affected blocks, including back edges, until stable. Replace constant
+  tests by jumps and discard unreachable blocks. A shared destination
+  alone does not imply identical arguments. Large arithmetic operands
+  over 256 digits remain runtime computations.
+* `control-dead` follows uses backwards from returns, branch conditions and
+  input ports through pure primitives and incoming arguments. It filters
+  parameters and every corresponding edge by the same ordered mask.
+* `control-hoist` moves total invariant computations from a self loop to
+  its single external, unconditional predecessor. The loop receives each
+  result in a fresh parameter and forwards it unchanged on every self edge.
+  This requires no iteration bound. In the two-attempt feedback regression
+  moving two Boolean negations saves two executed instructions.
+
+These passes retain every reachable measurement, reset, barrier and gate
+in order, including unused measurement results. Reachable failures and
+infinite loops stay observable. An explicit graph pass rejects source
+programs with callbacks. Gate passes still support their existing fences.
+The checker validates each transformed IR. Every finite backend must
+derive a new range plan using the selected graph, actual inputs and target.
+The Lean results under `Exact.Rewrite` prove the local merge, substitution,
+branch, dead assignment and invariant conditions. The Python pass selector
+and its search for these conditions remain outside that proof boundary.
+
+Stepping, budgets and execution events count the selected instructions
+and terminators. Removed instructions have no stop. A moved instruction
+keeps its source location. The rewrite trace contains block changes and
+original addresses, including the terminators. Replay recomputes each
+step and checks the complete record and program hashes. In Python use
+`llvqm.trace(ir, ["control-const", "control-dead"])` and `llvqm.replay`.
+
 ## Run and resume classical IR
 
 Run the same program with different inputs. Supply every port exactly once

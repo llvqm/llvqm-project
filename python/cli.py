@@ -12,7 +12,7 @@ from llvqm.debug_info import SourceMap, publish, saved_map, sidecar
 from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, record_request_error
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
-from llvqm.core import (EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
+from llvqm.core import (CONTROL_PASSES, EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
                         compile_objects, kernel, optimize_level, run_samples, run_shots)
 
 
@@ -34,9 +34,10 @@ def _export_phase(text):
 
 def _passes(text):
     names = text.split(",") if text else []
+    available = (*PASSES, *CONTROL_PASSES)
     for name in names:
-        if name not in PASSES:
-            raise argparse.ArgumentTypeError(f"unknown pass {name!r}, choose from {', '.join(PASSES)}")
+        if name not in available:
+            raise argparse.ArgumentTypeError(f"unknown pass {name!r}, choose from {', '.join(available)}")
     return names
 
 
@@ -169,7 +170,8 @@ def _optimization(parser, *, debug=False, allow_pipeline=True):
     ), strict=True):
         parser.add_argument(f"-O{level}", action="store_const", const=level, dest="level", help=description)
     if allow_pipeline:
-        parser.add_argument("--passes", type=_passes, help="ordered list of passes from " + ", ".join(PASSES))
+        parser.add_argument("--passes", type=_passes, help="ordered list of passes from " +
+                            ", ".join((*PASSES, *CONTROL_PASSES)))
     if debug:
         return
     parser.add_argument("-fopt-info", action="store_true", help="explain applied logical optimizations")

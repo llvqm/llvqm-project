@@ -387,3 +387,67 @@ theorem lower_sound {classical : Bool} {functions : List Fn} {entry : Entry}
   exact keptRun
 
 end LLVQM.Control.Source
+
+/-! Local conditions for graph rewrites. They concern observations in the
+    old frame and are independent of the number of visits to a block. -/
+namespace LLVQM.Control.Exact.Rewrite
+
+def literal : Value → Operand
+  | .bool b => .bool b
+  | .nat n => .nat n
+
+def replace (known : String → Option Value) : Operand → Operand
+  | .ref x => ((known x).map literal).getD (.ref x)
+  | x => x
+
+def Sound (known env : Env) : Prop :=
+  ∀ x v, known x = some v → env x = some v
+
+theorem join {a b env : Env} (h : Sound a env ∨ Sound b env) :
+    Sound (fun x => if a x = b x then a x else none) env := by
+  intro x v hv
+  change (if a x = b x then a x else none) = some v at hv
+  split at hv
+  · rcases h with ha | hb
+    · exact ha x v hv
+    · apply hb x v
+      exact Eq.trans (Eq.symm (by assumption)) hv
+  · contradiction
+
+theorem substitute {known env : Env} (h : Sound known env) (args : List Operand) :
+    (args.map (replace known)).mapM (read env) = args.mapM (read env) := by
+  have one (x : Operand) : read env (replace known x) = read env x := by
+    cases x with
+    | ref x =>
+      cases eq : known x with
+      | none => simp [replace, eq]
+      | some v =>
+        have yes := h x v eq
+        cases v <;> simp [read, replace, eq, yes, literal]
+    | _ => rfl
+  induction args with
+  | nil => rfl
+  | cons x xs ih => simp [List.mapM_cons, one, ih]
+
+theorem constant_branch (p : Program) (env : Env) (c : Operand) (b : Bool) (yes no : Edge)
+    (h : bit env c = .ok b) :
+    next p ⟨env, [], .br c yes no⟩ = next p ⟨env, [], .jump (if b then yes else no)⟩ := by
+  simp [next, h, bind, Except.bind]
+
+theorem dead {env dst : Env} {name : String} {op : Prim} {args : List Operand}
+    (h : assign env false (.compute name op args) = .ok dst)
+    (x : String) (live : x ≠ name) : dst x = env x := by
+  simp only [assign, bind, Except.bind, pure, Except.pure] at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  cases h
+  simp [live]
+
+theorem invariant {pre loop : Env} {initial carried : List Operand} {op : Prim}
+    {vs : List Value} {v : Value} (init : initial.mapM (read pre) = .ok vs)
+    (stable : carried.mapM (read loop) = initial.mapM (read pre))
+    (eval : op.eval vs = .ok v) (name : String) :
+    assign loop false (.compute name op carried) = .ok (Function.update loop name (some v)) := by
+  simp [assign, stable, init, eval, bind, Except.bind, pure, Except.pure]
+
+end LLVQM.Control.Exact.Rewrite
