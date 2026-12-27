@@ -142,6 +142,24 @@ def _direct_outputs(ir):
     return None
 
 
+def _qasm_gate(name, args, operands, symbols):
+    args = [_qasm_angle(a, symbols) for a in args]
+    if name in ("U", "u3", "cu"):
+        if name == "u3":
+            # Rz(x) = exp(-ix/2) P(x). The last pair supplies the
+            # theta phase without accumulating large gphase angles.
+            theta, phi, lam = args
+            gates = [("rz", lam, operands), ("ry", theta, operands),
+                     ("rz", phi, operands), ("rz", theta, operands),
+                     ("p", f"-({theta})", operands)]
+        else:
+            gates = _u_rotations(name, args, operands)
+        return [f"{g}({val}) {', '.join(qs)};" for g, val, qs in gates]
+    wires = ", ".join(operands)
+    stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
+    return [stmt + ";"]
+
+
 def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     if version not in ("3.0","3.1") or consumer not in ("standard","ibm-composer-v1"):
         raise Error("unsupported OpenQASM destination")
@@ -191,20 +209,8 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
             elif name in ("reset", "barrier"):
                 stmt = name + " " + wires
             else:
-                args = [_qasm_angle(a, symbols) for a in args]
-                if name in ("U", "u3", "cu"):
-                    if name == "u3":
-                        # Rz(x) = exp(-ix/2) P(x). The last pair supplies the
-                        # theta phase without accumulating large gphase angles.
-                        theta, phi, lam = args
-                        gates = [("rz", lam, operands), ("ry", theta, operands),
-                                 ("rz", phi, operands), ("rz", theta, operands),
-                                 ("p", f"-({theta})", operands)]
-                    else:
-                        gates = _u_rotations(name, args, operands)
-                    lines.extend(pad + f"{g}({val}) {', '.join(qs)};" for g, val, qs in gates)
-                    continue
-                stmt = name + ("(" + ", ".join(args) + ")" if args else "") + (" " + wires if wires else "")
+                lines.extend(pad + line for line in _qasm_gate(name, args, operands, symbols))
+                continue
             lines.append(pad + stmt + ";")
         if b["test"] == -1:
             for k, x in enumerate([] if direct else b["output"]):
@@ -227,9 +233,22 @@ def write(ir, fmt, bindings, version="3.0", consumer="standard"):
     return ("\n".join(lines) + "\n").encode()
 
 
+def _qpy_gate(qc, name, angles, wires):
+    from qiskit.circuit.library import GlobalPhaseGate
+    if name == "gphase":
+        qc.append(GlobalPhaseGate(angles[0]), [])
+    elif name in ("U", "u3", "cu"):
+        if name == "u3":
+            for angle in angles:
+                qc.append(GlobalPhaseGate(-angle/2), [])
+        for gate, val, qs in _u_rotations(name, angles, wires):
+            getattr(qc, gate)(val, *qs)
+    else:
+        getattr(qc, name.lower())(*angles, *wires)
+
+
 def dump_qpy(ir):
     from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, qpy
-    from qiskit.circuit.library import GlobalPhaseGate
     addresses = _direct_outputs(ir)
     # Dense private storage keeps sparse IR identifiers inexpensive.
     private = {} if addresses is not None else {
@@ -261,16 +280,8 @@ def dump_qpy(ir):
                 slot = op["slot"]
                 destination = out[addresses[slot]] if addresses is not None else memory[private[slot]]
                 qc.measure(wires[0], destination)
-            elif name == "gphase":
-                qc.append(GlobalPhaseGate(angles[0]), [])
-            elif name in ("U", "u3", "cu"):
-                if name == "u3":
-                    for angle in angles:
-                        qc.append(GlobalPhaseGate(-angle/2), [])
-                for gate, val, qs in _u_rotations(name, angles, wires):
-                    getattr(qc, gate)(val, *qs)
             else:
-                getattr(qc, name.lower())(*angles, *wires)
+                _qpy_gate(qc, name, angles, wires)
         if b["test"] == -1 and addresses is None:
             for k, x in enumerate(b["output"]):
                 qc.store(out[k], memory[private[x]] if x >= 0 else x == -2)

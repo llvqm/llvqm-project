@@ -1,4 +1,6 @@
 import LLVQMProofs.Dynamic
+import LLVQMProofs.ControlPipeline
+import LLVQMProofs.Guards
 import LLVQMProofs.Lawvere
 import LLVQMProofs.Controlled
 import LLVQMProofs.Toffoli
@@ -18,6 +20,8 @@ import LLVQMProofs.Interference
 import LLVQMProofs.Projective
 import LLVQMProofs.PiSign
 import LLVQMProofs.Optimization
+import LLVQMProofs.Grouping
+import LLVQMProofs.LogicalLink
 import LLVQMProofs.FlowSemantics
 import LLVQMProofs.Kingston.Flow
 import LLVQM.Target.Model

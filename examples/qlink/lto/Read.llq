@@ -1,0 +1,22 @@
+llq 1
+import Prep
+
+def readPairAfter (a b : Qubit) : Circuit (Bool × Bool) := do
+  cx a b
+  let m ← measure a
+  if m then gate .x b
+  let r ← measure b
+  return (m, r)
+
+def read : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  readPairAfter a b
+
+def inlinedPair : Circuit (Bool × Bool) := do
+  let a ← qubit
+  let b ← qubit
+  firstPair a b
+  readPairAfter a b
+
+#run read

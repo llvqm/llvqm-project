@@ -1,0 +1,12 @@
+llq 2
+
+control def bell : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  gate .h a
+  cx a b
+  let left ← measure a
+  let right ← measure b
+  return (left, right)
+
+#run bell

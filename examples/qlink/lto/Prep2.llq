@@ -1,0 +1,8 @@
+llq 2
+
+control def prep2 : Unit := do
+  let a ← qubit
+  let b ← qubit
+  gate .h a
+  cx a b
+  return ()

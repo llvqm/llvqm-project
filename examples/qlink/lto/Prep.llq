@@ -1,0 +1,10 @@
+llq 1
+
+def firstPair (a b : Qubit) : Circuit Unit := do
+  gate .h a
+  cx a b
+
+def prep : Circuit Unit := do
+  let a ← qubit
+  let b ← qubit
+  firstPair a b

@@ -1,0 +1,8 @@
+llc 2
+import Parity
+
+control def report (n : Nat) : Bool := do
+  let result ← parity n
+  return result
+
+#run report (input Nat "n")

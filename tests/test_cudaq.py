@@ -172,3 +172,58 @@ class Source(unittest.TestCase):
             old = dst.read_bytes()
             self.assertNotEqual(invoke("--to", "cudaq", "-o", dst).returncode, 0)
             self.assertEqual(dst.read_bytes(), old)
+
+
+class ControlSource(unittest.TestCase):
+    def test_control_frequencies(self):
+        expected = {"00": .5, "11": .5}
+        good = "sample 00 514\nsample 11 510\n"
+        self.assertEqual(check.validate_control(good, expected), {"00": 514, "11": 510})
+        for text in (good.replace("00", "01"), good.replace("510", "500"),
+                     good + good, "sample 00 1024\n"):
+            with self.assertRaises(ValueError):
+                check.validate_control(text, expected)
+
+    def test_direct_kernel(self):
+        from test_control_ir import HIT
+        ir = json.loads(HIT.read_text())
+        text = l.export(ir, "cudaq").decode()
+        self.assertIn("llvqm_control(bool port0)", text)
+        self.assertIn("std::vector<bool> out(1)", text)
+        self.assertIn("cudaq::run(shots, llvqm_control, port0)", text)
+        self.assertNotIn("cudaq::sample", text)
+        self.assertNotIn("get_state", text)
+        self.assertEqual(text.count("mz(q[0])"), 1)
+        self.assertLess(text.index("while ("), text.index("mz("))
+        self.assertNotIn("port0", l.export(ir, "cudaq", inputs={"want": False}).decode())
+
+    def test_angles_and_layout(self):
+        from test_control_feedback import single, gate, measure
+        p = single(gate("rx", 0, angles=["theta"]), dict(op="barrier", wires=[0]),
+                   gate("cu", 1, 0, angles=["1/3", "pi/5", "1", "pi/2"]),
+                   gate("u3", 1, angles=["0", "1/3", "-pi/7"]), measure("answer", 1),
+                   bits=["answer"], width=2)
+        p["params"] = ["theta"]
+        with self.assertRaisesRegex(l.Error, "block 7, instruction 0.*theta"):
+            l.export(p, "cudaq")
+        cpp = l.export(p, "cudaq", bindings={"theta": "1/3"}).decode()
+        self.assertIn("rx(3.33333333333333315e-01, q[0]);", cpp)
+        self.assertIn("ry<cudaq::ctrl>", cpp)
+        self.assertNotIn("barrier(", cpp)
+        self.assertNotIn("theta", cpp)
+        self.assertIn("cudaq::qvector q(1)", l.export(
+            single(gate("gphase", angles=["pi"]), width=0), "cudaq").decode())
+
+    def test_cli(self):
+        from test_control_ir import CLI, PARITY
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)/"control.cpp"
+            cmd = [CLI, "export", PARITY, "--to", "cudaq", "-o", out]
+            out.write_text("keep")
+            p = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("unbounded Nat", p.stderr)
+            self.assertEqual(out.read_text(), "keep")
+            p = subprocess.run(cmd + ["--input-bits", "12"], text=True, capture_output=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("port0 > 4095ULL", out.read_text())

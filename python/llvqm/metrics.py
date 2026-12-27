@@ -4,6 +4,28 @@ import threading
 from time import perf_counter_ns
 
 
+# Structural priorities, with no assumed calibration or gate durations. The
+# same order applies to logical candidates and to the actual routed gates.
+TUNINGS = {
+    "kingston": ("path_multi_qubit_max", "non_rz_gates", "path_depth_bound"),
+    "forte": ("path_multi_qubit_max", "gates", "path_depth_bound"),
+    "h2": ("path_depth_bound", "path_multi_qubit_max", "gates"),
+}
+
+
+def static_size(ir):
+    """Count the terminator of every block once, including a constant return."""
+    return sum(1 + len(b["ops"]) for b in ir["blocks"])
+
+
+def candidate_metrics(ir, objective):
+    counts = metrics(ir)
+    if objective == "kingston":
+        counts["non_rz_gates"] = counts["gates"] - sum(
+            op["name"] == "rz" for block in ir["blocks"] for op in block["ops"])
+    return counts
+
+
 def metrics(ir):
     """One backward dynamic-programming step per checked DAG block."""
     depths, worst, worst_multi = [], [], []
@@ -40,9 +62,9 @@ def metrics(ir):
 PULSES = {"kingston": ("sx", "x"), "forte": ("gpi", "gpi2")}
 
 
-def device_metrics(device, ir):
+def device_metrics(device, ir, objective=None):
     """Add the number of one-qubit pulses on a device with a native gate set."""
-    result = metrics(ir)
+    result = candidate_metrics(ir, objective)
     if device in PULSES:
         result["pulses"] = sum(op["name"] in PULSES[device] for b in ir["blocks"] for op in b["ops"])
     return result

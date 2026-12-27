@@ -134,7 +134,7 @@ def require_checked(report):
 def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shortened):
     """Replay provenance only on rejection. Never link an ambiguous index to input."""
     from .core import trace_steps
-    from .debug import _explain, _origins
+    from .debug_info import _explain, _origins
 
     i, j = exc.block, exc.instruction
     original = ir["blocks"][i]["ops"]
@@ -163,8 +163,10 @@ def _source_error(exc, ir, optimized, expanded, passes, bindings, lines, shorten
         for after, record in trace_steps(ir, passes):
             positions, _ = _explain(previous, after, record["pass"], positions)
             previous = after
-        if previous != optimized or len(positions[i, k]) != 1:
+        if previous != optimized:
             return fallback
+        if len(positions[i, k]) != 1:
+            return RouteError(exc.code, exc.detail, i, j, lines, stage="expanded", origins=positions[i, k])
         k = positions[i, k][0]["instruction"]
     return RouteError(exc.code, exc.detail, i, k, lines)
 

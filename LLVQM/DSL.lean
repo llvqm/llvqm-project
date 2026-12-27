@@ -70,21 +70,54 @@ inductive ReadoutBit (n : Nat) where
   | measured (index : Fin n)
   | fixed (value : Bool)
 
-/-- Static source coordinates never enter the portable or device IR. -/
-abbrev Site := String × Nat × Nat
-def nowhere : Site := ("",0,0)
+/-- One-based Unicode positions. The end is exclusive, as in the parser.
+    Static source coordinates never enter the portable or device IR. -/
+structure SourceRange where
+  file : String
+  line : Nat
+  column : Nat
+  endLine : Nat
+  endColumn : Nat
+  deriving BEq, Lean.ToJson
+
+/-- A shared continuation can have several possible source ranges. -/
+abbrev Site := List SourceRange
+def nowhere : Site := []
+
+-- Older handwritten circuits can still supply an explicit starting point.
+instance : Coe (String × Nat × Nat) Site where
+  coe p := if p.1.isEmpty then [] else [⟨p.1, p.2.1, p.2.2, p.2.1, p.2.2 + 1⟩]
 
 open Lean Elab Term in
 elab "llvqmSite%" : term => do
-  let some pos := (← getRef).getPos? | return toExpr ("", 0, 0)
-  let p := (← getFileMap).toPosition pos
+  let ref ← getRef
+  let some pos := ref.getPos? | return mkConst ``nowhere
+  let map ← getFileMap
+  let p := map.toPosition pos
+  -- Lean supplies the head identifier to an autoParam. Recover the full
+  -- application using the same grammar and indentation as the caller.
+  let env ← getEnv
+  let input := Parser.InputContext.mk map.source (← getFileName) (fileMap := map)
+  let parser := Parser.withPosition Parser.termParser
+  let ctx := {env, options := ← getOptions, currNamespace := ← getCurrNamespace,
+              openDecls := ← getOpenDecls : Parser.ParserModuleContext}
+  let parsed := parser.fn.run input ctx (Parser.getTokenTable env) ((Parser.mkParserState map.source).setPos pos)
+  let stop := if parsed.allErrors.isEmpty && !parsed.stxStack.isEmpty &&
+      parsed.stxStack.back.isOfKind ``Parser.Term.app then parsed.stxStack.back.getTailPos?
+    else ref.getTailPos?
+  let stop := map.toPosition (stop.getD pos)
+  let endColumn := if stop.line == p.line then max (p.column+2) (stop.column+1)
+    else stop.column+1
   -- A bundled generator is part of the audited declaration body. Keep
   -- its coordinates stable across checkout roots, including CI workers.
-  let file ← getFileName
+  let file := (← IO.getEnv "LLVQM_DEBUG_SOURCE").getD (← getFileName)
   let mod ← getMainModule
   let relative := mod.toString.replace "." "/" ++ ".lean"
   let file := if (`LLVQM).isPrefixOf mod && file.endsWith ("/" ++ relative) then relative else file
-  return toExpr (file, p.line, p.column+1)
+  let span := mkApp5 (mkConst ``SourceRange.mk) (toExpr file) (toExpr p.line)
+    (toExpr (p.column+1)) (toExpr stop.line) (toExpr endColumn)
+  let ty := Lean.mkConst ``SourceRange
+  return mkApp3 (mkConst ``List.cons [.zero]) ty span (mkApp (mkConst ``List.nil [.zero]) ty)
 
 /-- Measurement holds a typed continuation. It is evaluated in the compiler
     for each outcome, never in a backend. -/
@@ -186,12 +219,15 @@ structure Build where
 
 abbrev M := StateT Build Result
 
+def sharedSite (a b : Site) : Site :=
+  if a.isEmpty || b.isEmpty then nowhere
+  else if a == b then a else (a ++ b).eraseDups
+
 def intern (block : Block) (sites : List Site) : M Nat := do
   let s ← get
   match s.table[block]? with
   | some i =>
-    -- Shared blocks can arise at distinct call sites. Retain only a unique location.
-    let merged := s.sites[i]!.zipWith (fun a b => if a == b then a else nowhere) sites
+    let merged := s.sites[i]!.zipWith sharedSite sites
     set {s with sites := s.sites.set! i merged}
     return i
   | none =>
@@ -208,8 +244,9 @@ def intern (block : Block) (sites : List Site) : M Nat := do
 def constant (b : Bool) : Int := if b then -2 else -1
 
 def atSite (site : Site) (fallback : String) : String :=
-  let (file, line, column) := site
-  if file.isEmpty then fallback else s!"{file}:{line}:{column}"
+  match site with
+  | [p] => s!"{p.file}:{p.line}:{p.column}:{p.endLine}:{p.endColumn}"
+  | _ => fallback
 
 -- Slots in a plan are path-local measurement ordinals. Global IDs are
 -- allocated only once we know which continuations can share a block.
@@ -228,8 +265,6 @@ def Plan.withCode (p : Plan) (ops : Code) : Plan :=
   | .ret _ output => .ret ops output
   | .fork _ slot yes no => .fork ops slot yes no
   | .join _ slot yes no rest => .join ops slot yes no rest
-
-def sharedSite (a b : Site) := if a == b then a else nowhere
 
 def sameCode : Code → Code → (rev : Code := []) → Option Code
   | [], [], rev => some rev.reverse

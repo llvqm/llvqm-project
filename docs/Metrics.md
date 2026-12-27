@@ -25,6 +25,12 @@ a fresh schedule. These are structural bounds over the DAG. They include
 all syntactic branches and make no prediction about device calibration,
 latency, probability or subsequent vendor optimizations.
 
+For an [acyclic LLQ 2 program](ControlDevices.md), the device metrics
+apply to its checked schedule. Use [`llvqm profile`](ProfileCost.md)
+to count actual block visits and outcomes, including for a local loop.
+Measured visit counts and hypothetical per-operation costs are reported
+separately from these structural bounds.
+
 ```python
 from llvqm import load, trace
 from llvqm.metrics import Compilation, metrics
@@ -50,6 +56,13 @@ or denied access produces a null peak and an explanation. Neither the
 sampling thread nor timing data participates in candidate selection.
 
 ## Verified search
+
+With calibration, noise and frequency inputs, the search records both
+the structural order and the [estimated order](ProfileCost.md) for the
+same set of eligible candidates. Only `--prefer-estimated` changes which
+order selects the winner. Eligibility still requires transformation,
+target constraints and file readback to pass. A zero-frequency arm
+cannot excuse a device violation.
 
 The default budget is six proposals per device, with seed zero. The
 upper bound is 64. The first proposal always uses the default pass

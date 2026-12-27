@@ -25,7 +25,7 @@ private theorem split_update (t : Fin n) (i : Basis n) (b : Bool) :
   · funext j
     exact update_of_ne j.property _ _
 
-private theorem block_rows {R : Type} [CommRing R] (t : Fin n) (i : Basis n)
+theorem block_rows {R : Type} [CommRing R] (t : Fin n) (i : Basis n)
     (f : ({j : Fin n // j ≠ t} → Bool) → Mat R) (M : Matrix (Basis n) (Basis n) R) :
     let e := Equiv.funSplitAt t Bool
     rows t i ((blockDiagonal f).submatrix e e * M) =

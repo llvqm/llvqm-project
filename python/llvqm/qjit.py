@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import qir
 from .core import DRIVER, Error, _draw_count, digest, invoke, kernel, lean_source, samples_for, width
+from .diagnostics import Diagnostic, LocatedError, operation_site, position
 
 _PROTOCOL = "llvqm.qjit/1"
 
@@ -124,7 +125,13 @@ class FamilySession:
         reply = self._read()
         self._broken = False
         if "error" in reply:
-            raise Error(self._named(str(reply["error"])))
+            message = self._named(str(reply["error"]))
+            if site := operation_site(message):
+                # The JSON-lines protocol uses a compact file:line:column prefix.
+                file, span, reason = site
+                issue = Diagnostic(reason, "llvqm.source", points=[position(file, *span)])
+                raise LocatedError(issue, show_level=False)
+            raise Error(message)
         return wire, reply
 
     def run(self, request, *, samples=None, seed=None, shots=None, rows=None):

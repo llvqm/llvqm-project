@@ -21,6 +21,112 @@ to find a kind of instruction, and `--wire` or `--line` to filter stops.
 `--json` writes a replay record with the checked IR, bindings, samples,
 event list, result and one state window. It can contain source paths and lines.
 
+## Debug a compiled output
+
+```sh
+bin/llvqm -S -g -O2 examples/levels.llq -o small.llqir
+bin/llvqm debug small.llqir --line 13 --samples .25
+bin/llvqm -g -O3 small.llqir -o app
+./app --samples .25
+bin/llvqm debug app --file examples/levels.llq --line 14 --samples .25
+bin/llvqm debug app --step 0 --samples .25 --json
+```
+
+The first command creates `small.llqir` and `small.llqir.debug.json`. The
+linker reads both and writes `app` and `app.debug.json`. It carries the
+original locations through the additional optimizations. The executable
+runs independently. To debug a copy, put its companion beside it using
+the complete new filename followed by `.debug.json`.
+
+In this example the two CX gates cancel after reordering. Step 0 is
+the H from line 9. Step 1 is the Rz from **both** lines 13 and 14.
+Either line stops at the same gate. Use `--file` with the recorded path
+to disambiguate equal line numbers in different modules. Both filters
+must match the same contributor. A removed gate has no step to stop at.
+Use `--json` to inspect `input.changes` for cancellations, exact zero
+rotations, fusions and moves. The changes refer to each rewrite at the
+time it occurred. The final instruction positions are in `input.locations`.
+
+### Separate compilation
+
+```sh
+bin/llvqm -c -g examples/qlink/Prepare.llq examples/qlink/Read.llq
+bin/qlink -g -O3 Prepare.oq Read.oq --stage prep --entry outputPair -o pair
+bin/llvqm debug pair --file examples/qlink/Prepare.llq --line 4 --samples .25,.75
+bin/llvqm debug pair --break measure --samples .25,.75
+```
+
+Compile the defining modules with `-c -g` and request `-g` again at link
+time. The [object](Objects.md) maps a stable module key in the source
+positions to a relocatable path. This also works for modules packaged in an `.aq`. Object creation
+type-checks entry commands without running them and produces no separate
+debug file. A multi-source `llvqm -g` build applies the flag to its temporary
+objects. For an unmarked object or IR without a companion the debugger
+falls back to block and instruction numbers wherever positions are unknown.
+
+### What the companion contains
+
+The `llvqm.debug-info/1` JSON file contains a checked circuit, its hash,
+the output's SHA-256 digest, source locations, optimization changes and
+a checksum. Each mapped instruction has an `origins` array with original
+instruction indices. LLQ ranges use one-based Unicode columns and exclusive
+`endLine` and `endColumn` positions. Origins marked `candidate` are possible
+sites of a shared continuation. The top-level position in such a row is a
+display choice. See [source diagnostics](Inspection.md#read-a-diagnostic)
+for how the terminal and SARIF distinguish candidates from contributing
+instructions. A staged link records each origin's zero-based `part`.
+With [logical LTO](LogicalLTO.md), one rewrite can refer to both the
+end of a stage and the beginning of the next part. The independent
+[host LTO](HostLTO.md) setting preserves these logical stops.
+Files can contain paths, source lines and bound parameter values.
+Review them before sharing them. Imported objects supply coordinates
+even when the original text is unavailable.
+Use [`qstrip -o COPY INPUT`](Binutils.md) to prepare a copy for distribution.
+
+The debugger checks the output and companion and validates the saved
+circuit in the kernel. A mismatch stops debugging. Rebuild with `-g` to
+refresh the pair. A successful rebuild without `-g` retires an intact
+companion belonging to the previous output. Checksums detect accidental
+changes and provide no publisher authentication.
+
+For executables, replay simulates the lowered logical circuit, including
+coherent stages in link order. It never launches the executable or
+opens paths from the source map. Use the same `--samples` values to
+reproduce a path. This feature operates at quantum instruction boundaries.
+It provides no DWARF, native program counters or live process attachment.
+`--diff` starts a fresh comparison from the saved circuit.
+
+## Version 2 stops
+
+Use `-Og` to keep every stop from the checked IR, including all instructions
+emitted by one source statement. Add `-g` to save the map. This works for
+measurements expanded from `measureAll` in version 1, as well as repeated
+visits to the same instruction in a version 2 loop. For an optimized build
+at `-O2`, cancelled gates remain in `changes` and a fused Rz has both
+original ranges in `origins`.
+
+```sh
+bin/llvqm -g -Og -S examples/first-hit-v2.llq -o retry.llqir
+bin/llvqm debug retry.llqir --inputs '{"want":true}' --samples .75,.25 \
+  --line 8 --occurrence 2 --max-steps 12 --json
+```
+
+This returns the state just before the second measurement, at cursor 7
+after one draw. Add `--back 1` to see the preceding H. A portable debug
+build uses the checked IR from the companion and advances a live shot.
+Use `--max-steps` to bound the search in a loop. A step is one instruction
+or terminator. The cursor in the `llvqm.control-stop/1` response is
+zero-based. The event includes its block label and local instruction index.
+
+For a program with Lean callbacks, record a trusted [standalone run](HostLink.md#link-a-version-2-program)
+with `--trace-limit N`. Use `llvqm debug APP --events FILE --break host`
+to locate a call. For a session transcript, the last nonempty line must
+contain the cumulative observation. The debugger checks the recorded
+instructions and control edges against the build, resolves calls from
+the index, and returns `state: null`. Only the recorded prefix is available.
+It does not start the executable or rerun arbitrary host code. Generate the
+trace from the same build and keep the file with its debug companion.
+
 ## Python
 
 ```python

@@ -694,6 +694,261 @@ def chain (edges : List (Nat × Nat)) : Circuit (Vector Bool 3) := do
             self.assertEqual(word(l.run(ir)), "1")
             with self.assertRaisesRegex(l.Error, "Via → Mathlib"):
                 l.compile_source("llq 1\nimport Via\n#run (pure true : Circuit Bool)", paths=[d])
+            # The same Lean module under its object extension must pass the same preflight.
+            obj = Path(d, "Via.olean").rename(Path(d, "Via.oq"))
+            self.compile_cli(obj, "--entry", "value", error="Via → Mathlib")
+            self.compile_cli("-", "-I", d, source="llq 1\nimport Via", error="Via → Mathlib")
+
+    def compile_cli(self, *args, source="", error=None, command="compile", cwd=None):
+        result = subprocess.run([ROOT/"bin/llvqm", command, *args], input=source, cwd=cwd,
+                                capture_output=True, text=True)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(error, result.stderr)
+            self.assertNotIn("PANIC", result.stderr)
+            return result.stderr
+        return result.stdout
+
+    def test_compile_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            def compile_only(*args, error=None):
+                return self.compile_cli(*args, command="-c", cwd=d, error=error)
+
+            src = Path(d)/"bell.llq"
+            src.write_bytes((EX/"bell.llq").read_bytes())
+            self.assertEqual(compile_only("bell.llq"), "")
+            obj = Path(d)/"bell.oq"
+            self.assertTrue(obj.is_file())
+            self.assertFalse((Path(d)/"a.out").exists())
+            self.assertEqual(json.loads(self.compile_cli(obj, "--entry", "bell")), self.bell)
+
+            # A named output sets the module name and may depend on an earlier object.
+            (Path(d)/"main.llq").write_text("llq 1\nimport bell\ndef pair := bell\n")
+            self.assertEqual(compile_only("-o", "build/Quantum/Pair.oq", "main.llq",
+                                          "--root", "build", "-I", "."), "")
+            self.assertFalse((Path(d)/"main.oq").exists())
+            self.assertEqual(l.compile_source("llq 1\nimport Quantum.Pair\n#run pair",
+                                              paths=[d, Path(d)/"build"]), self.bell)
+            compile_only("bell.oq", error="requires .llq")
+            compile_only("bell.llq", "-o", "bell.llq", error=".oq")
+            compile_only("bell.llq", "--entry", "bell", error="--entry")
+            self.assertEqual(src.read_bytes(), (EX/"bell.llq").read_bytes())
+
+    def test_compile_multiple_objects(self):
+        with tempfile.TemporaryDirectory() as d:
+            def compile_only(*args, error=None):
+                return self.compile_cli(*args, command="-c", cwd=d, error=error)
+
+            root = Path(d)
+            (root/"A.llq").write_bytes((EX/"bell.llq").read_bytes())
+            (root/"B.llq").write_text("llq 1\nimport A\ndef pair := bell\n")
+            (root/"other").mkdir()
+            (root/"other/A.llq").write_text("llq 1\ndef other := true\n")
+            compile_only("A.llq", "-o", "combined.oq", "B.llq", error="-o with multiple inputs")
+            compile_only("A.llq", "B.oq", error="requires .llq")
+            compile_only("A.llq", "other/A.llq", error="duplicate output A.oq")
+            if (root/"a.llq").exists():  # case-insensitive filesystem
+                compile_only("A.llq", "other/a.llq", error="duplicate output a.oq")
+            self.assertEqual(list(root.glob("*.oq")), [])
+
+            self.assertEqual(compile_only("A.llq", "B.llq"), "")
+            self.assertEqual({p.name for p in root.glob("*.oq")}, {"A.oq", "B.oq"})
+            self.assertFalse((root/"a.out").exists())
+            self.assertEqual(l.compile_source("llq 1\nimport B\n#run pair", paths=[d]), self.bell)
+
+    def test_compile_import_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/"A.llq").write_text("llq 1\nimport B\ndef result := pair\n#run result\n")
+            (root/"B.llq").write_text("llq 1\nimport C\ndef pair := bell\n")
+            (root/"C.llq").write_bytes((EX/"bell.llq").read_bytes())
+            (root/"C.oq").write_bytes(b"stale object")
+            args = ("A.llq", "B.llq", "C.llq", "-I", ".")
+            self.assertEqual(self.compile_cli(*args, command="-c", cwd=d), "")
+            self.assertEqual(l.compile_source("llq 1\nimport A\n#run result", paths=[d]), self.bell)
+
+            # Detect the cycle before writing even the independent module.
+            previous = {p: p.read_bytes() for p in root.glob("*.oq")}
+            (root/"C.llq").write_text("llq 1\nimport A\n")
+            (root/"D.llq").write_text("llq 1\ndef independent := true\n")
+            message = self.compile_cli("D.llq", *args, command="-c", cwd=d, error="cyclic import")
+            for name in ("A.llq", "B.llq", "C.llq"):
+                self.assertIn(name, message)
+            self.assertEqual({p: p.read_bytes() for p in root.glob("*.oq")}, previous)
+
+    def test_emit_ir(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def emit(*args, error=None):
+                return self.compile_cli(*args, command="-S", cwd=d, error=error)
+
+            self.assertEqual(emit(EX/"rotations.llq"), "")
+            self.assertEqual(l.load(root/"rotations.llqir"), self.rot)
+            emit("-O0", EX/"rotations.llq", "-o", "out/rotate.llqir")
+            self.assertEqual(l.load(root/"out/rotate.llqir"), self.rot)
+            emit(EX/"bell.llq", EX/"feedback.llq", "--entry", "bell")
+            self.assertEqual(l.load(root/"a.llqir"), self.bell)
+            self.assertFalse((root/"bell.llqir").exists())
+            self.assertFalse((root/"feedback.llqir").exists())
+            self.assertFalse((root/"a.out").exists())
+            for flag in (["-c"], ["--stage", "prep"], ["--check-abi"], ["--max-qubits", "2"]):
+                emit(EX/"bell.llq", *flag, error=flag[0])
+            (root/"input.llq").write_bytes((EX/"bell.llq").read_bytes())
+            emit("input.llq", "-o", "input.llq", error="overwrite")
+            emit("a.llqir", error=".llq or .oq")
+            emit(EX/"qlink/Prepare.llq", error="--entry")
+            (root/"Twice.llq").write_text((EX/"bell.llq").read_text()+"\n#run bell\n")
+            self.assertIn("Twice.llq", emit("Twice.llq", error="--entry"))
+            self.assertEqual(json.loads(emit("Twice.llq", "--entry", "bell", "-o", "-")), self.bell)
+
+    def test_emit_ir_per_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def emit(*args, error=None):
+                return self.compile_cli(*args, command="-S", cwd=d, error=error)
+
+            # A default entry in an imported module must not collide with the
+            # importing file's private definition or supply its configuration.
+            source = (EX/"rotations.llq").read_text().replace("def interference", "private def interference")
+            record = 'run_cmd IO.FS.withFile "order" .append fun h => h.putStr "{}"\n'
+            (root/"A.llq").write_text(source + record.format("A"))
+            second = source.replace("theta", "phi").replace("optics", "second")
+            (root/"B.llq").write_text(second.replace("llq 1", "llq 1\nimport A") + record.format("B"))
+            expected = l.compile_source(second)
+            for order in (("B.llq", "A.llq"), ("A.llq", "B.llq")):
+                (root/"order").write_text("")
+                emit(*order)
+                self.assertEqual((root/"order").read_text(), "AB")
+                self.assertEqual(l.load(root/"A.llqir"), self.rot)
+                self.assertEqual(l.load(root/"B.llqir"), expected)
+            (root/"A.llqir").write_bytes(b"previous")
+            emit("B.llq", "A.llq", "-o", "A.llqir", error="multiple outputs")
+            (root/"B.llq").write_text("llq 1\nimport A\n#run missingCircuit\n")
+            emit("A.llq", "B.llq", error="missingCircuit")
+            self.assertEqual((root/"A.llqir").read_bytes(), b"previous")
+            self.assertEqual(l.load(root/"B.llqir"), expected)
+            (root/"Other").mkdir()
+            (root/"Other/A.llq").write_text(source)
+            emit("A.llq", "Other/A.llq", "--root", ".", error="duplicate output A.llqir")
+            self.assertEqual((root/"A.llqir").read_bytes(), b"previous")
+            self.assertFalse(list(root.rglob("*.oq")))
+
+    def test_emit_ir_objects(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, src = Path(d), EX/"qlink"
+            def emit(*args, error=None):
+                return self.compile_cli(*args, command="-S", cwd=d, error=error)
+
+            self.compile_cli(src/"Prepare.llq", src/"Read.llq", command="-c", cwd=d)
+            emit("Prepare.oq", "Read.oq", error="requires --entry")
+            emit(src/"Prepare.llq", "Prepare.oq", error="duplicate input module")
+            emit(src/"Bell.llq", src/"Prepare.llq", "-o", "pair.llqir")
+            self.assertFalse((root/"Prepare.llqir").exists())
+            emit("Prepare.oq", src/"Bell.llq")
+            self.assertEqual(l.load(root/"Bell.llqir"), l.load(root/"pair.llqir"))
+            for lib, read, out in ((src/"Prepare.llq", src/"Read.llq", "source.llqir"),
+                                   ("Prepare.oq", "Read.oq", "object.llqir"),
+                                   ("Prepare.oq", src/"Read.llq", "mixed.llqir")):
+                emit(lib, read, "--entry", "readPair prepare", "-o", out)
+            ir = l.load(root/"source.llqir")
+            self.assertEqual(ir, l.load(root/"object.llqir"))
+            self.assertEqual(ir, l.load(root/"mixed.llqir"))
+            self.assertEqual(word(l.run(ir, [.25, .75])), "11")
+
+    def test_object_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, obj = Path(d)/"original.llq", Path(d)/"Quantum/Bell.oq"
+            src.write_bytes((EX/"bell.llq").read_bytes())
+            self.assertEqual(self.compile_cli(src, "--root", d, "-o", obj), "")
+            src.unlink()
+            self.assertFalse(obj.with_suffix(".olean").exists())
+            consumer = "llq 1\nimport Quantum.Bell\n#run bell"
+            self.assertEqual(l.compile_source(consumer, paths=[d, d]), self.bell)
+            direct = self.compile_cli(obj, "--root", d, "--entry", "bell")
+            self.assertEqual(json.loads(direct), self.bell)
+            self.assertEqual(json.loads(self.compile_cli(obj, "--root", d)), self.bell)
+            self.compile_cli(obj, "--root", d, "--entry", "noSuchEntry", error="noSuchEntry")
+            self.compile_cli(obj, "--root", Path(d)/"other", "--entry", "bell", error="outside --root")
+            # An explicit input is bound to that path, even with other files on -I.
+            alt = Path(d)/"alt/Quantum/Bell.oq"
+            self.compile_cli("-", "-o", alt, "--root", alt.parents[1],
+                             source="llq 1\ndef bell : Circuit Bool := pure true")
+            self.assertEqual(json.loads(self.compile_cli(obj, "--root", d, "-I", alt.parents[1],
+                                                        "--entry", "bell")), self.bell)
+            self.compile_cli("-", "-I", d, "-I", alt.parents[1], source=consumer, error="ambiguous module")
+            olean = obj.with_suffix(".olean")
+            olean.write_bytes(obj.read_bytes())
+            message = self.compile_cli("-", "-I", d, source=consumer, error="ambiguous module")
+            for candidate in (obj, olean):
+                self.assertIn(candidate.name, message)
+
+    def test_object_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            obj = Path(d)/"late-test.oq"
+            args = ("-", "--to", "oq", "-o", obj)
+            source = 'llq 1\ndef late : Circuit Bool := .fail "deferred failure"\n#run late'
+            self.compile_cli(*args, source=source)
+            original = obj.read_bytes()
+            self.compile_cli("--from", "oq", obj, "--entry", "late", error="deferred failure")
+            self.compile_cli("-", "-I", d, source="llq 1\nimport «late-test»\n#run late",
+                             error="deferred failure")
+            cases = [("#run missingEntry", "missingEntry"),
+                     ("#run (pure 5 : Circuit Nat)", "SourceEntry"),
+                     ("#circuit (pure true : Circuit Bool) with (3 : Nat)", "Config")]
+            for command, error in cases:
+                with self.subTest(command=command):
+                    self.compile_cli(*args, source="llq 1\n" + command, error=error)
+                    self.assertEqual(obj.read_bytes(), original)
+            self.compile_cli(*args, "--entry", "late", source=source, error="--entry")
+            self.compile_cli("-", "--to", "oq", source=source, error="-o FILE.oq")
+            self.compile_cli(obj, "-o", obj, error="requires .llq")
+
+    def test_object_family(self):
+        with tempfile.TemporaryDirectory() as d:
+            obj = Path(d)/"Family.oq"
+            self.compile_cli(EX/"family.llq", "-o", obj)
+            for payload in ("1001", "01100100"):
+                n = len(payload)
+                data = ",".join("true" if b == "1" else "false" for b in payload)
+                entry = f"loadV1.measured (request {n} #v[{data}]) with outputConfig {n}"
+                ir = json.loads(self.compile_cli(obj, "--entry", entry))
+                self.assertEqual(ir["registers"], [dict(name="bits", width=n)])
+                self.assertEqual(word(l.run(ir, [.25]*n)), payload)
+
+    def test_object_linked_families(self):
+        # The typed composition in examples/Linked.lean, split across builds.
+        with tempfile.TemporaryDirectory() as d:
+            def build(name, imports, body):
+                src = "llq 1\n" + "".join(f"import {dep}\n" for dep in imports)
+                src += "open LLVQM LLVQM.QJIT\n" + body
+                self.compile_cli("-", "-I", d, "-o", Path(d)/(name+".oq"), source=src)
+
+            build("Shared", [], """def signature : Signature.{1,0,0} where
+  Args T n := Vector T n × (T → Bool)
+  Output _ n _ := Vector Bool n
+  width _ n _ := n
+  read _ _ _ qs := measureAll qs
+  decode _ _ _ v := .ok v""")
+            build("Load", ["Shared"], """def loadBits : Family signature where
+  body _ n payload qs := do
+    for i in [:n] do
+      if h : i < n then
+        if payload.2 payload.1[i] then gate .x qs[i]""")
+            build("Feedback", ["Shared"], """def feedback : Family signature where
+  body _ n _ qs := do
+    if h : 1 < n then
+      if ← measure qs[0] then gate .x qs[1]""")
+            build("Joined", ["Load", "Feedback"], """def joined :=
+  (loadBits.link feedback).specialize ⟨Nat, 3, (#v[2,1,1], fun k => k % 2 == 0)⟩""")
+            cmd = (Path(d)/"Joined.oq", "-I", d, "--entry", "joined")
+            self.assertEqual(word(l.run(json.loads(self.compile_cli(*cmd)), [.25,.75,.25,.75])), "110")
+            (Path(d)/"Shared.oq").unlink()
+            self.compile_cli(*cmd, error="Joined → Load → Shared")
+            self.compile_cli("-", "-I", d, "-o", Path(d)/"Shared.oq",
+                             source="llq 1\nimport Load", error="cyclic import")
 
     def test_bad_graph(self):
         bad = [dict(self.ir, format="junk"), dict(self.ir, registers=[]),
@@ -1290,6 +1545,200 @@ class Interop(unittest.TestCase):
 
 
 class Native(unittest.TestCase):
+    def cli(self, cwd, *args, env=None, error=None):
+        result = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            self.assertFalse(result.stdout)
+        return result.stdout
+
+    def test_qlink_standalone(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d)/"bell.llq"
+            src.write_bytes((EX/"bell.llq").read_bytes())
+            self.assertEqual(self.cli(d, ROOT/"bin/llvqm", "bell.llq"), "")
+            app = Path(d)/"a.out"
+            self.assertTrue(os.access(app, os.X_OK))
+            first = app.read_bytes()
+            self.cli(d, ROOT/"bin/llvqm", src, env=dict(os.environ, LLVM_BIN=d),
+                     error="LLVM tool clang not found")
+            self.assertEqual(app.read_bytes(), first)
+            src.unlink()
+            bare = Path(d)/"bare"
+            bare.mkdir()
+            app = app.rename(bare/"bell")
+
+            def run(*args, **kw):
+                return self.cli(bare, app, *args, env={"PATH": str(bare)}, **kw)
+
+            self.assertIn(run(), ("00\n", "11\n"))
+            self.assertEqual(run("--samples", ".25,.25"), "11\n")
+            self.assertEqual(json.loads(run("--samples", ".75,.75", "--json")),
+                             dict(bits=[False, False], draws=2, measurements=[[0, False], [1, False]]))
+            draws = run("--shots", "20", "--seed", "42")
+            self.assertEqual(draws, run("--shots", "20", "--seed", "42"))
+            self.assertEqual(len(draws.splitlines()), 20)
+            self.assertEqual(set(draws.splitlines()), {"00", "11"})
+            run("--shots", "0", error="positive")
+            run("--samples", ".25", error="not enough samples")
+            run("--samples", "nan,.25", error="[0,1)")
+            run("--samples", ".25,.25", "--seed", "42", error="no --seed")
+
+    def test_saved_ir_standalone(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cli = Path(d), ROOT/"bin/llvqm"
+            src = EX/"qlink"
+            self.cli(d, cli, src/"Prepare.llq", src/"Bell.llq", "-o", "direct")
+            self.cli(d, cli, "-S", src/"Bell.llq", src/"Prepare.llq", env=dict(os.environ, LLVM_BIN=d))
+            isolated = root/"isolated"
+            isolated.mkdir()
+            ir = (root/"Bell.llqir").rename(isolated/"Bell.llqir")
+            # An external Lean process must never be needed for checked IR.
+            fake = isolated/"lean"
+            fake.write_text("#!/bin/sh\nexit 1\n")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(isolated)+os.pathsep+os.environ["PATH"])
+            self.cli(isolated, cli, "Bell.llqir", env=env)
+            self.cli(isolated, ROOT/"bin/qlink", "Bell.llqir", "-o", "app", env=env)
+            for draws, expected in ((".25,.75", "11\n"), (".75,.25", "00\n")):
+                self.assertEqual(self.cli(d, "./direct", "--samples", draws), expected)
+                for exe in ("./a.out", "./app"):
+                    self.assertEqual(self.cli(isolated, exe, "--samples", draws, env={"PATH": d}), expected)
+            first = (isolated/"app").read_bytes()
+            for args, message in [
+                (["--entry", "bell"], "--entry"), (["--stage", "prep"], "--stage"),
+                ([ir], "only input"), ([src/"Bell.llq"], "only input"),
+                (["--max-qubits", "1"], "capacity exceeded"), (["--bind", "bad=1"], "unknown parameter")
+            ]:
+                self.cli(isolated, cli, ir, *args, "-o", "app", error=message)
+            self.cli(isolated, cli, ir, "-o", ir, error="overwrite")
+            self.cli(isolated, cli, ir, "-o", "app", env=dict(env, LLVM_BIN=d), error="clang not found")
+            ir.write_text('{"format": "llvqm.ir/1"}')
+            self.cli(isolated, cli, ir, "-o", "app", error="Bell.llqir")
+            self.assertEqual((isolated/"app").read_bytes(), first)
+
+    def test_saved_ir_specialization(self):
+        with tempfile.TemporaryDirectory() as d:
+            cli = ROOT/"bin/llvqm"
+            self.cli(d, cli, "-S", EX/"rotations.llq", EX/"adaptive.llq")
+            self.cli(d, cli, "rotations.llqir", "-o", "rotate", error="theta")
+            self.assertFalse((Path(d)/"rotate").exists())
+            for suffix in ("llq", "llqir"):
+                src = EX if suffix == "llq" else Path(d)
+                self.cli(d, cli, src/("rotations."+suffix), "--bind", "theta=pi", "-o", "rotate")
+                self.assertEqual(self.cli(d, "./rotate", "--samples", ".75"), "1\n")
+                self.cli(d, cli, src/("adaptive."+suffix), "-o", "feedback-"+suffix)
+            for samples, expected in CASES:
+                args = ("--samples", ",".join(map(str, samples)), "--json")
+                direct = json.loads(self.cli(d, "./feedback-llq", *args))
+                self.assertEqual(word(direct), expected)
+                self.assertEqual(json.loads(self.cli(d, "./feedback-llqir", *args)), direct)
+
+    def test_qlink_multiple_sources(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cli = Path(d), ROOT/"bin/llvqm"
+            scratch = root/"tmp"
+            scratch.mkdir()
+            env = dict(os.environ, TMPDIR=str(scratch))
+            # Explicit sources take precedence over stale objects on the search path.
+            old = root/"Prepare.oq"
+            old.write_bytes(b"existing object")
+            lib, main = EX/"qlink/Prepare.llq", EX/"qlink/Bell.llq"
+            self.assertEqual(self.cli(d, cli, lib, main, "-I", d, "-o", "app", env=env), "")
+            self.assertEqual(self.cli(d, "./app", "--samples", ".25,.75"), "11\n")
+            self.assertEqual(self.cli(d, "./app", "--samples", ".75,.25"), "00\n")
+            self.assertFalse((root/"a.out").exists())
+            first = (root/"app").read_bytes()
+            self.cli(d, cli, lib, main, "-o", "app", env=dict(env, LLVM_BIN=d),
+                     error="LLVM tool clang not found")
+            self.assertEqual((root/"app").read_bytes(), first)
+            self.assertEqual(old.read_bytes(), b"existing object")
+            self.assertEqual(list(root.rglob("*.oq")), [old])
+            self.assertFalse(list(scratch.rglob("entry.lean")))
+
+    def test_qlink_source_imports(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cli = Path(d), ROOT/"bin/llvqm"
+            (root/"Lib").mkdir()
+            (root/"Lib/Gate.llq").write_text("""llq 1
+def turn (q : Qubit) : Circuit Unit := applyGate .rx [q] ["theta"]
+""")
+            (root/"Main.llq").write_text("""llq 1
+import Lib.Gate
+namespace Demo
+private def rotate : Circuit Bool := do
+  let q ← qubit
+  turn q
+  measure q
+#circuit rotate with { params := ["theta"] }
+end Demo
+""")
+            self.cli(d, cli, "Main.llq", "Lib/Gate.llq", "--root", ".", "--bind", "theta=pi")
+            self.assertEqual(self.cli(d, "./a.out", "--samples", ".75"), "1\n")
+            self.assertFalse(list(root.rglob("*.oq")))
+
+    def test_qlink_source_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            cli, lib, read = ROOT/"bin/llvqm", EX/"qlink/Prepare.llq", EX/"qlink/Read.llq"
+            self.cli(d, cli, lib, read, error="missing #run")
+            self.cli(d, cli, lib, lib, error="duplicate input module")
+            self.cli(d, cli, EX/"bell.llq", EX/"feedback.llq", error="multiple entry points")
+            self.cli(d, cli, EX/"bell.llq", EX/"feedback.llq", "--entry", "bell", "-o", "chosen")
+            self.assertEqual(self.cli(d, "./chosen", "--samples", ".25,.75"), "11\n")
+            self.cli(d, cli, lib, read, "--stage", "prep", "--entry", "outputPair", "-o", "staged")
+            self.assertEqual(self.cli(d, "./staged", "--samples", ".25,.75"), "11\n")
+            (Path(d)/"A.llq").write_text("llq 1\nimport B\n")
+            (Path(d)/"B.llq").write_text("llq 1\nimport A\n")
+            self.cli(d, cli, "A.llq", "B.llq", error="cyclic import")
+            self.assertFalse((Path(d)/"a.out").exists())
+
+    def test_qlink_objects(self):
+        with tempfile.TemporaryDirectory() as d:
+            llvqm, qlink = ROOT/"bin/llvqm", ROOT/"bin/qlink"
+            self.cli(d, llvqm, "-c", EX/"qlink/Prepare.llq", EX/"qlink/Read.llq",
+                     env=dict(os.environ, LLVM_BIN=d))
+            self.cli(d, llvqm, "-o", "typed", "Prepare.oq", "--entry", "readPair prepare", "Read.oq")
+            objects = ("Prepare.oq", "Read.oq")
+            self.cli(d, qlink, *objects, "--stage", "prep", "--entry", "outputPair", "-o", "linked")
+            (Path(d)/"Main.llq").write_text("llq 1\nimport Read\n#run readPair prepare\n")
+            self.cli(d, llvqm, "qlink", "Main.llq", "-I", ".", "Prepare.oq", "-o", "mixed")
+            self.cli(d, qlink, "Main.llq", EX/"qlink/Read.llq", "Prepare.oq", "-o", "combined")
+            for app in ("typed", "linked", "mixed", "combined"):
+                self.assertEqual(self.cli(d, "./"+app, "--samples", ".25,.75"), "11\n")
+                self.assertEqual(self.cli(d, "./"+app, "--samples", ".75,.25"), "00\n")
+            # Flipping the first wire after preparing the pair gives opposite bits.
+            self.cli(d, qlink, *objects, "--stage", "prep", "--stage",
+                     "do let a ← qubit; let _ ← qubit; gate .x a", "--entry", "outputPair")
+            self.assertEqual(self.cli(d, "./a.out", "--samples", ".25,.75"), "10\n")
+            self.assertEqual(self.cli(d, "./a.out", "--samples", ".75,.25"), "01\n")
+            self.cli(d, qlink, *objects, error="requires --entry")
+            self.cli(d, qlink, *objects, "--entry", "prep", "-o", "Prepare.oq", error="overwrite")
+            self.cli(d, qlink, *objects, "Prepare.oq", "--entry", "prep", error="duplicate input module")
+            self.cli(d, qlink, *objects, "--entry", "outputPair", "--stage", "qubit >>= gate .x",
+                     error="stage 1 qubit count 1")
+            self.cli(d, qlink, *objects, "--entry", "outputPair", "--stage", "outputPair",
+                     error="stage 1 must have no output")
+
+    def test_qlink_specialization(self):
+        with tempfile.TemporaryDirectory() as d:
+            cli = ROOT/"bin/llvqm"
+            self.cli(d, cli, EX/"rotations.llq", "--bind", "theta=pi", "-o", "apps/rotate")
+            self.assertEqual(self.cli(d, "apps/rotate", "--samples", ".75"), "1\n")
+            self.cli(d, cli, EX/"adaptive.llq", "-o", "feedback")
+            ir = l.load(EX/"adaptive.llq")
+            for samples, expected in CASES:
+                actual = json.loads(self.cli(d, "./feedback", "--samples", ",".join(map(str, samples)), "--json"))
+                self.assertEqual(word(actual), expected)
+                lean = l.run(ir, samples)
+                self.assertEqual(actual, {k: lean[k] for k in ("bits", "measurements", "draws")})
+            self.cli(d, cli, EX/"bell.llq", "--max-qubits", "1", error="capacity exceeded")
+            self.cli(d, cli, EX/"bell.llq", "--bind", "typo=1", error="unknown parameter")
+            self.cli(d, cli, EX/"bell.llq", "-o", "bell.oq", error="llvqm compile")
+
     def test_jit_batches(self):
         from unittest.mock import patch
         from llvqm.core import run_shots

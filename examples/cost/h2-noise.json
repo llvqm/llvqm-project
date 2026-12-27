@@ -1,0 +1,7 @@
+{
+  "schema": "llvqm.noise/1",
+  "id": "unit-factors-1",
+  "device": "h2",
+  "revision": "h2-2026-12-18.1",
+  "factors": {"h": 1, "x": 1, "measure": 1}
+}

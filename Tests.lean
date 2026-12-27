@@ -1,4 +1,7 @@
 import LLVQM
+import LLVQM.Control.Lower
+import LLVQM.Control.Backend
+import LLVQM.Warnings
 import LLVQM.Placement
 import LLVQM.Target.Phase
 import LLVQM.Target.Kingston
@@ -574,8 +577,160 @@ private def testClassical : IO Unit := do
   let quantum ← IO.ofExcept (compile adaptive)
   requireTest (!(LLC.readIR quantum.render).isOk) "accepted quantum IR"
 
+private def testControlIR : IO Unit := do
+  let ports : List Control.Param := [⟨"a", .nat⟩, ⟨"b", .nat⟩]
+  let swap : Control.Program := {
+    entry := 7, inputs := ports
+    blocks := #[{ id := 7, params := ports, term := .jump ⟨7, [.ref "b", .ref "a"]⟩ }] }
+  let c ← IO.ofExcept swap.validate
+  let caps ← IO.ofExcept (Control.Export.ranges c.program [1, 17])
+  requireTest (caps[7]? == some [17, 17]) "missing parallel back-edge bounds"
+  requireTest (Control.Export.certifies c.program [1, 17] caps) "valid range certificate refused"
+  for forged in [[1, 17], [17], [17, 16], [17, 2^64]] do
+    requireTest (!Control.Export.certifies c.program [1, 17] (caps.insert 7 forged))
+      "accepted a forged back edge, arity, input limit or width"
+  let growing : Control.Program := { swap with blocks := #[{
+    id := 7, params := ports, ops := [.compute "next" .add [.ref "a", .nat 1]]
+    term := .jump ⟨7, [.ref "next", .ref "b"]⟩ }] }
+  let growing ← IO.ofExcept growing.validate
+  requireTest (!(Control.Export.ranges growing.program [0, 0]).isOk) "accepted unbounded increment"
+  requireTest (!Control.Export.certifies growing.program [0, 0]
+    (caps.insert 7 [Control.Export.maxNat, 0])) "widening hid overflow"
+  let classical ← IO.ofExcept (Control.readClassical c.render)
+  requireTest (classical.val.program == swap) "cyclic classical graph changed"
+  requireTest (!(readIR c.render).isOk) "version 2 accepted as a version 1 flow"
+  let gates := Gate.all.map fun g =>
+    Control.Instruction.gate g (List.range g.arity) (List.replicate g.parameters "pi/3")
+  let q : Control.Program := {
+    entry := 9, qubits := 3, registers := [⟨"bits", 2⟩]
+    blocks := #[
+      { id := 4, params := [⟨"b", .bool⟩], term := .ret [.ref "b", .ref "b"] },
+      { id := 9, ops := gates ++ [.barrier [0, 1], .reset 2, .measure "m" 0]
+        term := .br (.ref "m") ⟨4, [.ref "m"]⟩ ⟨9, []⟩ }] }
+  let checked ← IO.ofExcept q.validate
+  for target in ["qasm", "qpy", "qir"] do
+    let exported ← IO.ofExcept (Control.Export.prepare checked (Lean.Json.mkObj []) none [] target)
+    requireTest (exported.blocks.map (·.term) == q.blocks.map (·.term)) "export changed control flow"
+  let joined : Control.Terminator := .br (.bool true) ⟨4, [.bool true]⟩ ⟨4, [.bool false]⟩
+  let .test _ (.phi .one 4 [.bool true]) (.phi .zero 4 [.bool false]) :=
+    Control.Backend.exit .qir joined | throw (IO.userError "lost phi predecessor")
+  for fmt in [Control.Backend.Format.qpy, .qasm] do
+    let .test _ (.scratch 4 [.bool true]) (.scratch 4 [.bool false]) :=
+      Control.Backend.exit fmt joined | throw (IO.userError "wrong parallel transfer")
+  let again ← IO.ofExcept (Control.readIR checked.render)
+  requireTest (again.program == q && !again.classical.isOk) "quantum control round trip"
+  let invalid : Control.Program := { entry := 1, blocks := #[
+    { id := 1, ops := [.compute "b" .not [.nat 1]], term := .ret [] }] }
+  requireTest (!invalid.validate.isOk) "type error in a directly constructed program"
+
+private def testClassicalMachine : IO Unit := do
+  let ports : List Control.Param := [⟨"a", .nat⟩, ⟨"b", .nat⟩]
+  let p : Control.Program := {
+    inputs := ports, entry := 20, registers := [⟨"answer", 1⟩]
+    blocks := #[
+      { id := 20, params := ports, ops := [.compute "less" .lt [.ref "a", .ref "b"]]
+        term := .br (.ref "less") ⟨20, [.ref "b", .ref "a"]⟩ ⟨7, [.ref "a"]⟩ },
+      { id := 7, params := [⟨"n", .nat⟩], ops := [.compute "ok" .eq [.ref "n", .nat (2^100)]]
+        term := .ret [.ref "ok"] }] }
+  let c ← IO.ofExcept <| p.validate >>= Control.Checked.classical
+  let inputs := [("b", Control.Value.nat (2^100)), ("a", .nat 0)]
+  let initial ← IO.ofExcept (Control.start c inputs)
+  let .running s := Control.advance 5 initial | throw (IO.userError "early return")
+  requireTest (s.block == 7 && s.instruction == 1 && s.steps == 5) "paused cursor"
+  let .returned [true] 6 := Control.advance 1 (.running s) | throw (IO.userError "parallel swap")
+  for n in [:7] do
+    let r := Control.advance (6 - n) (Control.advance n initial)
+    let .returned [true] 6 := r | throw (IO.userError "split observation")
+  requireTest (!(Control.start c (inputs ++ inputs)).isOk) "duplicate input"
+  requireTest (!(Control.start c inputs (some 100)).isOk) "initial memory budget"
+  let limited ← IO.ofExcept (Control.start c inputs (some 102))
+  let .returned [true] 6 := Control.advance 7 limited | throw (IO.userError "old frame retained")
+  let grow : Control.Program := { entry := 0, blocks := #[
+    { id := 0, ops := [.compute "square" .mul [.nat 10, .nat 10]], term := .ret [] }] }
+  let machine ← IO.ofExcept <| grow.validate >>= Control.Checked.classical
+  let start ← IO.ofExcept (Control.start machine [] (some 6))
+  let .failed reason atOp := Control.advance 5 start | throw (IO.userError "memory budget")
+  requireTest (reason.startsWith "memory_limit" && atOp.steps == 1 && atOp.instruction == 0)
+    "failed instruction location"
+
+private def testControlHost : IO Unit := do
+  let divisible := fun (n k : Nat) => k != 0 && n % k == 0
+  let fn : Control.Source.Fn := {
+    name := "test", args := [⟨"n", .nat⟩], result := .scalar .bool
+    body := [.ret (.host "divisible" (Control.Source.callback divisible)
+      [.localVar "n", .lit (.nat 7)])] }
+  let resolved ← IO.ofExcept (Control.Source.resolveEntry true [fn] ⟨"test", [.port ⟨"x", .nat⟩]⟩)
+  let l := Control.Source.liveness resolved.program
+  requireTest (l.valid resolved.program) "missing live source input"
+  requireTest (!({l with live := {}} : Control.Source.Projection).valid resolved.program)
+    "accepted a missing input"
+  requireTest (!({l with params := {}} : Control.Source.Projection).valid resolved.program)
+    "accepted stale destination parameters"
+  let lowered ← IO.ofExcept (Control.Source.lower true [fn] ⟨"test", [.port ⟨"x", .nat⟩]⟩)
+  requireTest (lowered.hosts == #["test → divisible"]) "host call chain"
+  let hidden := {lowered with hosts := #[]}
+  requireTest (!hidden.portable.isOk) "host operation escaped through the summary"
+  let r ← IO.ofExcept (Control.startHost lowered.program "{\"x\":\"21\"}")
+  let .running s := Control.advance 1 r | throw (IO.userError "host prematurely returned")
+  requireTest (s.steps == 1 && s.instruction == 1) "host accounting"
+  let .returned [true] 2 := Control.advance 1 (.running s) | throw (IO.userError "host resume")
+  let bad := {fn with body := [.ret (.host "divisible" (Control.Source.callback divisible)
+    [.localVar "n", .lit (.bool false)])]}
+  requireTest (!(Control.Source.lower true [bad] ⟨"test", [.constant (.nat 21)]⟩).isOk)
+    "unchecked host arguments"
+
+private def testFeedback : IO Unit := do
+  let p : Control.Program := {
+    entry := 8, qubits := 1, registers := [⟨"out", 1⟩]
+    blocks := #[
+      { id := 8, ops := [.gate .h [0] [], .measure "m" 0]
+        term := .br (.ref "m") ⟨9, [.ref "m"]⟩ ⟨8, []⟩ },
+      { id := 9, params := [⟨"hit", .bool⟩], ops := [.reset 0], term := .ret [.ref "hit"] }] }
+  let checked ← IO.ofExcept p.validate
+  let start ← IO.ofExcept (Control.startShot checked [] (Control.replay #[0.75, 0.25, 0.5]))
+  let retry := start.advance 3
+  let .running cursor := retry.status | throw (IO.userError "retry not taken")
+  requireTest (cursor.block == 8 && cursor.instruction == 0 && retry.draws == 1) "retry cursor"
+  let hit := retry.advance 3
+  let some v := hit.state? | throw (IO.userError "lost quantum state")
+  requireTest (hit.draws == 2 && v.probabilityOne 0 > 0.999) "post-measurement state"
+  let done := hit.advance 2
+  let .returned [true] 8 := done.status | throw (IO.userError "feedback return")
+  let some reset := done.state? | throw (IO.userError "lost reset state")
+  requireTest (done.draws == 3 && reset.probabilityOne 0 == 0) "reset draw"
+  let short ← IO.ofExcept (Control.startShot checked [] (Control.replay #[0.75]))
+  let before := short.advance 4
+  let failed := before.advance 100
+  let .failed _ atOp := failed.status | throw (IO.userError "missing draw accepted")
+  requireTest (atOp.steps == 5 && atOp.instruction == 1 && failed.draws == 1 &&
+    (← IO.ofExcept failed.snapshot) == (← IO.ofExcept before.snapshot)) "failure changed state"
+
+private def testWarnings : IO Unit := do
+  -- The first result is used only for feedback, the second only in a
+  -- shared successor. Constant output bits never count as slot zero.
+  let flow : Flow := {
+    qubits := 2, registers := [⟨"out", 1⟩]
+    blocks := #[
+      { output := [1] },
+      { test := -2, one := 0, zero := 0 },
+      { ops := [⟨"measure", [0], [], 0⟩, ⟨"measure", [1], [], 1⟩], test := 0, one := 1, zero := 0 }] }
+  let p ← IO.ofExcept flow.validate
+  requireTest (← IO.ofExcept p.warnings).isEmpty "used feedback or output was reported unused"
+  let sparse := { flow with qubits := 100000, blocks := #[
+    { ops := [⟨"measure", [0], [], 0⟩], output := [-1] }] }
+  requireTest ({ sparse with qubits := 2^50 }.validate.isOk == false)
+    "oversized warning input bypassed validation"
+  let q ← IO.ofExcept sparse.validate
+  requireTest ((← IO.ofExcept q.warnings).map (·.code) == #["unused-measurement", "unused-qubit"])
+    "unused measurement or sparse qubit width"
+
 def main : IO Unit := do
+  testFeedback
+  testControlHost
+  testClassicalMachine
+  testControlIR
   testClassical
+  testWarnings
   testPassLaws
   testFamily
   testGateSupport
@@ -645,7 +800,9 @@ def main : IO Unit := do
   requireTest (!Routing.validView feedback.flow nodes {} live) "missing branch certificate"
   requireTest (sites.size == feedback.flow.blocks.size) "source map block count"
   for b in feedback.flow.blocks, rows in sites do
-    requireTest (rows.length == b.ops.length && rows.all (fun row => row.2.1 > 0 && row.2.2 > 0))
+    requireTest (rows.length == b.ops.length && rows.all (fun sites =>
+      !sites.isEmpty && sites.all (fun r => r.line > 0 && r.column > 0 &&
+        (r.endLine > r.line || (r.endLine == r.line && r.endColumn > r.column)))))
       "source map instructions"
   let draws := #[0.25, 0.75, 0.25, 0.75]
   let observed ← IO.ofExcept (feedback.observe draws [] 4 7 2 0)

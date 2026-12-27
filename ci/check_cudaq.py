@@ -175,6 +175,19 @@ def execute(compiler, target, folder, name, source):
     return invoke([exe], cwd=folder)
 
 
+def validate_control(text, expected):
+    counts = {}
+    for line in text.splitlines():
+        tag, bits, count = line.split()
+        require(tag == "sample" and bits in expected and bits not in counts, "unexpected control output")
+        counts[bits] = int(count)
+    require(sum(counts.values()) == SHOTS, "incorrect control sample total")
+    for bits, probability in expected.items():
+        require(abs(counts.get(bits, 0)/SHOTS - probability) < 0.125,
+                f"unexpected control frequency for {bits}")
+    return counts
+
+
 def check_target(target, compiler, report):
     if compiler is None:
         return dict(status="unavailable", reason="nvq++ is not on PATH")
@@ -200,6 +213,19 @@ def check_target(target, compiler, report):
             row = validate(name, output, expected, keys)
             row["sourceSHA256"] = hashlib.sha256(source).hexdigest()
             report["cases"].append(row)
+            print(f"{target} {name} passed", file=sys.stderr, flush=True)
+        # The retry returns parity of a geometric count. The feedback
+        # program flips a spectator on every one and returns both parities.
+        for name, inputs, expected in [
+            ("first-hit-v2", {"want": True}, {"0": 1/3, "1": 2/3}),
+            ("feedback-v2", {"rounds": "3"}, {"00": 0.5, "11": 0.5}),
+        ]:
+            ir = llvqm.load(BASE/"examples"/(name+".llq"), verify_only=True)
+            source = llvqm.export(ir, "cudaq", inputs=inputs)
+            output = execute(compiler, target, folder, name, source)
+            counts = validate_control(output, expected)
+            report["cases"].append(dict(name=name, samples=counts,
+                                        sourceSHA256=hashlib.sha256(source).hexdigest()))
             print(f"{target} {name} passed", file=sys.stderr, flush=True)
     return dict(status="passed")
 

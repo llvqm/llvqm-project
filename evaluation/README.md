@@ -12,6 +12,29 @@ Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candid
 
 Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. After a pass, follow the [publication steps](../docs/releases/README.md). A pass gives no quantitative evidence about developer performance relative to LLVM.
 
+## Recheck v0.1.3
+
+Use the [source record](../docs/releases/v0.1.3-candidate.json) and
+[Linux record](../docs/releases/v0.1.3-linux-x86_64-candidate.json)
+with their matching downloads under `dist/`. Follow the
+[technical checks](#reproduce-the-technical-checks) for the source archive.
+Replace `candidate-ID` with the verification directory name printed by
+`ci/check_candidate.py`.
+
+```sh
+LLVQM_ROOT="$SUITE_ROOT" "$python" evaluation/decision.py \
+  dist/llvqm-0.1.3.tar.gz dist/checks/candidate-ID
+"$python" evaluation/linux_decision.py \
+  dist/llvqm-0.1.3-linux-x86_64.tar.gz dist/llvqm-0.1.3.tar.gz
+```
+
+The [source assessment](../docs/releases/v0.1.3.md) and
+[Linux assessment](../docs/releases/v0.1.3-linux-x86_64/README.md)
+apply to separate archives. The Linux archive embeds the build commit.
+Use the listed branch build even when the PR build reports the same
+source digest. The [toolchain checks](../docs/releases/v0.1.3-toolchain.md)
+record the five host routes and the four GCC tasks.
+
 ## Recheck v0.1.2
 
 Use a checkout containing the [source record](../docs/releases/v0.1.2-candidate.json)

@@ -1,0 +1,11 @@
+llc 2
+
+control def parity (n : Nat) : Bool := do
+  let mut k := n
+  let mut odd := false
+  while k != 0 do
+    k := k - 1
+    odd := !odd
+  return odd
+
+#run parity (input Nat "n")

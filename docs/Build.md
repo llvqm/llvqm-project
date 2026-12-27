@@ -10,6 +10,10 @@ versioned Linux installations such as `/usr/lib/llvm-18/bin`, then PATH.
 The search skips Lean's private clang. Source input (`.llq`) also needs
 Lean 4.36.0 on PATH. A built compiler can process `.llqir` without it.
 
+Both LLQ 1 and [acyclic LLQ 2](ControlDevices.md) support offline build
+and readback. For reproducible comparisons using measured branch counts
+and versioned calibration and noise data, see [profile-guided placement](ProfileCost.md).
+
 ```sh
 bin/llvqm build examples/bell.llq --target all --json > bell.json
 bin/llvqm verify-build bell.json

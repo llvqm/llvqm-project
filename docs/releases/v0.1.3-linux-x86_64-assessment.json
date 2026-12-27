@@ -1,0 +1,23 @@
+{
+  "archive": "6e24627b4c374c141b613f79dbe5832b61bd9ccea44ab204d5304a6b0b83257e",
+  "commit": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+  "files": 296,
+  "gates": {
+    "agent": "pass",
+    "files": "pass",
+    "identity": "pass",
+    "smoke": "pass"
+  },
+  "reasons": [],
+  "review": {
+    "agent": "Codex",
+    "archive": "6e24627b4c374c141b613f79dbe5832b61bd9ccea44ab204d5304a6b0b83257e",
+    "decision": "approve",
+    "reason": "I matched the branch artifact to the source commit and verified all 296 files, both x86_64 ELF executables, startup instructions and notices. Linux CI confirmed relocation, four reproducible examples, standalone linking, three device readbacks and qJIT model switching.",
+    "version": "0.1.3"
+  },
+  "schema": "llvqm.linux-assessment/1",
+  "source": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+  "verdict": "pass",
+  "version": "0.1.3"
+}

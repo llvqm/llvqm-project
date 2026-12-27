@@ -184,6 +184,9 @@ def expected(program, rounding, rules=None):
 
 
 def _decode(data):
+    # The OpenQASM grammar finder imports this module during import.
+    # Load it first to avoid recursively re-entering the finder.
+    import importlib.util
     import openqasm3
     from openqasm3 import ast as a
 

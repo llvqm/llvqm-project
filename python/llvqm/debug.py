@@ -1,8 +1,10 @@
 """Replay a single local execution. Keep one bounded pre-instruction view."""
 from copy import deepcopy
+from pathlib import Path
 
 from .build import _input
-from .core import Error, FOLD_PASSES, digest, inverse_rule, kernel, samples_for
+from .core import Error, digest, kernel, samples_for
+from .debug_info import _advance, _locations_after, _origins, _points, matches_file, read_info
 
 KINDS = ("gate", "barrier", "measure", "reset", "branch", "jump", "return")
 
@@ -42,12 +44,28 @@ def _annotate(events, sites):
     return events
 
 
+def _debug_input(source, entry, fmt, paths):
+    if not isinstance(source, dict) and str(source) != "-" and fmt is None:
+        path = Path(source)
+        if path.suffix == ".oq":
+            raise Error("select an entry with llvqm -S -g --entry EXPR and debug the resulting .llqir")
+        if path.suffix != ".llq":
+            saved = read_info(path)
+            if saved is not None:
+                if entry is not None:
+                    raise Error("--entry requires Lean DSL input")
+                return saved
+            if path.suffix[1:] not in ("llqir", "json", "ir", "ll", "qir", "qasm", "qpy"):
+                raise Error(f"missing {path}.debug.json, rebuild with -g")
+    return _input(source, entry, fmt, paths)
+
+
 class Debugger:
     """Step through the recorded path. Every move replays the same validated input."""
 
     def __init__(self, source, samples=None, *, entry=None, fmt=None, paths=(), bindings=(),
                  seed=0, max_qubits=20, max_amplitudes=256, offset=0):
-        self._input = _input(source, entry, fmt, paths)
+        self._input = _debug_input(source, entry, fmt, paths)
         self._sites = _locations(self._input)
         self._samples = samples_for(self._input["ir"], samples, seed)
         self._bindings = _pairs(bindings)
@@ -94,7 +112,7 @@ class Debugger:
     def back(self, count=1):
         return self.seek(self._cursor - _natural(count, "step count"))
 
-    def until(self, kind=None, *, wire=None, line=None, occurrence=1, include_current=False):
+    def until(self, kind=None, *, wire=None, line=None, file=None, occurrence=1, include_current=False):
         """Search forward on this path for the nth matching event."""
         if kind is not None and kind not in KINDS:
             raise Error("unknown breakpoint kind")
@@ -104,21 +122,36 @@ class Debugger:
             _natural(wire, "wire")
         if line is not None and not _natural(line, "source line"):
             raise Error("source lines start at one")
+
+        def matches(point):
+            return (line is None or line == point.get("line")) and matches_file(file, point)
+
         for row in self._events[self._cursor + int(not include_current):]:
             if kind is not None and row["kind"] != kind:
                 continue
             if wire is not None and wire not in row.get("wires", []):
                 continue
-            if line is not None and line != row.get("source", {}).get("line"):
-                continue
+            if line is not None or file is not None:
+                if not any(matches(p) for p in _points(row.get("source"))):
+                    continue
             occurrence -= 1
             if not occurrence:
                 return self.seek(row["index"])
-        raise Error("no matching breakpoint on this execution path")
+        message = "no matching breakpoint on this execution path"
+        if line is not None and not any(matches(p) for site in self._sites.values() for p in _points(site)):
+            for edit in self._input.get("changes", ()):
+                if "instruction" not in edit and any(matches(p) for p in edit["originals"]):
+                    raise Error(f'{message}. Optimization removed an operation on line {line} '
+                                f'({edit["rule"]}). {edit["reason"]}')
+            if not self._sites:
+                message += ". No source positions available. Rebuild the defining modules and output with -g"
+        raise Error(message)
 
-    def compare(self, *, passes=None, stages=(), jit=False):
+    def compare(self, *, passes=None, stages=(), jit=False, level=None, tune="generic"):
         """Compare adjacent stages and optionally the ORC path at each stage."""
-        return _compare(self, passes, stages, jit)
+        if level is not None and passes is not None:
+            raise Error("choose either an optimization level or passes")
+        return _compare(self, passes, stages, jit, level, tune)
 
     def record(self):
         return deepcopy(dict(schema="llvqm.debug/1", input=self._input, bindings=self._bindings,
@@ -157,12 +190,19 @@ def describe(record):
     pos = f'block {step["block"]}, instruction {step["instruction"]}'
     if src:
         pos = f'{src["file"]}:{src["line"]}:{src["column"]}  ({pos})'
+        if src.get("candidate"):
+            pos = "Candidate " + pos
     kind = step["kind"]
     name = step.get("name", kind)
     wires = ", ".join(f"q{q}" for q in step.get("wires", ()))
     rows = [f'Step {step["index"]} of {len(record["events"])-1}  {name} {wires}  {pos}']
     if src and "text" in src:
         rows.append("  " + src["text"].strip())
+    for point in sorted(_points(src), key=lambda p: bool(p.get("candidate")))[1:]:
+        label = "Candidate" if point.get("candidate") else "Also from"
+        rows.append(f'  {label} {point["file"]}:{point["line"]}:{point["column"]}')
+        if "text" in point:
+            rows.append("  " + point["text"].strip())
     if kind in ("measure", "reset"):
         rows.append(f'  P(1) {step["p1"]}  sample[{step["draws"]}] {step["sample"]}  '
                     f'bit {int(step["bit"])}')
@@ -230,86 +270,6 @@ def difference(reference, other):
     return None
 
 
-def _origins(ir, sites):
-    return {(i, j): [sites.get((i, j), dict(block=i, instruction=j))]
-            for i, block in enumerate(ir["blocks"]) for j in range(len(block["ops"])+1)}
-
-
-def _locations_after(origins):
-    return {key: points[0] for key, points in origins.items()
-            if len(points) == 1 and "line" in points[0]}
-
-
-def _rotations(items, rounds, block, changes):
-    # Lean supplies zero positions after each exact fusion round, including
-    # for symbolic angles. Here we only combine their source locations.
-    for positions in [*rounds, []]:
-        stack = []
-        for op, points, start in items:
-            if (stack and op["name"] == "rz" and stack[-1][0]["name"] == "rz"
-                    and stack[-1][0]["wires"] == op["wires"]):
-                stack[-1][1].extend(points)
-            else:
-                stack.append((op, points, start))
-        removed = set(positions)
-        for j in positions:
-            changes.append(dict(rule="merge-rz", block=block, originals=stack[j][1],
-                                reason="An exact zero Z rotation is the identity.", zero=True))
-        items = [item for j, item in enumerate(stack) if j not in removed]
-    return items
-
-
-def _explain(previous, current, stage, origins):
-    """Track exact source indices across nested cancellations and adjacent Rz runs."""
-    rules = [stage] if isinstance(stage, str) else stage
-    result, changes = {}, []
-    folds = (kernel(previous, "foldTrace", passes=rules)
-             if len(rules) == 1 and rules[0] in FOLD_PASSES and previous != current else None)
-    rotations = rules == ["merge-rz"]
-    erased = kernel(previous, "erased") if rotations and previous != current else None
-    for i, (before, after) in enumerate(zip(previous["blocks"], current["blocks"], strict=True)):
-        stack = []
-        for j, op in enumerate(before["ops"]):
-            points = list(origins[i, j])
-            if folds is not None:
-                action = folds[i][j]
-                start = j
-                if action in ("merge", "cancel"):
-                    _, left, start = stack.pop()
-                    points = left + points
-                if action in ("drop", "cancel"):
-                    changes.append(dict(rule=rules[0], block=i, originals=points, zero=True,
-                                        reason="The exact operator is the identity, including its phase."))
-                elif action in ("keep", "merge"):
-                    stack.append((op if action == "keep" else None, points, start))
-                else:
-                    raise Error("unknown folding decision")
-                continue
-            if stack and not rotations:
-                prev = stack[-1][0]
-                rule = inverse_rule(prev["name"], prev["wires"], op["name"], op["wires"])
-                if rule in rules:
-                    _, removed, _ = stack.pop()
-                    changes.append(dict(rule=rule, block=i, originals=removed+points,
-                                        reason="Adjacent inverse gates cancel."))
-                    continue
-            stack.append((op, points, j))
-        if erased:
-            stack = _rotations(stack, erased[i], i, changes)
-        for j, ((op, points, start), target) in enumerate(zip(stack, after["ops"], strict=True)):
-            if op is None:
-                changes.append(dict(rule=rules[0], block=i, instruction=j, originals=points,
-                                    reason="Adjacent gates on the same wires add their exact angles."))
-            elif op["name"] != target["name"] or op["wires"] != target["wires"]:
-                raise Error("rewrite location does not match the reconstructed instruction")
-            elif rules == ["merge-rz"] and op["name"] == "rz" and len(points) > len(origins[i, start]):
-                changes.append(dict(rule="merge-rz", block=i, instruction=j, originals=points,
-                                    reason="Adjacent Z rotations on one wire add their exact angles."))
-            result[i, j] = points
-        result[i, len(after["ops"])] = origins[i, len(before["ops"])]
-    return result, changes
-
-
 def _edits(before, after, origins):
     """Explain user-supplied stages conservatively. No equivalence is implied."""
     from itertools import zip_longest
@@ -367,8 +327,8 @@ def _findings(row, expected, actual, comparison):
                 candidates=candidates, explanation=summary, **mismatch)
 
 
-def _compare(session, passes, stages, jit):
-    from .core import trace_steps
+def _compare(session, passes, stages, jit, level, tune):
+    from .core import level_steps, trace_steps
     from .qir import observe as observe_jit
 
     records = []
@@ -405,13 +365,14 @@ def _compare(session, passes, stages, jit):
         records.append(row)
 
     inspect("input", ir, sources, [])
-    for after, trace in trace_steps(ir, passes):
+    steps = trace_steps(ir, passes) if level is None else level_steps(ir, level, session._bindings, tune=tune)
+    for after, trace in steps:
         stage = trace["pass"]
-        sources, changes = _explain(ir, after, stage, sources)
+        sources, changes = _advance(ir, after, trace, sources)
         inspect(stage if isinstance(stage, str) else " + ".join(stage), after, sources, changes, trace)
         ir = after
     for label, source in stages:
-        src = _input(source, None, None, ())
+        src = _debug_input(source, None, None, ())
         after = src["ir"]
         changes = _edits(ir, after, sources)
         sites = _locations(src)
@@ -449,6 +410,8 @@ def describe_comparison(report):
         point = event.get("source")
         where = (f'{point["file"]}:{point["line"]}' if point else
                  f'block {event.get("block", "?")}, instruction {event.get("instruction", "?")}')
+        if point and point.get("candidate"):
+            where = "candidates " + ", ".join(f'{p["file"]}:{p["line"]}' for p in _points(point))
         detail = ", ".join(f'{k}={event.get(k)}' for k in issue["fields"])
         rows.append(f'{label}  {where}  {event.get("kind", "result")}  {detail}')
     rows.append(issue["explanation"])

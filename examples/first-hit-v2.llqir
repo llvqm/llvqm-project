@@ -1,0 +1,33 @@
+{
+  "format": "llvqm.ir/2",
+  "inputs": [{"name": "want", "type": "Bool"}],
+  "qubits": 1,
+  "params": [],
+  "coefficients": {"name": null, "features": [], "symbols": [], "equations": [], "hadamard": ["h"]},
+  "registers": [{"name": "out", "width": 1}],
+  "entry": 0,
+  "blocks": [
+    {
+      "id": 0, "params": [{"name": "want", "type": "Bool"}], "ops": [],
+      "term": {"op": "jump", "edge": {"target": 1, "args": [{"ref": "want"}, {"bool": false}]}}
+    },
+    {
+      "id": 1, "params": [{"name": "w", "type": "Bool"}, {"name": "prev", "type": "Bool"}],
+      "ops": [
+        {"op": "gate", "name": "h", "wires": [0], "angles": []},
+        {"op": "measure", "out": "bit", "wire": 0},
+        {"op": "not", "out": "now", "args": [{"ref": "prev"}]},
+        {"op": "eq", "out": "hit", "args": [{"ref": "bit"}, {"ref": "w"}]}
+      ],
+      "term": {
+        "op": "br", "cond": {"ref": "hit"},
+        "one": {"target": 2, "args": [{"ref": "now"}]},
+        "zero": {"target": 1, "args": [{"ref": "w"}, {"ref": "now"}]}
+      }
+    },
+    {
+      "id": 2, "params": [{"name": "answer", "type": "Bool"}], "ops": [],
+      "term": {"op": "return", "bits": [{"ref": "answer"}]}
+    }
+  ]
+}

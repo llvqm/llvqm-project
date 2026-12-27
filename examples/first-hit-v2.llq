@@ -1,0 +1,12 @@
+llq 2
+
+control def firstHit (want : Bool) : Bool := do
+  let q ← qubit
+  let mut odd := false
+  repeat
+    gate .h q
+    let bit ← measure q
+    odd := !odd
+    if bit == want then return odd
+
+#run firstHit (input Bool "want")

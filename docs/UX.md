@@ -1,5 +1,7 @@
 # Comparing developer tasks with LLVM
 
+See the [separate GNU GCC comparison](GCC.md) for the four automated tasks in issue 166.
+
 **On hold for v0.1.0.** The proposed 12-developer comparison is suspended.
 A replacement method remains undecided. The original protocol below is kept
 for reference. CI continues to check the fixtures, graders and thresholds.

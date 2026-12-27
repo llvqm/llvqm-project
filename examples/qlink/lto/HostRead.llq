@@ -1,0 +1,17 @@
+llq 2
+import Prep2
+
+@[noinline] def selectBit (bit keep : Bool) : Bool :=
+  if keep then bit else !bit
+
+control def hostRead (keep : Bool) : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  cx a b
+  let m ← measure a
+  let chosen ← host selectBit m keep
+  if chosen then gate .x b
+  let r ← measure b
+  return (m, r)
+
+#run hostRead (input Bool "keep")

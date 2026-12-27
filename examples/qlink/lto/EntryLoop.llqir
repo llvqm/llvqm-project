@@ -1,0 +1,29 @@
+{
+  "format": "llvqm.ir/2",
+  "inputs": [{"name": "want", "type": "Bool"}],
+  "qubits": 1,
+  "params": [],
+  "coefficients": {"name": null, "features": [], "symbols": [], "equations": [], "hadamard": ["h"]},
+  "registers": [{"name": "out", "width": 1}],
+  "entry": 41,
+  "blocks": [
+    {
+      "id": 5, "params": [{"name": "answer", "type": "Bool"}],
+      "ops": [],
+      "term": {"op": "return", "bits": [{"ref": "answer"}]}
+    },
+    {
+      "id": 41, "params": [{"name": "want", "type": "Bool"}],
+      "ops": [
+        {"op": "gate", "name": "h", "wires": [0], "angles": []},
+        {"op": "measure", "out": "bit", "wire": 0},
+        {"op": "eq", "out": "hit", "args": [{"ref": "bit"}, {"ref": "want"}]}
+      ],
+      "term": {
+        "op": "br", "cond": {"ref": "hit"},
+        "one": {"target": 5, "args": [{"ref": "bit"}]},
+        "zero": {"target": 41, "args": [{"ref": "want"}]}
+      }
+    }
+  ]
+}

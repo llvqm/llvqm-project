@@ -1,0 +1,32 @@
+{
+  "archive": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+  "audited": 332,
+  "commit": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+  "evidence": "1180cb6cf4ec22f7a0f5fa5ffb83e77771c1e254eeee52deb26a1f14cb947e48",
+  "gates": {
+    "agent": "pass",
+    "ci": "pass",
+    "files": "pass",
+    "identity": "pass",
+    "proofs": "pass"
+  },
+  "reasons": [],
+  "rechecked": 6,
+  "review": {
+    "agent": "Codex",
+    "archive": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+    "decision": "approve",
+    "reason": "All 420 source files match the tested commit. Linux and macOS passed 685 tests and the same 332-result Lean audit. I reproduced the interpreter and JIT traces, rechecked six device files and verified that LLVM 18 and 23 encode the same H2 instructions.",
+    "version": "0.1.3"
+  },
+  "schema": "llvqm.assessment/2",
+  "source": "7fb9e2764214dc946d9cf901618bc1673106628058405c57d6627216a8301f9b",
+  "tests": {
+    "integration": 15,
+    "interop": 104,
+    "native": 133,
+    "python": 433
+  },
+  "verdict": "pass",
+  "version": "0.1.3"
+}

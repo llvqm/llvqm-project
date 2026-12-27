@@ -1,8 +1,9 @@
 import LLVQM.Classical
+import LLVQM.Control.Interpreter
 import LLVQM.Interference
 import LLVQM.Readout
 import LLVQM.Optimize
-import Lean.Elab.BuiltinCommand
+import LLVQM.Object
 
 namespace LLVQM
 
@@ -51,23 +52,46 @@ end LLVQM
 export LLVQM (Circuit Qubit Readout qubit reset barrier measure measureAll measureWith applyGate gate cx)
 
 open Lean Elab Command in
-elab "#run " value:term : command => do
-  if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
-    elabCommand (← `(#eval LLVQM.emitEntry $value))
+private def defaultEntry (call : Term) (kind := "#run") : CommandElabM Unit := do
+  if (← IO.getEnv "LLVQM_OBJECT").isSome then
+    -- Inspection stops after type checking. Object builds also keep a thunk.
+    withoutModifyingEnv <| runTermElabM fun _ => do
+      let e ← Term.elabTermEnsuringType call (mkApp (mkConst ``IO) (mkConst ``Unit))
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      if ← Term.logUnassignedUsingErrorInfos (← Meta.getMVars e) then throwAbortTerm
+      if e.hasFVar then throwErrorAt call "entry point contains free variables"
+      -- The FamilyV1 instance exists only to explain a bad runtime selection.
+      -- Reject the same mistake here without evaluating the selected value.
+      if e.isAppOf ``LLVQM.emitEntry then
+        let α ← Meta.whnf e.getAppArgs[0]!
+        if α.isAppOf ``LLVQM.QJIT.FamilyV1 then
+          throwErrorAt call "expected a Circuit or EntryV1. For a FamilyV1 use family.measured request or family.coherent request"
+    if ← LLVQM.Object.emitting then
+      LLVQM.Object.deferEntry (← getRef) kind call
+  else if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
+    elabCommand (← `(#eval $call))
 
-open Lean Elab Command in
+elab "#run " value:term : command => do
+  defaultEntry (← `(LLVQM.emitEntry $value))
+
 elab "#circuit " value:term " with " cfg:term : command => do
-  if (← IO.getEnv "LLVQM_OVERRIDE").isNone then
-    elabCommand (← `(#eval LLVQM.emitEntry $value $cfg))
+  defaultEntry (← `(LLVQM.emitEntry $value $cfg)) "#circuit"
 
 open Lean Elab Command in
 elab "#circuit " value:term : command =>
-  throwErrorAt value "#circuit needs a configuration. Use #run <entry> or #circuit <entry> with <config>"
+  throwErrorAt value "#circuit needs a configuration. Use #run {value} or #circuit {value} with <config>"
 
-syntax "#llvqm_entry " term (" with " term)? : command
-macro_rules
-  | `(#llvqm_entry $value with $cfg) => `(#eval LLVQM.emitEntry $value $cfg)
-  | `(#llvqm_entry $value) => `(#eval LLVQM.emitEntry $value)
+open Lean Elab Command in
+private def selectedEntry (call : Term) : CommandElabM Unit := do
+  if (← IO.getEnv "LLVQM_OBJECT").isSome then defaultEntry call
+  else elabCommand (← `(#eval $call))
+
+elab "#llvqm_entry " value:term " with " cfg:term : command => do
+  selectedEntry (← `(LLVQM.emitEntry $value $cfg))
+
+elab "#llvqm_entry " value:term : command => do
+  selectedEntry (← `(LLVQM.emitEntry $value))
 
 -- Preserve the original term abbreviations without turning pattern
 -- variables such as (s, t) into constructor patterns.

@@ -1,0 +1,13 @@
+llq 2
+import Prep2
+
+control def read2 : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  cx a b
+  let m ← measure a
+  if m then gate .x b
+  let r ← measure b
+  return (m, r)
+
+#run read2

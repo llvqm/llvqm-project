@@ -28,9 +28,68 @@ elan toolchain install "$(cat lean-toolchain)"
 bin/llvqm run examples/bell.llq --samples .25,.25
 ```
 
-Lean source and entry expressions can run code. Use only trusted inputs.
+Lean source, compiled `.oq` modules, `.aq` libraries and entry expressions can run code. Use only trusted inputs.
+Run `bin/llvqm -c examples/bell.llq` to create `bell.oq` in the current
+directory, or add `-o build/Bell.oq` to set the output path.
+Use `bin/llvqm -c A.llq B.llq` to generate `A.oq` and `B.oq` in dependency order.
+Each object carries an LLVQM ABI v1 manifest. Run
+`bin/qlink --check-abi bell.oq` to check compatibility without LLVM.
+Linking performs the same checks automatically. Rebuild older objects that
+lack a manifest.
+
+With `clang`, `llvm-link`, `opt` and the system C development tools installed,
+run `bin/llvqm examples/bell.llq -o bell` to produce a standalone simulator.
+Run `./bell --samples .25,.25` to print `11`. Omit `-o bell` for `a.out`.
+Use `bin/llvqm examples/qlink/Prepare.llq examples/qlink/Bell.llq -o app`
+to compile both sources into temporary objects and link them in one step.
+To reuse the preparation module from a static library, run these commands.
+
+```sh
+bin/llvqm -c examples/qlink/Prepare.llq examples/qlink/Read.llq
+bin/qar rcs libpair.aq Prepare.oq Read.oq
+bin/llvqm examples/qlink/Bell.llq -L . -lpair -o app
+```
+
+Use `bin/qnm libpair.aq`, `bin/qobjdump app` or `bin/qsize app` for
+offline inspection. `bin/qstrip -o copy/app app` leaves the original
+file and any debug companion intact.
+
+At link time `-flto` enables logical optimization across coherent
+`--stage` inputs. `-fhost-lto` separately enables LLVM full LTO of the
+executable. Version 1 needs a matching LLD, such as `lld-18` with
+`clang-18`. Use `@FILE` to read quoted arguments in place.
+
+Use `bin/llvqm -S examples/bell.llq` to save `bell.llqir` without running LLVM.
+Use `bin/llvqm -S --stage qir examples/bell.llq` to write `bell.qir`.
+With the native build tools, `--stage all` also saves linked LLVM IR,
+bitcode and host assembly.
+Use `bin/llvqm -### examples/bell.llq -o bell` to preview the build.
+Replace `-###` with `-v -save-temps` to build and keep the intermediate
+files in `bell.temps/`.
+To link a saved circuit without an external Lean compiler, run
+`bin/llvqm examples/bell.llqir -o bell`. See `bin/qlink --help` for link options.
+
+## Link a version 2 program
+
+Keep `leanc` from the pinned Lean toolchain and the system development
+tools on `PATH` when linking. The archive includes LLVQM's static runtime.
+
+```sh
+bin/llvqm -c examples/host-v2.llc
+bin/qlink -Og host-v2.oq -o factor
+./factor --inputs '{"n":"25"}'
+./factor --inputs '{"n":"29"}'
+```
+
+Expect `1` and `0`. Only `factor` and the target system libraries are needed
+to run it. For a portable version 2 definition use `-S` to save data IR.
+Definitions that call Lean hosts require a native link to carry their code.
 
 ## Compile and verify offline device files
+
+Use `bin/llvqm -march=h2 examples/device/feedback.llq -o feedback.bc`
+for a loop-free LLQ 2 controller. `bin/llvqm profile --help` describes
+how to collect frequencies and replay placement comparisons offline.
 
 On Ubuntu 24.04 install `python3.12-venv`, `build-essential`, `clang-18` and
 `llvm-18`. Install the adapters in a local virtual environment.

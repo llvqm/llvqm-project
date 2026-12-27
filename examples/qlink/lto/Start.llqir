@@ -1,0 +1,16 @@
+{
+  "format": "llvqm.ir/2",
+  "inputs": [],
+  "qubits": 1,
+  "params": [],
+  "coefficients": {"name": null, "features": [], "symbols": [], "equations": [], "hadamard": ["h"]},
+  "registers": [],
+  "entry": 6,
+  "blocks": [
+    {
+      "id": 6, "params": [],
+      "ops": [{"op": "gate", "name": "x", "wires": [0], "angles": []}],
+      "term": {"op": "return", "bits": []}
+    }
+  ]
+}

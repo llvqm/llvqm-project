@@ -2,9 +2,10 @@
 from pathlib import Path
 import secrets
 
-from . import kingston
+from . import control_device, kingston
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import Error, FOLD_PASSES, default_passes, digest, kernel, load, replay, samples_for, trace, trace_steps
+from .core import (Error, FOLD_PASSES, check, default_passes, digest, kernel, read_program,
+                   replay, samples_for, trace, trace_steps)
 from .metrics import Compilation, device_metrics, metrics
 from .native import contract, lower, realization, residual_scalar, theorem_for
 from .profiles import DEVICES, UnknownCapability, profile
@@ -50,24 +51,57 @@ def family_info(src):
     return info
 
 
-def _input(source, entry, fmt, paths):
+def _checked(ir):
+    return check(ir, "--llqir2") if isinstance(ir, dict) and ir.get("format") == "llvqm.ir/2" else kernel(ir)
+
+
+def _control(src, bindings, inputs, lines, timings, *, warnings=None, arch=None):
+    """Validate pre-optimization obligations, then check the selected schedule."""
+    ir = src["ir"]
+    original = control_device.schedule(ir, bindings, inputs, lines, arch=arch)
+    if warnings:
+        warnings.scan(original["schedule"], src["name"], control_device.positions(original, lines))
+        warnings.finish()
+    info, optimized, origins = _optimize(ir, timings, lines=lines)
+    plan = (original if ir == optimized else
+            control_device.schedule(optimized, bindings, inputs, lines, source=ir, arch=arch))
+    plan["origins"] = origins
+    return info, optimized, plan
+
+
+def _input(source, entry, fmt, paths, *, arch=None):
     if isinstance(source, dict):
         if entry is not None or fmt is not None:
             raise Error("entry and input format require a source file")
-        ir = kernel(source)
+        ir = _checked(source)
         return dict(name="<IR>", ir=ir, hash=digest(ir), locations=[])
     sites, arguments = {}, []
     if entry is not None:
         arguments.extend(["--entry", entry])
     if fmt is not None:
         arguments.extend(["--from", fmt])
-    paths = list(paths)
+    from .archive import LibraryPaths
+    if isinstance(paths, LibraryPaths):
+        arguments.extend(paths.flags)
+    else:
+        paths = list(paths)
     for directory in paths:
         arguments.extend(["-I", str(directory)])
     family = {}
-    ir = load(source, entry, fmt, paths, locations=sites, family=family)
+    from .control import ControlSource
+    from .debug_info import read_info
+    ir = read_program(source, entry, fmt, paths, locations=sites, family=family, verify_only=True)
+    if isinstance(ir, ControlSource):
+        selection = ir.inspect(build=True)
+        sites.update(ir.locations(selection))
+        if selection["hosts"]:
+            control_device.schedule(selection["layout"], [], {}, sites, arch=arch)
+        ir = ir.portable(selection)
+    elif ir["format"] == "llvqm.ir/2" and str(source) != "-":
+        if info := read_info(source, expected=ir):
+            sites.update({(p["block"], p["instruction"]): p for p in info["locations"]})
     src = dict(name=str(source), ir=ir, hash=digest(ir), arguments=arguments,
-               locations=[dict(block=i, instruction=j, **point) for (i, j), point in sites.items()])
+               locations=[dict(point, block=i, instruction=j) for (i, j), point in sites.items()])
     if family:
         src.update(family=family, familyHash=digest([src["hash"], family]))
         family_info(src)
@@ -81,19 +115,25 @@ def _omitted(rules, passes):
     return FOLD_PASSES[2:] if any(name in FOLD_PASSES for name in passes) else FOLD_PASSES
 
 
-def _optimize(ir, timings, *, omit=()):
-    from .debug import _explain, _origins
+def _optimize(ir, timings, *, omit=(), lines=None):
+    from .debug_info import _advance, _locations_after, _origins
+    measure = metrics
+    if ir["format"] == "llvqm.ir/2":
+        from .control_opt import metrics as measure
     optimized, records, rewrites = ir, [], []
-    origins = _origins(ir, {})
+    origins = _origins(ir, lines or {})
     passes = default_passes(ir, omit=omit)
     for current, record in trace_steps(ir, passes, timings=timings):
-        origins, edits = _explain(optimized, current, record["pass"], origins)
+        origins, edits = _advance(optimized, current, record, origins)
         records.append(record)
         rewrites.extend(edits)
         optimized = current
     compare(optimized, replay(ir, records))
-    return dict(before=metrics(ir), after=metrics(optimized), passes=passes, trace=records,
-                replay="checked", rewrites=rewrites, result=digest(optimized)), optimized
+    if lines is not None:
+        lines.clear()
+        lines.update(_locations_after(origins, include_origins=True))
+    return dict(before=measure(ir), after=measure(optimized), passes=passes, trace=records,
+                replay="checked", rewrites=rewrites, result=digest(optimized)), optimized, origins
 
 
 def _execute(src, optimized, bindings, seed, samples, jit, max_qubits):
@@ -112,6 +152,15 @@ def _execute(src, optimized, bindings, seed, samples, jit, max_qubits):
 
 
 def _failure(exc, stage):
+    from .diagnostics import LocatedError
+    if isinstance(exc, LocatedError):
+        # These errors precede the per-device search. Their message already
+        # names the requested targets, so keep them in the input diagnostics.
+        issues = [dict(code=issue.code, message=issue.message, severity=issue.level,
+                       suggestion=issue.hint, locations=issue.points,
+                       **{k: issue.context[k] for k in ("block", "instruction") if k in issue.context})
+                  for issue in exc.issues]
+        return dict(status=1, verdict="error", diagnostics=issues)
     diag = diagnostic(exc, stage)
     if stage in {"input", "output"} and isinstance(exc, OSError):
         diag.update(severity="error", suggestion="Check the file path and permissions.")
@@ -127,7 +176,7 @@ def _artifact_name(name, global_phase):
     return name + (".projective" if global_phase == "projective" else "") + CODECS[name].suffix
 
 
-def _rebuild(ir, bindings, data, row, global_phase, rules=None):
+def _rebuild(ir, bindings, data, row, global_phase, rules=None, *, objective=None):
     """Lower one accepted proposal again and compare everything recorded about it."""
     plan = row["plan"]
     optimized, history = trace(ir, plan["passes"])
@@ -144,7 +193,7 @@ def _rebuild(ir, bindings, data, row, global_phase, rules=None):
                     optimized=optimized, global_phase=global_phase, phase_spare=plan.get("phaseSpare", False),
                     lookahead=plan.get("lookahead", False), projective_prefix=prefix, rules=rules)
     rebuilt["trace"] = history
-    cost = device_metrics(data["device"], rebuilt["program"]["flow"])
+    cost = device_metrics(data["device"], rebuilt["program"]["flow"], objective)
     if rules in (1, 2):
         cost.pop("pulses", None)
     compare(cost, row["metrics"], "$.metrics")
@@ -154,25 +203,39 @@ def _rebuild(ir, bindings, data, row, global_phase, rules=None):
     return rebuilt
 
 
-def _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules=None):
+def _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules=None, *, objective=None):
     """Rebuild the selected proposal before publication and again during verification."""
-    rebuilt = _rebuild(ir, bindings, data, winner, global_phase, rules)
+    rebuilt = _rebuild(ir, bindings, data, winner, global_phase, rules, objective=objective)
     compare(rebuilt, candidate)
     return rebuilt
 
 
-def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, global_phase):
+def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, global_phase,
+            control=None, cost=None, *, physical_only=False, inputs=None, origins=None):
     data = profile(name)
+    if ir["format"] != "llvqm.ir/1":
+        control = control or control_device.schedule(ir, bindings, inputs, lines, arch=name)
+        if origins:
+            control["origins"] = origins
+        ir = control["schedule"]
+        lines = control_device.positions(control, lines or {})
+        physical_only = True
+    elif inputs is not None:
+        raise Error("--inputs requires a version 2 device program")
     local = []
     try:
         selection = search(ir, data, store, bindings=bindings, seed=seed, budget=budget,
-                           objective=objective, timings=local, lines=lines, global_phase=global_phase)
+                           objective=objective, timings=local, lines=lines, global_phase=global_phase,
+                           physical_only=physical_only, cost=cost, control=control)
     finally:
         timings.extend(dict(device=name, **row) for row in local)
     report = selection.report
     result = dict(device=name, backend=data["backend"], revision=data["revision"],
                   profileHash=digest(data), sources=data["sources"], search=report,
                   status=report["status"], verdict=report["verdict"], diagnostics=[])
+    if control is not None:
+        control_device.locate(control, report, lines)
+        result["control"] = control["record"]
     if report["status"]:
         # Report a common cause once. Placement-specific details stay with
         # the candidate that failed, including when none qualified.
@@ -189,10 +252,13 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, 
                 message=f"No checked candidate in {len(errors)} attempts ({', '.join(codes)}).",
                 suggestion="Inspect individual candidate diagnostics in the report or JSON output."))
         return result
-    winner = rank(report["candidates"], objective, global_phase=global_phase)[0]
-    if winner["id"] != report["selected"] or selection.result is None or selection.receipt is None:
+    ordered = rank(report["candidates"], objective, global_phase=global_phase)
+    winner = (ordered[0] if cost is None else
+              next((row for row in ordered if row["id"] == report["selected"]), None))
+    if (winner is None or winner["id"] != report["selected"]
+            or selection.result is None or selection.receipt is None):
         raise Error("missing selected candidate")
-    candidate = _reconstruct(ir, bindings, data, winner, selection.result, global_phase)
+    candidate = _reconstruct(ir, bindings, data, winner, selection.result, global_phase, objective=objective)
     receipt = selection.receipt
     compare(winner["evidence"], evidence(ir, bindings, data, winner["plan"], candidate, receipt, global_phase))
     result["transformation"] = candidate
@@ -205,7 +271,8 @@ _ERRORS = (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeErro
 
 def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=None, paths=(),
           bindings=(), objective="two-qubit", budget=DEFAULT_BUDGET, seed=0, samples=None,
-          simulate=False, jit=False, max_qubits=20, report=None, report_paths=(), global_phase="exact"):
+          simulate=False, jit=False, max_qubits=20, report=None, report_paths=(), global_phase="exact",
+          warnings=None, inputs=None, cost=None):
     """Check each selected device and keep only accepted files in a fresh directory."""
     if (report is not None and not isinstance(source, dict) and str(source) != "-"
             and Path(source).resolve() == Path(report).resolve()):
@@ -227,16 +294,30 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
         stage = "input"
         statuses = []
         try:
-            src = _input(source, entry, fmt, paths)
+            arch = ", ".join(names)
+            src = _input(source, entry, fmt, paths, arch=arch)
             result["input"] = src
             ir = src["ir"]
-            lines = {(p["block"], p["instruction"]): p["line"] for p in src["locations"]
-                     if p["file"] == src["name"]}
+            lines = {(p["block"], p["instruction"]): p for p in src["locations"]}
             stage = "optimization"
-            result["optimization"], optimized = _optimize(ir, observations.passes)
+            control = None
+            if ir["format"] == "llvqm.ir/2":
+                result["inputs"] = {} if inputs is None else inputs
+                result["optimization"], optimized, control = _control(
+                    src, bindings, inputs, lines, observations.passes, warnings=warnings, arch=arch)
+            else:
+                if inputs is not None:
+                    raise Error("--inputs requires a version 2 device program")
+                if warnings:
+                    warnings.scan(ir, src["name"], lines)
+                    warnings.finish()
+                result["optimization"], optimized, _ = _optimize(ir, observations.passes)
             if samples is not None or simulate or jit:
                 try:
-                    execution = _execute(src, optimized, bindings, seed, samples, jit, max_qubits)
+                    if control:
+                        execution = control_device.execution(ir, optimized, control, samples, seed, jit, max_qubits)
+                    else:
+                        execution = _execute(src, optimized, bindings, seed, samples, jit, max_qubits)
                     result["execution"] = execution
                     if not execution["matches"]:
                         raise Error("sampled execution differs, compare the measurement traces")
@@ -256,7 +337,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
                 for name in names:
                     try:
                         item = _device(ir, name, store, bindings, seed, budget, objective,
-                                       observations.passes, lines, global_phase)
+                                       observations.passes, lines, global_phase, control, cost)
                     except Exception as exc:
                         # A device adapter can raise its own exception type. Always
                         # finish the remaining devices, including on adapter failures.
@@ -281,7 +362,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
         result["status"] = aggregate(statuses)
         result["verdict"] = {0: "checked", 1: "failed", 3: "unverified"}[result["status"]]
     result["performance"] = observations.report()
-    if report is not None:
+    if report is not None and not (warnings and warnings.errors):
         from .report import write_report
         try:
             result["report"] = str(write_report(result, report, paths=report_paths, max_qubits=max_qubits))
@@ -325,6 +406,8 @@ def describe(result):
                 scalar = residual_scalar(eq["residual"], item["transformation"]["realization"]["stage"])
                 lines.append(f"    U = {scalar} V"
                              "  Restore and verify the scalar before coherent reuse.")
+            if cost := report.get("cost"):
+                lines.append("    " + _estimate(cost))
         else:
             lines.append(f"  {name}  {item['verdict']}")
         for issue in item["diagnostics"]:
@@ -343,7 +426,13 @@ def describe(result):
     return "\n".join(lines)
 
 
-def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules):
+def _estimate(cost):
+    score = cost["scores"][str(cost["selected"])]["estimatedCost"]
+    return (f"Estimated cost {score}  priority {cost['priority']}  "
+            f"structural order {cost['structuralOrder']}  estimated order {cost['estimatedOrder']}")
+
+
+def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules, control=None):
     name = item["device"]
     data = profile(name)
     try:
@@ -360,11 +449,12 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules):
     options(report["objective"], report["budget"], report["seed"])
     trials = report["candidates"]
     # Older manifests ranked by wire count before comparing physical costs.
-    legacy = bool(trials) and "phaseSpare" not in trials[0]["plan"]
+    legacy = not control and bool(trials) and "phaseSpare" not in trials[0]["plan"]
     compare(ranking_order(report["objective"], legacy=legacy), report["order"])
     plans = list(proposals(ir, data, report["budget"], report["seed"], bindings=bindings,
                            global_phase=global_phase, legacy=legacy, omit=omit, rules=rules,
-                           lookahead=any("lookahead" in r["plan"] for r in trials)))
+                           physical_only=control is not None, calibrated="cost" in report,
+                           lookahead=bool(control) or any("lookahead" in r["plan"] for r in trials)))
     compare(plans, [r["plan"] for r in trials])
     compare(list(range(len(plans))), [r["id"] for r in trials])
     for row in trials:
@@ -380,26 +470,40 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules):
     ordered = rank(trials, report["objective"], global_phase=global_phase, legacy=legacy)
     compare(report["tried"], len(plans))
     compare(report["eligible"], len(ordered))
-    compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])
-    if not ordered or ordered[0]["id"] != report["selected"]:
+    winner = next((r for r in ordered if r["id"] == report["selected"]), None)
+    if winner is None:
         raise Error("unverified or inconsistent winner")
     if rules >= 3:
         compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase),
                 report["notTried"], "$.notTried")
-    for row in ordered[1:]:
+    programs = {}
+    for row in ordered:
+        if row is winner:
+            continue
         # The ranking relies on these costs too. Their files were not kept.
         try:
-            rebuilt = _rebuild(ir, bindings, data, row, global_phase, rules)
+            rebuilt = _rebuild(ir, bindings, data, row, global_phase, rules, objective=report["objective"])
             compare(transformation_fields(ir, bindings, data, row["plan"], rebuilt),
                     {k: v for k, v in row["evidence"]["fields"].items() if k in TRANSFORMATION}, "$.evidence")
+            if "cost" in report:
+                programs[row["id"]] = rebuilt["program"]
         except UnknownCapability as exc:
             raise UnknownCapability(f"candidate #{row['id']}: {exc}") from exc
         except Error as exc:
             raise Error(f"candidate #{row['id']}: {exc}") from exc
-    winner = ordered[0]
     plan = winner["plan"]
     candidate = item["transformation"]
-    rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules)
+    rebuilt = _reconstruct(ir, bindings, data, winner, candidate, global_phase, rules,
+                           objective=report["objective"])
+    if "cost" in report:
+        from .profile_cost import recheck as recheck_cost
+        programs[winner["id"]] = rebuilt["program"]
+        source = control or dict(ir=ir)
+        ordered = recheck_cost(report, source["ir"], bindings, data, ordered, programs,
+                               labels=source.get("labels"), inputs=source.get("inputs"))
+    compare(list(range(1, len(ordered)+1)), [r["rank"] for r in ordered])
+    if ordered[0] is not winner:
+        raise Error("unverified or inconsistent winner")
     codec = kingston.codec(rules) if name == "kingston" else CODECS[name]
     path = folder/_artifact_name(name, global_phase)
     # Changed bytes with an updated receipt contradict the winning candidate,
@@ -425,14 +529,25 @@ def recheck_build(result, directory=None):
                         "For newer builds, restore the complete manifest.")
         global_phase = result["globalPhase"]
         theorem_for(global_phase)
-        ir = kernel(result["input"]["ir"])
+        ir = _checked(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
         family_info(result["input"])
         omit = _omitted(rules, result["optimization"]["passes"])
-        optimization, _ = _optimize(ir, None, omit=omit)
+        control = None
+        if ir["format"] == "llvqm.ir/2":
+            if result["schema"] != BUILD_SCHEMA:
+                raise Error("unsupported version 2 build manifest")
+            lines = {(p["block"], p["instruction"]): p for p in result["input"]["locations"]}
+            optimization, _, control = _control(result["input"], result["bindings"], result["inputs"],
+                                                lines, None)
+            ir = control["schedule"]
+        else:
+            if "inputs" in result:
+                raise Error("unexpected control inputs in a version 1 build")
+            optimization, _, _ = _optimize(ir, None, omit=omit)
         # llvqm.build/1 predates explanatory source ranges. Keep all original
         # replay fields mandatory, and recheck the new ranges whenever present.
-        if "rewrites" not in result["optimization"]:
+        if not control and "rewrites" not in result["optimization"]:
             optimization.pop("rewrites")
         compare(optimization, result["optimization"])
         names = devices(result["targets"])
@@ -444,13 +559,17 @@ def recheck_build(result, directory=None):
             item = result["devices"][name]
             if item["device"] != name or (item["status"] == 0) != ("artifact" in item):
                 raise Error("inconsistent device status or artifact")
+            if control and "search" in item:
+                compare(control["record"], item["control"], "$.control")
+            elif "control" in item:
+                raise Error("unexpected device control record")
             if not item["status"]:
                 if not location:
                     raise Error("missing artifact directory")
                 files.append(_artifact_name(name, global_phase))
                 try:
                     _recheck_device(ir, result["bindings"], item, Path(location), global_phase,
-                                    omit=omit, rules=rules)
+                                    omit=omit, rules=rules, control=control)
                 except UnknownCapability as exc:
                     # A definite failure of another device takes precedence.
                     unverified = unverified or exc
