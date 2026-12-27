@@ -18,7 +18,6 @@ def Prim.ceiling : Prim → List Nat → Nat
   | _, _ => 0
 
 namespace Export
-abbrev Table := Std.HashMap Nat (List Nat)
 abbrev Bounds := Std.HashMap String Nat
 def maxNat := 2^64 - 1
 
@@ -45,60 +44,177 @@ def safe (env : Bounds) : Instruction → Bool
     xs.all (· ≤ maxNat) && op.ceiling xs ≤ maxNat
   | _ => true
 
-/-- Tail-recursive check independent of the worklist and widening heuristic. -/
-def closed (table : Table) (term : Terminator) (env : Bounds) : List Instruction → Bool
-  | [] => term.edges.all fun e =>
-    covers (e.args.map (operand env)) (table.getD e.target [])
-  | op :: rest => safe env op && closed table term (extend env op) rest
+/-- An order fact means lhs + gap ≤ rhs in the current frame. Keeping
+    both gaps 0 and 1 makes intersection at joins a weakening operation. -/
+structure Fact where
+  lhs : Operand
+  gap : Nat
+  rhs : Operand
+  deriving DecidableEq, Repr
+
+structure Row where
+  params : List Param := []
+  caps : List Nat := []
+  facts : List Fact := []
+  deriving DecidableEq, Repr, Inhabited
+
+abbrev Table := Std.HashMap Nat Row
+
+structure Comparison where
+  out : String
+  lhs : Operand
+  rhs : Operand
+
+structure Scope where
+  caps : Bounds
+  facts : List Fact := []
+  test : Option Comparison := none
+
+def tighten (caps : Bounds) (f : Fact) : Bounds :=
+  match f.lhs with
+  | .ref x => caps.insert x (min (caps.getD x 0) (operand caps f.rhs - f.gap))
+  | _ => caps
+
+def enter (r : Row) : Scope :=
+  ⟨r.facts.foldl tighten (bind r.params r.caps), r.facts, none⟩
+
+def independent (x : String) (f : Fact) : Bool :=
+  f.lhs != .ref x && f.rhs != .ref x
+
+/-- If i < n, the successor of i still satisfies i + 1 ≤ n.
+    Facts about a replaced name never survive the write. -/
+def increment (x : String) (a : Operand) (fs : List Fact) : List Fact :=
+  (fs.filter fun f => f.lhs == a && f.gap > 0).map fun f => ⟨.ref x, 0, f.rhs⟩
+
+def advance (s : Scope) (i : Instruction) : Scope :=
+  let caps := extend s.caps i
+  match i with
+  | .compute x op args =>
+    let fs := s.facts.filter (independent x)
+    match op, args with
+    | .lt, [a,b] =>
+      ⟨caps, fs, if a != .ref x && b != .ref x then some ⟨x,a,b⟩ else none⟩
+    | .add, [a, .nat 1] => ⟨caps, (fs ++ increment x a fs).take 320, none⟩
+    | _, _ => ⟨caps, fs, none⟩
+  | .measure x _ => ⟨caps, s.facts.filter (independent x), none⟩
+  | _ => s
+
+def Comparison.assume (c : Comparison) (yes : Bool) : Fact :=
+  if yes then ⟨c.lhs, 1, c.rhs⟩ else ⟨c.rhs, 0, c.lhs⟩
+
+def refine (s : Scope) (cond : Operand) (yes : Bool) : Scope :=
+  match s.test with
+  | none => s
+  | some c =>
+    if cond == .ref c.out then
+      let f := c.assume yes
+      let fs := f :: s.facts
+      ⟨fs.foldl tighten s.caps, fs, none⟩
+    else s
+
+/-- Both arms are checked separately, even when their labels agree. -/
+def exits (s : Scope) : Terminator → List (Edge × Scope)
+  | .jump e => [(e,s)]
+  | .br c a b => [(a, refine s c true), (b, refine s c false)]
+  | _ => []
+
+/-- Substitute the entire old argument vector simultaneously. -/
+def substArg (ps : List Param) (args : List Operand) : Operand → Operand
+  | .ref x => (((ps.map Param.name).zip args).lookup x).getD (.nat 0)
+  | a => a
+
+def known (s : Scope) (ps : List Param) (args : List Operand) (f : Fact) : Bool :=
+  let a := substArg ps args f.lhs
+  let b := substArg ps args f.rhs
+  (f.gap == 0 && (a == b || operand s.caps a == 0)) ||
+    s.facts.any (fun g => g.lhs == a && g.rhs == b && f.gap ≤ g.gap)
+
+def accepts (r : Row) (s : Scope) (e : Edge) : Bool :=
+  covers (e.args.map (operand s.caps)) r.caps &&
+    r.facts.all (known s r.params e.args)
+
+/-- Tail-recursive certificate checking, independent of the proposal order. -/
+def closed (table : Table) (term : Terminator) (s : Scope) : List Instruction → Bool
+  | [] => (exits s term).all fun (e, dst) => accepts (table.getD e.target {}) dst e
+  | op :: rest => safe s.caps op && closed table term (advance s op) rest
 
 def invariant (table : Table) (b : Block) : Bool :=
-  let caps := table.getD b.id []
-  caps.length == b.params.length && caps.all (· ≤ maxNat) &&
-    closed table b.term (bind b.params caps) b.ops
+  let r := table.getD b.id {}
+  r.params == b.params && r.caps.length == b.params.length &&
+    r.caps.all (· ≤ maxNat) && closed table b.term (enter r) b.ops
 
 def certifies (p : Program) (initial : List Nat) (table : Table) : Bool :=
-  covers initial (table.getD p.entry []) && p.blocks.toList.all (invariant table)
+  let entry := table.getD p.entry {}
+  (covers initial entry.caps && entry.facts.isEmpty) && p.blocks.toList.all (invariant table)
 
 private def within (n : Nat) (site : String) : Result Unit := do
-  if n > maxNat then throw s!"{site}: cannot prove Nat fits uint[64]"
+  if n > maxNat then throw s!"{site}: cannot prove Nat fits uint[64] (upper bound {n})"
 
-private def transfer (b : Block) (caps : List Nat) : Result (List (Nat × List Nat)) := do
-  let mut env := bind b.params caps
+/-- Propose a bounded number of relations. Width safety never relies on
+    finding one. Wide blocks still have the linear interval analysis. -/
+private def candidates (ps : List Param) : List Fact := Id.run do
+  if ps.length > 12 then return []
+  let mut fs := []
+  for a in ps do
+    if a.type != .nat then continue
+    for b in ps do
+      if b.type != .nat || a.name == b.name then continue
+      fs := ⟨.ref a.name, 0, .ref b.name⟩ :: ⟨.ref a.name, 1, .ref b.name⟩ :: fs
+  return fs
+
+private def transfer (b : Block) (r : Row) : Result (List (Edge × Scope)) := do
+  let mut s := enter r
   for op in b.ops, i in [:b.ops.length] do
     if let .compute name prim args := op then
       let site := s!"block {b.id}, instruction {i} ({name}, {repr prim})"
-      for x in args do within (operand env x) site
-      within (prim.ceiling (args.map (operand env))) site
-    env := extend env op
-  b.term.edges.mapM fun e => do
-    let args := e.args.map (operand env)
-    for x in args do within x s!"block {b.id}, edge to {e.target}"
-    return (e.target, args)
+      for x in args do within (operand s.caps x) s!"{site}, operand {repr x}"
+      within (prim.ceiling (args.map (operand s.caps))) site
+    s := advance s op
+  return exits s b.term
 
-/-- Widen increasing endpoints to the machine maximum after repeated
-    updates. No widening can make an overflowing operation acceptable.
-    The last pass checks all edges regardless of worklist order. -/
+/-- Use the strict predecessor of the machine maximum as a widening
+    threshold so that a guarded increment can keep its last bit of slack. -/
+private def widen (visits old value : Nat) : Nat :=
+  if value ≤ old then old
+  else if visits < 8 then value
+  else if value < maxNat then maxNat - 1
+  else maxNat
+
 private def propose (p : Program) (initial : List Nat) : Result Table := do
   let index := p.blocks.foldl (fun m b => m.insert b.id b) ({} : Std.HashMap Nat Block)
-  let mut limits : Table := ({} : Table).insert p.entry initial
+  let mut limits : Table := ({} : Table).insert p.entry ⟨p.inputs, initial, []⟩
   let mut visits : Std.HashMap Nat Nat := {}
   let mut work := [p.entry]
   let mut budget := 8000000
   while let id :: rest := work do
     work := rest
     let some b := index[id]? | throw "missing block"
-    let cost := 1 + b.ops.length + b.params.length + (b.term.edges.map (·.args.length)).sum
+    let row := limits.getD id {}
+    let cost := (1 + b.ops.length) * (1 + row.facts.length) + b.params.length +
+      (b.term.edges.map (·.args.length)).sum
     if cost > budget then throw s!"block {id}: Nat range analysis work limit exceeded"
     budget := budget - cost
-    for (target, args) in ← transfer b (limits.getD id []) do
-      let n := visits.getD target 0
-      let joint := match limits[target]? with
+    for (e,s) in ← transfer b row do
+      let some target := index[e.target]? | throw "missing block"
+      let args := e.args.map (operand s.caps)
+      for x in args, i in [:args.length] do within x s!"block {id}, edge to {e.target}, argument {i}"
+      let n := visits.getD e.target 0
+      let old := limits[e.target]?
+      let caps := match old with
         | none => args
-        | some old => old.zipWith (fun a b => if b ≤ a then a else if n < 8 then b else maxNat) args
-      if limits[target]? != some joint then
-        limits := limits.insert target joint
-        visits := visits.insert target (n+1)
-        work := target :: work
+        | some prev => prev.caps.zipWith (widen n) args
+      let possible := match old with
+        | none => candidates target.params
+        | some prev => prev.facts
+      let cost := possible.length * (1 + s.facts.length + args.length)
+      if cost > budget then throw s!"block {id}: Nat range analysis work limit exceeded"
+      budget := budget - cost
+      let facts := possible.filter (known s target.params e.args)
+      let joint : Row := ⟨target.params, caps, facts⟩
+      if old != some joint then
+        limits := limits.insert e.target joint
+        visits := visits.insert e.target (n+1)
+        work := e.target :: work
   return limits
 
 /-- Only independently checked tables can cross the export boundary. -/

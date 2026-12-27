@@ -810,16 +810,28 @@ Execution in Lean retains arbitrary precision. Export computes unsigned
 for all remaining natural ports. This choice restricts the input domain.
 The exporter never guesses a width or truncates an input.
 
-The checker propagates intervals starting at zero. It takes maxima at
-joins and for `select`, adds or multiplies upper endpoints, and bounds
-`a - b` by the upper bound of `a`. All writers implement subtraction
-saturating at zero. After repeated increases the analysis widens to
-`2^64 - 1` and rechecks the block. A final pass checks that each edge
-fits the destination bounds. This can reject a safe program when safety
-depends on a branch condition or a relation between variables. An increasing
-counter with no proven limit fails at its operation. A measurement retry
-using only Boolean state needs no iteration bound. The analysis work limit
-only bounds compiler work.
+The checker propagates upper bounds and order facts. A branch on the
+most recent `lt i n` gives `i < n` on the true arm and `n ≤ i` on the false
+arm. In particular, an unsigned 64-bit input can be incremented under a
+strict comparison with `18446744073709551615`. The same increment without
+a guard can overflow and is rejected before code generation.
+
+For a counter starting at zero, `i ≤ n` holds initially. The guard `i < n`
+implies `i + 1 ≤ n` on the back edge. At exit, `n ≤ i` also holds. Each edge
+substitutes its whole argument list at once. Joins keep only common facts
+and take the maximum of the incoming bounds. The certificate checker
+verifies the initial frame and every transfer, including both arms of a
+branch with a shared destination. Both outcomes of a measurement are possible.
+
+The analysis bounds compilation work independently of the trip count.
+It widens increasing bounds to the predecessor of the unsigned maximum
+or the maximum itself. It tracks pairwise inequalities for blocks with
+up to 12 parameters and retains up to 320 facts during increments. A new
+local definition can discard the preceding comparison. Wider blocks still
+use intervals and local guards. If these conservative rules cannot establish
+safety, the diagnostic identifies the instruction or edge and its upper bound.
+All writers use saturating subtraction. A measurement retry with Boolean
+state needs no iteration bound.
 
 ### Consumer requirements
 

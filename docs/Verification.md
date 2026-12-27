@@ -25,8 +25,12 @@ for the hypotheses and the distinction between live simulation and exact
 semantics. The [control translation theorem](../proofs/LLVQMProofs/ControlPipeline.lean)
 links the resolved source graph before parameter pruning to the typed
 plans for OpenQASM, QIR and QPY. The [range proof](../proofs/LLVQMProofs/Ranges.lean)
-is independent of worklist order. The [direct export tests](../tests/test_control_export.py) exercise
-the separate OpenQASM, QIR and QPY writers.
+is independent of worklist order. The proof follows the branch selected by
+the guard and allows either measurement result. It checks order facts on
+simultaneous assignments, including swapped loop parameters. The
+[direct export tests](../tests/test_control_export.py) exercise OpenQASM,
+QIR, QPY and CUDA-Q. The [native tests](../tests/test_control_native.py)
+compare a guarded increment and a bounded prefix of a long loop with Lean.
 
 ## Coherent linking
 

@@ -584,10 +584,10 @@ private def testControlIR : IO Unit := do
     blocks := #[{ id := 7, params := ports, term := .jump ⟨7, [.ref "b", .ref "a"]⟩ }] }
   let c ← IO.ofExcept swap.validate
   let caps ← IO.ofExcept (Control.Export.ranges c.program [1, 17])
-  requireTest (caps[7]? == some [17, 17]) "missing parallel back-edge bounds"
+  requireTest ((caps.getD 7 {}).caps == [17, 17]) "missing parallel back-edge bounds"
   requireTest (Control.Export.certifies c.program [1, 17] caps) "valid range certificate refused"
   for forged in [[1, 17], [17], [17, 16], [17, 2^64]] do
-    requireTest (!Control.Export.certifies c.program [1, 17] (caps.insert 7 forged))
+    requireTest (!Control.Export.certifies c.program [1, 17] (caps.insert 7 {caps.getD 7 {} with caps := forged}))
       "accepted a forged back edge, arity, input limit or width"
   let growing : Control.Program := { swap with blocks := #[{
     id := 7, params := ports, ops := [.compute "next" .add [.ref "a", .nat 1]]
@@ -595,7 +595,30 @@ private def testControlIR : IO Unit := do
   let growing ← IO.ofExcept growing.validate
   requireTest (!(Control.Export.ranges growing.program [0, 0]).isOk) "accepted unbounded increment"
   requireTest (!Control.Export.certifies growing.program [0, 0]
-    (caps.insert 7 [Control.Export.maxNat, 0])) "widening hid overflow"
+    (caps.insert 7 {params := ports, caps := [Control.Export.maxNat, 0]})) "widening hid overflow"
+  let counter : Control.Program := {
+    entry := 0, inputs := [⟨"n", .nat⟩]
+    blocks := #[
+      {id := 0, params := [⟨"n", .nat⟩], term := .jump ⟨1, [.nat 0, .ref "n"]⟩},
+      {id := 1, params := ports, ops := [.compute "more" .lt [.ref "a", .ref "b"]],
+       term := .br (.ref "more") ⟨2, [.ref "b", .ref "a"]⟩ ⟨3, [.ref "a", .ref "b"]⟩},
+      {id := 2, params := ports, ops := [.compute "next" .add [.ref "b", .nat 1]],
+       term := .jump ⟨1, [.ref "next", .ref "a"]⟩},
+      {id := 3, params := ports, term := .ret []}] }
+  let _ ← IO.ofExcept counter.validate
+  let domain := [Control.Export.maxNat]
+  let cert ← IO.ofExcept (Control.Export.ranges counter domain)
+  let header := cert.getD 1 {}
+  let body := cert.getD 2 {}
+  let done := cert.getD 3 {}
+  requireTest (header.facts.contains ⟨.ref "a", 0, .ref "b"⟩) "lost loop invariant"
+  requireTest (body.facts.contains ⟨.ref "b", 1, .ref "a"⟩) "lost guard on swapped arguments"
+  requireTest (done.facts.contains ⟨.ref "b", 0, .ref "a"⟩) "lost exit comparison"
+  let forged := cert.insert 1 {header with facts := [⟨.ref "a", 1, .ref "b"⟩]}
+  requireTest (!Control.Export.certifies counter domain forged) "accepted strict invariant at zero"
+  let corrupt := {counter with blocks := counter.blocks.modify 2 fun b =>
+    {b with term := .jump ⟨1, [.ref "next", .nat 0]⟩}}
+  requireTest (!Control.Export.certifies corrupt domain cert) "unchecked back edge"
   let classical ← IO.ofExcept (Control.readClassical c.render)
   requireTest (classical.val.program == swap) "cyclic classical graph changed"
   requireTest (!(readIR c.render).isOk) "version 2 accepted as a version 1 flow"
