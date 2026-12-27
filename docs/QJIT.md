@@ -1,6 +1,12 @@
-# Specialize an open family on a running host
+# qJIT with LLVM ORC
 
-Use a source build with Lean and LLVM from the [setup guide](../README.md).
+For measurement feedback, runtime loops and live sessions, see
+[version 2 control](#version-2-control). For a typed Lean producer,
+use the version 1 interface below. See the [setup guide](../README.md)
+for the LLVM tools.
+
+## Specialize a version 1 family on a running host
+
 The [example](../examples/runtime-family.llq) loads one trusted Lean
 producer. The host stays alive while each JSON line selects a type,
 its dependent payload and a coefficient model. From the project root run
@@ -171,3 +177,67 @@ interpretation. Numeric lowering and LLVM ORC use binary64. Native
 rounding, the runtime, code generation and JSON transport are tested
 separately. Run `ci/check.sh proofs`, `ci/check.sh python` and
 `ci/check.sh native` for the audit and [integration tests](../tests/test_qjit.py).
+
+## Version 2 control
+
+For a portable LLC 2 or LLQ 2 program, each request supplies the named
+classical inputs to the same graph. Use JSON Booleans for `Bool` and
+canonical decimal strings for `Nat`. Source is elaborated once. Requests share the compiled
+C runtime and each request gets its own checked module. Data-only LLCIR 2 and
+LLQIR 2 files go straight to the checker.
+
+```sh
+bin/llvqm qjit examples/parity-v2.llcir --request '{"n":"6"}' --request '{"n":"7"}'
+bin/llvqm qjit examples/first-hit-v2.llq --samples .75,.25 --request '{"want":true}'
+printf '3\n8\n1\n' | bin/llvqm run examples/first-hit-v2.llqir \
+  --inputs '{"want":true}' --samples .75,.25 --session --jit
+```
+
+The first two decoded vectors are `[false]` and `[true]`. The retry takes
+two draws and returns `[false]` after 12 steps. A `llvqm.qjit/2` record
+includes the input, checked graph digest, hashes of the private LLVM
+module and bitcode, and the returned bits as `decoded`. For quantum
+shots it records the draw row or seed. The command accepts `--shots`,
+`--counts`, `--bind` and a per-shot `--max-steps`. A failed request
+produces an error line and leaves the next request independent.
+
+For a single input use `run --jit` or the Python API.
+
+```python
+from llvqm import ControlSession
+
+with ControlSession("examples/first-hit-v2.llqir", {"want": True},
+                    samples=[.75, .25], jit=True, trace_limit=12) as shot:
+    assert shot.advance(3)["draws"] == 1
+    print(shot.snapshot())
+    assert shot.run()["bits"] == [False]
+    shot.restart(samples=[.25])
+    assert shot.run()["bits"] == [True]
+```
+
+The checker applies the [QIR range and angle checks](ClassicalControl.md#direct-export)
+before LLVM sees the program. Every port needs a value. If a natural
+operation cannot be certified within 64 bits, use the default Lean
+interpreter for arbitrary precision. Explicit Lean callbacks require
+source execution there. The default state limit is 20 qubits. The local
+runtime allows at most 24 qubits and one million static measurement
+sites. Repeated visits to one site reuse its slot.
+
+The [worker](../python/llvqm/control_jit.py) generates fresh LLVM from
+the checked graph. It uses [LLVM ORC](https://llvm.org/docs/ORCv2.html)
+to compile one function containing all blocks.
+A conditional branch chooses its successor when executed. This requires
+no path enumeration, loop unrolling or per-branch compilation.
+The [private runtime](../native/control.c) suspends the live call before
+each requested instruction boundary, preserving SSA values, amplitudes
+and draw position. A terminator takes one step. Extra LLVM instructions
+for a transfer or arithmetic expansion take no additional steps. These
+probes appear only in the local module. The exported QIR stays independent
+of the LLVQM session protocol.
+
+Use `jit=True` with `run`, `run_shots`, `run_samples`, `ClassicalSession`
+or `ControlSession`. One live session reuses its ORC module across shots.
+Each restart clears quantum state, output and trace and advances the
+shot index. A running shot can resume only in its open session. The
+seeded stream and explicit draw consumption follow the
+[Lean shot protocol](ClassicalControl.md#run-and-resume-a-quantum-shot).

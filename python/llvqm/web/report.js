@@ -3,6 +3,10 @@
   const get = id => document.getElementById(id);
   const data = JSON.parse(get("build-data").textContent);
   const input = data.input || {name: "", blocks: [], locations: [], qubits: 0};
+  const byLabel = new Map(input.blocks.map((b, i) => [b.id ?? i,
+    b.id == null ? b : {...b, ops:b.ops.map(op => ({...op, name:op.name ?? op.op,
+      wires:op.wires ?? (op.wire == null ? [] : [op.wire])}))}]));
+  const branch = e => (e.cond ?? "r"+e.slot) + " = " + Number(e.bit) + " → B" + e.next;
   const names = {kingston: "IBM Kingston", forte: "IonQ Forte", h2: "Quantinuum H2-1"};
   const sites = new Map(input.locations.map(p => [p.block + "/" + p.instruction, p]));
   const marked = Array.from(document.querySelectorAll("[data-ja]"), el => [el, el.textContent]);
@@ -12,7 +16,8 @@
   const chosen = new Map();
   const tr = (en, ja) => japanese ? ja : en;
   const locate = (i, j) => sites.get(i + "/" + j) || {block: i, instruction: j};
-  const loc = p => p.line ? tr("Line " + p.line, p.line + "行目") : "B" + p.block + " · #" + p.instruction;
+  const loc = p => p.line ? (p.candidate ? tr("Candidate ", "候補 ") : "") +
+    tr("Line " + p.line, p.line + "行目") : "B" + p.block + " · #" + p.instruction;
   const time = ns => ns >= 1e9 ? (ns/1e9).toFixed(2) + " s" : (ns/1e6).toFixed(1) + " ms";
   const tone = s => s === 0 ? "ok" : s === 1 ? "bad" : "unknown";
   const verdict = item => {
@@ -130,7 +135,9 @@
       report: ["レポートを生成できません。", "保存先と測定経路の指定を確認してください。"]
     };
     const ja = japanese && Object.hasOwn(translations, issue.code) ? translations[issue.code] : null;
-    return box("issue", box("line", code(issue.code), p ? link(p) : null),
+    const places = issue.locations?.length ? issue.locations : p ? [p] : [];
+    return box("issue", box("line", code(issue.code), ...places.map(site =>
+      site.block != null || p ? link({...p, ...site}) : code(loc(site)))),
       el("strong", "", ja ? ja[0] : issue.message), el("p", "", ja ? ja[1] : issue.suggestion),
       ja ? details("診断の原文", el("p", "", issue.message), el("p", "", issue.suggestion)) : null);
   };
@@ -274,6 +281,15 @@
         c.evidence ? keyval(tr("Evidence", "照合記録"), c.evidence.sha256) : null);
       body.replaceChildren(checks);
       if (score) body.append(score);
+      const cost = search.cost, estimate = cost?.scores[c.id];
+      if (estimate) {
+        body.append(keyval(tr("Estimated cost", "推定コスト"), estimate.estimatedCost),
+          keyval(tr("Priority", "選定基準"), cost.priority === "estimated" ?
+            tr("Estimated cost", "推定コスト") : tr("Structural objective", "構造指標")),
+          keyval(tr("Structural rank → estimated rank", "構造順位 → 推定順位"),
+            (1 + cost.structuralOrder.indexOf(c.id)) + " → " + (1 + cost.estimatedOrder.indexOf(c.id))),
+          muted(tr("Unobserved branch arms · ", "未観測の分岐先数 · ") + cost.unobserved.length));
+      }
       if (c.equivalence) {
         const eq = c.equivalence;
         body.append(keyval(tr("Global phase · requested → effective", "位相モード・指定 → 適用"),
@@ -316,13 +332,13 @@
   }
 
 
-  let block = Math.max(0, input.blocks.length-1), trigger;
+  let block = input.entry ?? Math.max(0, input.blocks.length-1), trigger;
   function diagram(path, measured) {
     const blocks = path ? path.result.path : [block];
     const ops = [];
     let total = 0;
     for (const i of blocks) {
-      const chunk = input.blocks[i];
+      const chunk = byLabel.get(i);
       for (let j = 0; j < chunk.ops.length && ops.length < 80; j++) {
         ops.push({op: chunk.ops[j], i, j});
       }
@@ -334,7 +350,7 @@
     const namesByWire = new Map();
     for (const p of input.locations) {
       if (!p.wireName) continue;
-      const wire = input.blocks[p.block]?.ops[p.instruction]?.wires[0];
+      const wire = byLabel.get(p.block)?.ops[p.instruction]?.wires[0];
       if (namesByWire.has(wire) && namesByWire.get(wire) !== p.wireName) namesByWire.set(wire, null);
       else namesByWire.set(wire, p.wireName);
     }
@@ -344,10 +360,14 @@
       if (text != null) n.textContent = text;
       return n;
     };
-    const width = Math.max(300, 92+ops.length*52), height = 30+Math.max(wires.length,1)*40;
+    const hasClassical = input.entry != null && ops.some(({op}) => !op.wires.length);
+    const width = Math.max(300, 92+ops.length*52), height = 30+Math.max(wires.length+Number(hasClassical),1)*40;
     const canvas = svg("svg", {width, height, viewBox: "0 0 " + width + " " + height,
       role: "group", "aria-label": tr("Logical circuit", "論理回路")});
     const y = w => 34+40*wires.indexOf(w);
+    const classical = 34+40*wires.length;
+    if (hasClassical) canvas.append(svg("text", {x:48, y:classical+4, "text-anchor":"end", class:"wire-name"},
+                                        tr("bits", "古典")));
     for (const q of wires) {
       const label = namesByWire.get(q);
       canvas.append(svg("text", {x: 48, y: y(q)+4, "text-anchor": "end", class: "wire-name"},
@@ -359,7 +379,7 @@
     ops.forEach(({op, i, j}, idx) => {
       if (op.wires.some(w => !wires.includes(w))) return;
       const x = 86+idx*52, p = locate(i,j), m = measured.get(i+"/"+j);
-      const targets = op.wires.map(y);
+      const targets = hasClassical && !op.wires.length ? [classical] : op.wires.map(y);
       const low = targets.length ? Math.min(...targets) : 34;
       const high = targets.length ? Math.max(...targets) : 34;
       const group = svg("g", {role:"button", tabindex:0, class:"operation",
@@ -400,11 +420,13 @@
   function renderSource() {
     const host = get("source");
     const p = step || input.locations[0] || {block, instruction:0};
-    const row = input.blocks[p.block], op = row?.ops[p.instruction];
-    const name = op?.name || (row?.test >= 0 ? "branch" : row?.test === -2 ? "jump" : "return");
+    const row = byLabel.get(p.block), op = row?.ops[p.instruction];
+    const name = op?.name || row?.term?.op || (row?.test >= 0 ? "branch" : row?.test === -2 ? "jump" : "return");
     const title = box("row", el("h3","", tr("Source", "ソース")), code(loc(p)));
     const body = box("source-body", title);
     if (p.file) body.append(el("small", "source-file", p.file.split(/[\\/]/).pop()));
+    const origins = sites.get(p.block + "/" + p.instruction)?.origins;
+    if (origins?.length) body.append(box("line", ...origins.map(site => link({...p, ...site}))));
     const lines = new Map();
     if (p.line) for (const site of input.locations) {
       if (site.file === p.file && site.text && Math.abs(p.line-site.line) < 6) lines.set(site.line, site.text);
@@ -423,8 +445,7 @@
       body.append(el("p", "sample mono", "P(1) "+point.p1+" · u["+point.draws+"] "+point.sample+
                      " → "+Number(point.bit)));
     }
-    if (point?.kind === "branch") body.append(el("p", "sample mono",
-      "r"+point.slot+" = "+Number(point.bit)+" → B"+point.next));
+    if (point?.kind === "branch") body.append(el("p", "sample mono", branch(point)));
     const nav = btn(tr("Back to circuit", "回路に戻る"), "source-back", () => {
       const dest = trigger?.isConnected ? trigger : get("trajectory").querySelector("button, [role=button]");
       if (dest) focus(dest);
@@ -461,7 +482,7 @@
       head.append(el("strong","",tr("Static block", "静的ブロック")));
       const select = el("select");
       select.setAttribute("aria-label", tr("Block", "ブロック"));
-      for (let i=input.blocks.length-1; i>=0; i--) {
+      for (const i of [...byLabel.keys()].reverse()) {
         const o = el("option", "", "B"+i);
         o.value = i;
         select.append(o);
@@ -488,7 +509,7 @@
         keyval(tr("Samples", "乱数列"), path.samples.join(", ")),
         keyval(tr("Blocks", "ブロック"), path.result.path.map(i => "B"+i).join(" → ")),
         ...path.events.filter(e => e.kind === "branch").map(e =>
-          box("line", link(locate(e.block,e.instruction)), code("r"+e.slot+" = "+Number(e.bit)+" → B"+e.next))),
+          box("line", link(locate(e.block,e.instruction)), code(branch(e)))),
         path.command ? el("pre", "command", path.command) :
           muted(tr("Replay with the saved input IR and samples.", "保存した入力 IR と乱数列で再生できます。"))));
     } else host.append(muted(tr("Use --simulate or add --path-samples to inspect measurements.",
@@ -574,7 +595,9 @@
         return x === y ? String(x) : x+" → "+y;
       };
       stats.append(metric(tr("Logical gates","論理ゲート数"), delta("gates")),
-                   metric(tr("Worst-path 2Q","2量子ビットゲート数（最大）"), delta("path_two_qubit_max")),
+                   input.entry == null ?
+                     metric(tr("Worst-path 2Q","2量子ビットゲート数（最大）"), delta("path_two_qubit_max")) :
+                     metric(tr("Worst-path multi-qubit", "多量子ビットゲート数（最大）"), delta("path_multi_qubit_max")),
                    metric(tr("Depth bound","深さ上限"), delta("path_depth_bound")));
     }
     if (perf) {

@@ -1,0 +1,211 @@
+"""Public version 1 and 2 standalone linking. Run only our trusted test programs."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+from llvqm import executable, host_aot, qlink
+from llvqm.core import Error, ROOT
+from llvqm.debug_info import read_info, sidecar
+from test_driver import EX, LINK, Project
+
+QAR = ROOT/"bin/qar"
+
+
+class Native(Project):
+    def isolated(self, name, *args, stdin="", error=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)/"app"
+            shutil.copy2(self.root/name, app)
+            self.assertEqual(list(app.parent.iterdir()), [app])
+            p = subprocess.run([app, *args], cwd=tmp, text=True, input=stdin, capture_output=True,
+                               env={"PATH": "", "HOME": tmp}, timeout=40)
+            self.assertEqual(p.returncode, error, p.stderr)
+            return p
+
+    def test_public_feedback(self):
+        for name in ("Decide.lean", "Hit.llq"):
+            shutil.copyfile(EX/"qlink/host"/name, self.root/name)
+        self.cli("-c", "-g", "Hit.llq", "Decide.lean")
+        self.cli("rcs", "libdecisions.aq", "Decide.oq", tool=QAR)
+        args = ["--inputs", '{"want":true}', "--samples", ".75,.25", "--trace-limit", "12"]
+        expected = json.loads(self.cli("run", "Hit.llq", "-I.", *args).stdout)
+        self.assertEqual((expected["bits"], expected["draws"], expected["steps"]), ([False], 2, 12))
+        self.cli("Hit.llq", "Decide.lean", "-o", "direct")
+        for name in ("Decide.lean", "Hit.llq"):
+            (self.root/name).unlink()
+        self.cli("Decide.oq", "Hit.oq", "-o", "split", tool=LINK)
+        (self.root/"Decide.oq").unlink()
+        cmd = ["Hit.oq", "-L.", "-ldecisions", "-save-temps", "-g", "-o", "archived"]
+        preview = self.cli("-###", *cmd, tool=LINK).stderr
+        self.assertIn("leanc", preview)
+        self.assertNotIn("llvm-link", preview)
+        self.assertFalse((self.root/"archived.temps").exists())
+        self.cli(*cmd, tool=LINK)
+        index = json.loads((self.root/"archived.temps/index.json").read_bytes())
+        self.assertEqual(index["staticInstructions"], 7)
+        self.assertEqual(index["entry"], "firstHit")
+        self.assertNotIn(str(self.root), json.dumps(index))
+        self.assertNotIn("Hit.llq", json.dumps(index))
+        self.assertEqual(index["hosts"], [dict(module=["Decide"], name="decideHit", out="v6")])
+        self.assertEqual(index["optimization"], dict(level="-O0", tune="generic", lto=False, hostLto=False))
+        for name in ("direct", "split", "archived"):
+            with self.subTest(name=name):
+                self.assertEqual(executable.read_index(self.root/name), index)
+                self.assertEqual(json.loads(self.isolated(name, *args).stdout), expected)
+        debug = read_info(self.root/"archived")
+        self.assertEqual([p["line"] for p in debug["locations"]], [7, 8, 9, 10, 11, 12, 12])
+        self.assertEqual(debug["locations"][-1]["block"], 3)  # sparse label
+        p = self.isolated("archived", *args, "--session", stdin="2\n1\n1\n1\n2\n1\n1\n1\n2\n")
+        rows = [json.loads(x) for x in p.stdout.splitlines()]
+        self.assertEqual([r["steps"] for r in rows], [2, 3, 4, 5, 7, 8, 9, 10, 12])
+        self.assertEqual(rows[-1], expected)
+        self.assertEqual([e["index"] for e in expected["events"] if e["kind"] == "host"], [4, 9])
+        self.assertEqual([e["index"] for e in expected["events"] if e["kind"] == "measure"], [2, 7])
+        self.assertEqual(json.loads(self.isolated("archived", *args, "--max-steps", "4",
+                                                  error=3).stderr)["steps"], 4)
+        if sys.platform == "darwin":
+            libs = subprocess.check_output(["otool", "-L", self.root/"archived"], text=True)
+            self.assertTrue(all(s.strip().startswith(("/usr/lib/", "/System/Library/"))
+                                for s in libs.splitlines()[1:]))
+        elif sys.platform == "linux":
+            libs = subprocess.check_output(["ldd", self.root/"archived"], text=True)
+            self.assertNotRegex(libs.lower(), "not found|lib(lean|python|llvqm)")
+
+    def test_host_selection_and_initializers(self):
+        n = 2**100 + 3
+        (self.root/"Shared.lean").write_text(f'initialize IO.eprintln "init Shared"\n'
+                                           f'@[noinline] def huge (n : Nat) := n == {n}\n')
+        for name, invert in [("Same", ""), ("Other", "!")]:
+            (self.root/(name+".lean")).write_text(
+                f'import Shared\nnamespace {name}\n@[noinline] def classify (n : Nat) : Bool := {invert}huge n\n'
+                f'end {name}\n')
+        (self.root/"Answers.llc").write_text("""llc 2
+import Same
+import Other
+namespace Answers
+control def compare (n : Nat) : Bool × Bool := do
+  let a ← host Same.classify n
+  let b ← host Other.classify n
+  return (a, b)
+control def just (b : Bool) : Bool := do
+  return b
+#run just false
+end Answers
+""")
+        sources = ["Answers.llc", "Same.lean", "Other.lean", "Shared.lean"]
+        self.cli("-c", *sources)
+        for name in sources:
+            (self.root/name).unlink()
+        inputs = ["Answers.oq", "Same.oq", "Other.oq", "Shared.oq"]
+        self.cli(*inputs, "--entry", 'Answers.compare (input Nat "n")', "-o", "both", tool=LINK)
+        index = executable.read_index(self.root/"both")
+        self.assertEqual(index["staticInstructions"], 3)
+        self.assertEqual([h["name"] for h in index["hosts"]], ["Same.classify", "Other.classify"])
+        for value, expected in [(n, [True, False]), (3, [False, True])]:
+            p = self.isolated("both", "--inputs", json.dumps({"n": str(value)}), "--trace-limit", "3")
+            self.assertEqual(p.stderr.splitlines(), ["init Shared"])
+            result = json.loads(p.stdout)
+            self.assertEqual(result["bits"], expected)
+            self.assertEqual([e["out"] for e in result["events"] if e["kind"] == "host"],
+                             [h["out"] for h in index["hosts"]])
+        # Selecting a portable entry in the very same object must not
+        # initialize or link the imported hosts, including Shared.
+        self.cli(*inputs, "-save-temps", "-o", "just")
+        self.assertEqual(json.loads((self.root/"just.temps/units.json").read_bytes()), [host_aot.RUNNER])
+        p = self.isolated("just")
+        self.assertEqual((p.stdout, p.stderr), ("0\n", ""))
+        self.assertEqual(executable.read_index(self.root/"just")["hosts"], [])
+
+    def test_classical_and_saved_ir(self):
+        self.cli(EX/"host-v2.llc", "-o", "factor")
+        for n, bit in [(25, "1"), (29, "0")]:
+            self.assertEqual(self.isolated("factor", "--inputs", json.dumps({"n": str(n)})).stdout, bit+"\n")
+        self.cli("-S", EX/"parity.llc", "-o", "parity.llcir")
+        cases = [(self.root/"parity.llcir", [], 1, "1"), (EX/"parity-v2.llcir", ["--inputs", '{"n":"6"}'], 7, "0"),
+                 (EX/"first-hit-v2.llqir", ["--inputs", '{"want":true}', "--samples", ".75,.25"], 7, "0")]
+        for filename, args, size, bit in cases:
+            with self.subTest(filename=filename):
+                self.cli(filename, "-o", "app", tool=LINK)
+                self.assertEqual(executable.read_index(self.root/"app")["staticInstructions"], size)
+                self.assertEqual(self.isolated("app", *args).stdout, bit+"\n")
+
+    def test_private_callback_and_static_argument_in_library(self):
+        n = (1 << 100) + 3
+        (self.root/"Helper.llc").write_text("""llc 2
+namespace Helper
+private def same (x y : Nat) := x == y
+control def matchesN (a b : Nat) : Bool := do
+  let yes ← host same a b
+  return yes
+end Helper
+""")
+        (self.root/"Client.llc").write_text(f'llc 2\nimport Helper\n#run Helper.matchesN (input Nat "n") {n}\n')
+        (self.root/"Spare.lean").write_text('initialize IO.eprintln "unreachable"\n')
+        self.cli("-c", "-g", "Client.llc", "Spare.lean", "Helper.llc")
+        self.cli("rcs", "libimpl.aq", "Helper.oq", tool=QAR)
+        for file in ("Helper.llc", "Helper.oq", "Client.llc", "Spare.lean"):
+            (self.root/file).unlink()
+        self.cli("--passes", "x,merge-rz", "-g", "-save-temps", "Client.oq", "Spare.oq", "-L.", "-limpl",
+                 "-o", "app", tool=LINK)
+        index = executable.read_index(self.root/"app")
+        self.assertEqual(index["entry"], "Helper.matchesN")
+        self.assertEqual(index["optimization"]["passes"], ["x", "merge-rz"])
+        self.assertIsNone(index["optimization"]["level"])
+        units = json.loads((self.root/"app.temps/units.json").read_bytes())
+        self.assertEqual(units, ["Helper", host_aot.RUNNER])
+        for value, bit in [(n, "1"), (3, "0")]:
+            p = self.isolated("app", "--inputs", json.dumps({"n": str(value)}))
+            self.assertEqual((p.stdout, p.stderr), (bit+"\n", ""))
+
+    def test_missing_target_code_is_atomic(self):
+        src = self.root/"Decide.lean"
+        shutil.copyfile(EX/"qlink/host/Decide.lean", src)
+        subprocess.run(["lean", "-o", "Decide.olean", src.name], cwd=self.root,
+                       env=dict(os.environ, ELAN_TOOLCHAIN=host_aot._toolchain()), check=True)
+        shutil.copyfile(EX/"qlink/host/Hit.llq", self.root/"Hit.llq")
+        self.cli("-c", "-I.", "Hit.llq")
+        src.unlink()
+        output = self.root/"keep"
+        output.write_text("previous")
+        sidecar(output).write_text("keep this too")
+        p = self.cli("-g", "Hit.oq", "-I.", "-o", "keep", error="missing generated C")
+        for text in ("firstHit", "decideHit", "Decide", "llvqm -c"):
+            self.assertIn(text, p.stderr)
+        with patch.object(host_aot, "ARCHIVE", self.root/"missing.a"):
+            with self.assertRaisesRegex(Error, "missing LLVQM static library.*lake build LLVQM:static"):
+                qlink.link([EX/"parity-v2.llcir"], output)
+        if sys.platform == "darwin":
+            other = "arm64" if executable.Target.select().cpu == "x86_64" else "x86_64"
+            args = [EX/"parity-v2.llcir", "-arch", other, "-o", output]
+            self.cli(*args, error="missing target Lean SDK")
+            self.cli(*args, "--lean-sdk", "absent", error=f"missing {other} Lean headers")
+            self.cli("-arch", other, "-c", EX/"parity-v2.llc", error="only to executable links")
+        self.assertEqual((output.read_text(), sidecar(output).read_text()), ("previous", "keep this too"))
+
+    def test_read_index_without_execution_and_after_strip(self):
+        self.cli("-g", EX/"levels.llq", "--entry", "levels", "-o", "app")
+        app = self.root/"app"
+        app.chmod(0o600)
+        with patch("subprocess.Popen", side_effect=AssertionError("cannot run an offline file")):
+            index = executable.read_index(app)
+        self.assertEqual((index["entry"], index["staticInstructions"]), ("levels", 9))
+        self.assertEqual(index["target"]["cpu"], executable.Target.select().cpu)
+        if shutil.which("strip"):
+            subprocess.run(["strip", "-S", app], check=True)
+            self.assertEqual(executable.read_index(app), index)
+        data = app.read_bytes()
+        self.assertIn(executable.encode(index), data)
+        # Bytes in a different part of the file are never an index.
+        app.write_bytes(data + executable._MAGIC)
+        self.assertEqual(executable.read_index(app), index)
+        changed = data.replace(b'"levels"', b'"levelz"')
+        self.assertNotEqual(hashlib.sha256(data).digest(), hashlib.sha256(changed).digest())
+        app.write_bytes(changed)
+        with self.assertRaisesRegex(Error, "checksum mismatch"):
+            executable.read_index(app)

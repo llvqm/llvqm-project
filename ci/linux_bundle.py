@@ -22,7 +22,8 @@ MANIFEST = "BUNDLE.json"
 RECIPE = "ci/linux_bundle.py"
 KERNEL = ".lake/build/bin/llvqm"
 CHECKER = ".lake/build/bin/llvqm-checker"
-EXECUTABLES = {KERNEL, CHECKER, "bin/llvqm"}
+CONTROL_ARCHIVE = ".lake/build/lib/libllvqm_LLVQM.a"
+EXECUTABLES = {KERNEL, CHECKER} | {p for p in package.EXECUTABLES if p.startswith("bin/")}
 EXAMPLES = ("bell", "order", "adaptive", "choose")
 NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-license.txt",
            "libuv/inet-license.txt", "mimalloc/LICENSE")
@@ -63,6 +64,10 @@ def payload_paths(sources):
     modules = {".lake/build/lib/lean/" + path[:-5] + suffix for path in sources
                if path.endswith(".lean") and (path == "LLVQM.lean" or path.startswith("LLVQM/"))
                for suffix in (".olean", ".ilean")}
+    # Keep historical bundle inventories readable. The public version 2
+    # linker additionally needs the compiled LLVQM runtime for leanc.
+    if "python/llvqm/standalone.py" in sources:
+        modules.add(CONTROL_ARCHIVE)
     require(all(package.allowed(p) for p in copied) and "bin/llvqm" in copied and modules,
             "invalid source inventory for Linux")
     return copied, modules
@@ -201,6 +206,12 @@ def smoke(archive, work, adapters):
         run("bin/llvqm", "export", f"examples/{case}.llq", "-o", path, env=env)
         require(path.read_bytes() == (root/f"examples/{case}.llqir").read_bytes(), f"{case} IR differs")
     log.append("Four examples reproduced using the relocated compiled modules")
+    app = work/"factor"
+    run("bin/llvqm", "examples/host-v2.llc", "-o", app, env=env)
+    for n, bit in ((25, "1"), (29, "0")):
+        require(run(app, "--inputs", json.dumps({"n": str(n)}), cwd=work,
+                    env={"PATH": "", "HOME": str(work)}) == bit, "incorrect standalone host result")
+    log.append("Relocated version 2 host linker produced a standalone program for 25 and 29")
     if adapters:
         report = run("bin/llvqm", "build", "examples/bell.llqir", "--target", "all", "--budget", "2",
                      "--jit", "--samples", ".25,.25", "--report", "bell.html", "--json", env=env)

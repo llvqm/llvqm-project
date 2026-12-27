@@ -44,7 +44,7 @@ def render_h2(program):
     return _render(program["flow"], h2=True)
 
 
-def _render(ir, *, h2=False):
+def _render(ir, *, h2=False, symbol="main", initialize=True, record=True):
     from .artifacts import radians
     angle = radians if h2 else float
     decl = {}
@@ -65,7 +65,7 @@ def _render(ir, *, h2=False):
 
     for label in [output_label(i, j) for i in (exits if h2 else [0]) for j in [None, *range(count)]]:
         lines.append(f'@{label} = internal constant [{len(label)+1} x i8] c"{label}\\00"')
-    lines += ["", "define i64 @main() #0 {", "entry:"]
+    lines += ["", f"define i64 @{symbol}() #0 {{", "entry:"]
 
     def call(key, args, dest=None):
         irreversible = key in (qis("measure"), qis("reset"))
@@ -75,7 +75,8 @@ def _render(ir, *, h2=False):
         start = dest + " = " if dest else ""
         lines.append(f"  {start}call {result} @{key}({', '.join(args)})")
 
-    call(RT + "initialize", ["ptr null"])
+    if initialize:
+        call(RT + "initialize", ["ptr null"])
     lines.append(f"  br label %b{len(blocks)-1}")
     for i in reversed(range(len(blocks))):
         b = blocks[i]
@@ -103,12 +104,13 @@ def _render(ir, *, h2=False):
                 if not split:
                     lines += ["  br label %measurements", "measurements:"]
                 lines += ["  br label %output", "output:"]
-            call(RT+"array_record_output", [f"i64 {count}", f"ptr @{output_label(i)}"])
-            for j, x in enumerate(b["output"]):
-                if x >= 0:
-                    call(RT+"result_record_output", [handle(x), f"ptr @{output_label(i, j)}"])
-                else:
-                    call(RT+"bool_record_output", [f"i1 {int(x == -2)}", f"ptr @{output_label(i, j)}"])
+            if record:
+                call(RT+"array_record_output", [f"i64 {count}", f"ptr @{output_label(i)}"])
+                for j, x in enumerate(b["output"]):
+                    if x >= 0:
+                        call(RT+"result_record_output", [handle(x), f"ptr @{output_label(i, j)}"])
+                    else:
+                        call(RT+"bool_record_output", [f"i1 {int(x == -2)}", f"ptr @{output_label(i, j)}"])
             lines.append("  ret i64 0" if base else "  br label %exit")
     if not base:
         lines += ["exit:", "  ret i64 0"]
@@ -440,7 +442,9 @@ def _llvm_dirs():
 
 
 def llvm(tool):
+    searched = []
     for directory in _llvm_dirs():
+        searched.append(str(directory))
         found = shutil.which(tool, path=str(directory))
         if not found:
             continue
@@ -450,10 +454,11 @@ def llvm(tool):
             if (root/"lean").exists() and (root/"leanc").exists():
                 continue
         return found
-    raise ToolUnavailable(f"LLVM tool {tool} not found, set LLVM_BIN")
+    raise ToolUnavailable(f"LLVM tool {tool} not found in {', '.join(dict.fromkeys(searched))}. "
+                          "Set LLVM_BIN to the bin directory of a complete LLVM installation.")
 
 
-def llvm_run(args, text=""):
+def _llvm_env():
     # Lake adds its own LLVM shared libraries to the loader path. Only expose
     # the LLVM installation selected above to the native tools.
     env = os.environ.copy()
@@ -463,8 +468,12 @@ def llvm_run(args, text=""):
             if key in env:
                 env[key] = os.pathsep.join(x for x in env[key].split(os.pathsep)
                                            if x and not x.startswith(root + os.sep))
+    return env
+
+
+def llvm_run(args, text=""):
     try:
-        return invoke(args, text, env)
+        return invoke(args, text, _llvm_env())
     except (PermissionError, FileNotFoundError) as exc:
         raise ToolUnavailable(f"LLVM tool unavailable: {exc}") from exc
 
@@ -491,6 +500,19 @@ def disassemble(data):
 def verify_generated(ir, text):
     if render(ir) != text:
         raise Error("QIR changed after generation")
+    _verify_structure(ir, text)
+
+
+def render_part(ir, index, count):
+    """Check the exact module passed to LLVM, including its shot boundaries."""
+    if index != count - 1 and width(ir):
+        raise Error("only the last QIR module may return bits")
+    text = _render(ir, symbol=f"llvqm_part_{index}", initialize=index == 0, record=index == count - 1)
+    _verify_structure(ir, text)
+    return text
+
+
+def _verify_structure(ir, text):
     result = parse(text)
 
     # Share IDs across both graphs. Keys contain only immediate successor IDs,
@@ -576,9 +598,19 @@ def _runtime(ir, directory, observe):
         code = "#define LLVQM_OBSERVE 1\n" + code
     elif _terminal_readout(ir):
         code = "#define LLVQM_TERMINAL 1\n" + code
-    for n in sorted({len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}):
+    barriers = {len(o["wires"]) for b in ir["blocks"] for o in b["ops"] if o["name"] == "barrier"}
+    return _compile_runtime(code, directory, barriers)
+
+
+def _with_barriers(code, barriers):
+    for n in sorted(barriers):
         params = ", ".join(f"Handle a{j}" for j in range(n))
         code += f"\nvoid G(barrier_{n})({params}) {{}}\n"
+    return code
+
+
+def _compile_runtime(code, directory, barriers):
+    code = _with_barriers(code, barriers)
     clang = llvm("clang")
     lib = Path(directory) / (hashlib.sha256(f"{clang}\n{code}".encode()).hexdigest() + ".so")
     if not lib.exists():
@@ -590,13 +622,25 @@ def _runtime(ir, directory, observe):
     return lib
 
 
+def runtime_source(circuits):
+    """Provide one runtime definition per barrier arity across all linked circuits."""
+    code = (ROOT / "native/runtime.c").read_text()
+    arities = {len(o["wires"]) for ir in circuits for b in ir["blocks"]
+               for o in b["ops"] if o["name"] == "barrier"}
+    return _with_barriers(code, arities)
+
+
+def check_capacity(ir, max_qubits, backend):
+    if ir["qubits"] > min(24, max_qubits):
+        raise LocalLimit(f"{backend} capacity exceeded: {ir['qubits']} qubits "
+                         f"(--max-qubits {max_qubits}, hard limit 24)")
+    if slots(ir) > 1000000:
+        raise LocalLimit(f"{backend} capacity exceeded: {slots(ir)} result slots (limit 1000000)")
+
+
 def execute_batches(ir, batches, max_qubits, *, observe=False, emission=None, runtimes=None):
     """Run each batch in one ORC session. A caller can keep compiled runtimes in its own directory."""
-    if ir["qubits"] > min(24, max_qubits):
-        raise LocalLimit(f"qJIT capacity exceeded: {ir['qubits']} qubits "
-                    f"(--max-qubits {max_qubits}, hard limit 24)")
-    if slots(ir) > 1000000:
-        raise LocalLimit(f"qJIT capacity exceeded: {slots(ir)} result slots (limit 1000000)")
+    check_capacity(ir, max_qubits, "qJIT")
     # User LLVM text is never executed: re-emit from the validated flow.
     qir = render(ir)
     verify_generated(ir, qir)

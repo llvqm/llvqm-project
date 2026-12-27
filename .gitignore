@@ -3,6 +3,12 @@
 __pycache__/
 *.egg-info/
 *.pyc
+*.oq
+*.aq
+*.d
+*.temps/
+*.debug.json
+a.out
 .DS_Store
 
 /dist/

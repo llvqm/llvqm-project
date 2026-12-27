@@ -1,0 +1,29 @@
+llq 2
+import Decision
+
+@[noinline] def differs (a b : Bool) : Bool := !Decision.agrees a b
+
+control def preparePair : Unit := do
+  let a ← qubit
+  let b ← qubit
+  gate .h a
+  cx a b
+  return ()
+
+control def classifyResult (keep : Bool) : Bool × Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  cx a b
+  let m ← measure a
+  let chosen ← host Decision.agrees m keep
+  if chosen then gate .x b
+  let r ← measure b
+  let changed ← host differs m r
+  return (m, r, changed)
+
+control def retry (want : Bool) : Bool := do
+  let q ← qubit
+  repeat
+    gate .h q
+    let bit ← measure q
+    if bit == want then return bit

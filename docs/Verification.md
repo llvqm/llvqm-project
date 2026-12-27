@@ -1,6 +1,6 @@
 # Implementation and verification
 
-All seven stages use the same intermediate representation (IR), from circuit validation through file conversion and qJIT execution. The new release breaks compatibility with the legacy CLI, Lean and Python APIs, and line-oriented `.llq` syntax.
+The seven version 1 stages use the same intermediate representation (IR), from circuit validation through file conversion and qJIT execution. The new release breaks compatibility with the legacy CLI, Lean and Python APIs, and line-oriented `.llq` syntax.
 
 ## Implementation stages
 
@@ -15,6 +15,39 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 5. Backends | [QIR and ORC](../python/llvqm/qir.py), [C runtime](../native/runtime.c), [OpenQASM and QPY](../python/llvqm/qiskit_io.py), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 29 [gates](../LLVQM/Gate.lean), measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
 | 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
+
+## General classical control
+
+The [version 2 proofs](../proofs/LLVQMProofs/Control.lean) cover local typing,
+primitive range bounds, simultaneous edge arguments, finite execution prefixes
+and probability mass for cyclic graphs. See the [proof boundaries](ClassicalControl.md#proof-and-backend-boundaries)
+for the hypotheses and the distinction between live simulation and exact
+semantics. The [control translation theorem](../proofs/LLVQMProofs/ControlPipeline.lean)
+links the resolved source graph before parameter pruning to the typed
+plans for OpenQASM, QIR and QPY. The [range proof](../proofs/LLVQMProofs/Ranges.lean)
+is independent of worklist order. The [direct export tests](../tests/test_control_export.py) exercise
+the separate OpenQASM, QIR and QPY writers.
+
+## Coherent linking
+
+The [logical link proofs](../proofs/LLVQMProofs/LogicalLink.lean)
+cover concatenation at a checked Flow entry with the same parameters,
+followed by a successful optimizer trace.
+
+* `Dynamic.linked_walk` equates the ordered paths of the optimized graph
+  with running the prefix and then the body. The prefix has no measurement
+  or reset, other blocks stay unchanged and no branch targets the entry.
+  The equation preserves measurement results and unnormalized path states.
+* `Dynamic.linked_segments` equates the segmented operator folds before
+  and after concatenation, including scalar phase under the coefficient
+  laws of the optimizer.
+
+The [linker tests](../tests/test_logical_link.py) check the construction,
+invalid stage contracts, both sample paths and the separate entry created
+for a version 2 back edge. Resumption and the actual host callbacks are
+execution tests. The equations above apply to the logical Flow model.
+They do not certify the Python linker, version 2 graph construction,
+floating-point rounding or LLVM's native optimizations.
 
 ## Runtime specialization
 
@@ -52,7 +85,7 @@ generated controlled circuit, an incomplete pattern and reversed readout.
 
 | Executable | Operations |
 | --- | --- |
-| `llvqm-checker` | Validate IR, optimize, bind and lower angles, place, route, reconstruct device programs and check a physical ISA |
+| `llvqm-checker` | Validate IR, check version 2 export bounds, optimize, bind and lower angles, place, route, reconstruct device programs and check a physical ISA |
 | `llvqm` | Start the CLI, check source imports, simulate, preview proposals and validate rule syntax |
 
 The checker reads one JSON request from standard input and writes one JSON
@@ -62,7 +95,7 @@ is a proposal, and the checker reconstructs it from the original circuit.
 
 The project modules imported by the checker leave out the circuit DSL, the
 source frontends, the simulator and qJIT. Outside the project they import
-`Std` and `Lean.Data.Json` only. `test_import_closure` fails if that changes.
+`Std`, `Std.Internal.Parsec` and `Lean.Data.Json` only. `test_import_closure` fails if that changes.
 This is a boundary between source modules. Any import from `Lean` makes the
 toolchain link and initialize its entire library, so both files are about
 the same size and the checker still contains that library.
@@ -125,6 +158,56 @@ a branch limit gives an error, and the theorems say nothing about it.
 | `Quantum` and measurement paths | [Dynamic](../proofs/LLVQMProofs/Dynamic.lean) interprets states, measurements, branches, and public outputs in the standard complex model. `Dynamic.normalized` proves that the sum of all path weights is one. Execution tests check that skipped branches consume no measurement samples. |
 | `IR/Verified`, passes, and rules | For every successful `Checked.optimize`, [Optimization](../proofs/LLVQMProofs/Optimization.lean) proves both `Dynamic.optimize_preserves_walk` (every execution path) and `Dynamic.optimize_preserves_segments` (the exact operator between observations, resets and barriers, for scalar models satisfying the required coefficient laws). `Dynamic.inverse_product` covers all registered cancellations. `IR.Rule.collectedRz` and `Dynamic.zero_operator` establish the exact sum and zero identities. [Fold](../proofs/LLVQMProofs/Fold.lean) checks the affine period, the complete operator of each replacement and all controls. `Dynamic.fold_segments` and `Dynamic.fold_paths` lift those checks to blocks and paths. `Dynamic.optimize_declared` uses the laws actually supplied by the named model. The standard complex model satisfies all four laws. |
 | `QJIT/Proof` and circuit composition | `IR.Rule.circuit_append` and `Dynamic.code_append` establish the semantics of concatenating gate sequences and dynamic instruction sequences. `Family.link` requires a common signature. An executable example checks the path from typed linking to native execution. |
+
+### Gate reordering at `-O3`
+
+The [checker](../Checker.lean) calls the same [`Checked.groupWires`](../LLVQM/Grouping.lean)
+that appears in the [proofs](../proofs/LLVQMProofs/Grouping.lean). Each
+operation travels with its source index. When a gate joins an earlier
+group, the scheduler checks the last group touching every operand.
+`Grouping.schedule_preserves` proves that all operations crossed by the
+gate are independent of it. Measurements, resets and barriers clear the
+index. Each block starts with a fresh index.
+
+`IR.Exact.disjoint_commute` proves that gates with disjoint operands
+commute as full matrices. The proof includes controls, targets and the
+three controlled operations in a swap. It works over commutative rings
+with involution. `Dynamic.groupWires_preserves_segments` preserves the
+exact product between fences, including global phase, without a
+Hadamard normalization hypothesis.
+
+In the standard complex model, `Dynamic.groupWires_preserves_walk`
+preserves the ordered paths, their unnormalized states and classical
+results for every starting block and path. `Dynamic.groupWires_preserves_output`
+proves equality of `execute` and `outputState` for every input density
+matrix, angle assignment and public output word. Heterogeneous equality
+identifies the input and output
+types whose dimensions depend on the two circuit descriptions.
+
+The theorems `Dynamic.optimizerTrace_preserves_segments`,
+`Dynamic.optimizerTrace_preserves_walk` and `Dynamic.optimizerTrace_preserves_output`
+cover any finite sequence of successful grouping and `Checked.optimize`
+steps. The combined segment theorem assumes that the scalar model
+supports every coefficient feature, as in `Dynamic.optimize_preserves_segments`.
+These results apply to the exact circuit
+at a fixed parameter assignment, independently of the driver's choice
+among candidates. The [level tests](../tests/test_levels.py) additionally
+check cost selection, trace replay and sampled native execution. The
+proofs make no claim of global optimality or bitwise equality after
+floating-point lowering.
+
+The [driver tests](../tests/test_optimization.py) compare the decision
+report and replay trace with the saved IR, including rejected candidates
+and stop-preserving builds. For version 2 the driver uses the checked
+gate passes on each block with an immovable fence for every non-gate
+operation. It restores the original data operations and control edges,
+then rechecks the result. A linked Lean host accepts gate edits only at
+matching positions and keeps the actual callback values. The translation
+between the two representations, cost policy, diagnostic maps and native
+linker are tested implementation code outside the grouping theorem.
+The [standalone tests](../tests/test_standalone.py) also compare direct,
+split and archive links, module initialization, arbitrary-precision Nat
+arguments and repeated suspension with the same measurement stream.
 
 ### External formats and optimization tools
 
@@ -287,7 +370,7 @@ python3.12 -m venv .venv
 
 The last command runs `ci/check.sh all`, builds Bell via the CLI and the ordered `10` case via Python, compares HTML with build JSON and rechecks all six device files. It verifies the extracted sources against the archive before and after the run. Each run writes a fresh directory with the transcript, reports, manifests, files and, on success, `candidate.json`. That record binds the archive and inventory hashes to the version, platform, tools, suite counts, proof declarations, profile hashes, input identifiers, file hashes and readback hashes. Keep the original archive and evidence together.
 
-These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [developer comparison](UX.md) is on hold pending a replacement method. Assess usability independently of the engineering checks. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
+These are consistency checks against trusted local inputs. They cannot authenticate a publisher. The [host matrix](HostMatrix.md) compares clean builds and requires program execution on each target. The [GNU GCC comparison](GCC.md) measures four automated tasks. The [developer study](UX.md) remains on hold. A new archive hash requires fresh assessment. A successful CI run by itself never establishes a usability win or publishes a release.
 
 ## Check a Linux x86_64 bundle
 

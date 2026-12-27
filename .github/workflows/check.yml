@@ -28,7 +28,8 @@ jobs:
       - name: Install native backend
         if: matrix.suite == 'native' || matrix.suite == 'all'
         run: |
-          sudo apt-get install -y clang-18 llvm-18
+          sudo apt-get install -y clang-18 llvm-18 lld-18 cmake ninja-build gcc binutils
+          echo LLVQM_GCC=gcc >> "$GITHUB_ENV"
           python -m pip install --require-hashes --only-binary=:all: -r python/requirements-h2.txt
           echo LLVM_BIN=/usr/lib/llvm-18/bin >> "$GITHUB_ENV"
       - name: Install metrics adapter and check combined dependencies

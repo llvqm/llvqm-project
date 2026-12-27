@@ -335,26 +335,32 @@ end LLVQM
 
 namespace LLVQM
 
+def Coefficients.numericEnv (coeff : Coefficients) (params : List String) (bindings : IR.Bindings) :
+    Result (List (String × (Rat × Rat))) := do
+  let model : IR.Program := { (← coeff.model) with params }
+  unless decide model.Standard do throw "cannot realize these coefficient assumptions in the numerical backend"
+  IR.environment model bindings
+
+def Op.numeric (op : Op) (params : List String) (env : List (String × (Rat × Rat))) : Result Op := do
+  if op.angles.isEmpty then return op
+  let call ← op.asCall params
+  let mut args := #[]
+  for a in call.args, i in [:call.args.length] do
+    let (r,k) ← IR.coefficients env a
+    let value ← IR.lowerAngle call.gate i r k
+    -- A subsequent lowering reads the literal as an exact rational before
+    -- reducing angles. Preserve the entire binary64 value at this boundary.
+    let some literal := Number.terminatingDecimal (IR.dyadic value)
+      | throw "cannot serialize a lowered angle"
+    args := args.push literal
+  return {op with angles := args.toList}
+
 def Checked.numeric (p : Checked) (bindings : IR.Bindings := []) : Result Checked := do
   let c := p.flow
-  let model : IR.Program := { (← c.coefficients.model) with params := c.params }
-  unless decide model.Standard do throw "cannot realize these coefficient assumptions in the numerical backend"
-  let env ← IR.environment model bindings
+  let env ← c.coefficients.numericEnv c.params bindings
   c.checkStage (some env)
   let blocks ← c.blocks.mapM fun b => do
-    let ops ← b.ops.mapM fun op => do
-      if op.angles.isEmpty then return op
-      let call ← op.asCall c.params
-      let mut args := #[]
-      for a in call.args, i in [:call.args.length] do
-        let (r,k) ← IR.coefficients env a
-        let value ← IR.lowerAngle call.gate i r k
-        -- A subsequent lowering reads the literal as an exact rational before
-        -- reducing angles. Preserve the entire binary64 value at this boundary.
-        let some literal := Number.terminatingDecimal (IR.dyadic value)
-          | throw "cannot serialize a lowered angle"
-        args := args.push literal
-      return {op with angles := args.toList}
+    let ops ← b.ops.mapM (·.numeric c.params env)
     return {b with ops}
   -- The rounded literal belongs to the numerical realization, outside A_k.
   let coefficients := if (← c.coefficients.stage?).isSome then {} else c.coefficients

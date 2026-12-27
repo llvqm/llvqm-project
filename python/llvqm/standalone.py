@@ -1,0 +1,137 @@
+"""Native LLQ 2 / LLC 2 drivers for checked data and trusted compiled hosts."""
+import json
+
+from . import executable, host_aot, macos
+from .control import _compact
+from .core import DRIVER, Error, LocalLimit, ToolUnavailable, _lean_env, invoke
+from .driver import report
+
+
+def _name(parts):
+    return ".".join(f"«{p}»" for p in parts)
+
+
+def references(info):
+    """Key each call by its unique SSA output, independent of block order."""
+    return [dict(module=h["module"], name=h["name"], out=out)
+            for h, out in zip(info.get("hostReferences", []), info.get("hostOutputs", []), strict=True)]
+
+
+def _units(program, definitions):
+    """Every imported initializer is a real dependency, even for a diamond."""
+    needed, roots = {}, []
+    for definition in definitions:
+        key = definition["module"]
+        if key not in needed:
+            roots.append(_name(key))
+            needed[key] = [definition["name"], ".".join(key)]
+    pending = list(needed)
+    while pending:
+        key = pending.pop()
+        row = program.modules[key]
+        if row["kind"] != "oq" or not row.get("index"):
+            raise Error(" → ".join(needed[key]) + ": missing generated C for " + ".".join(key)
+                        + ". Rebuild the defining module and its users with llvqm -c.")
+        for dep in map(tuple, row["imports"]):
+            if dep in needed or dep not in program.modules or program.modules[dep]["kind"] == "sdk":
+                continue
+            needed[dep] = [*needed[key], ".".join(dep)]
+            pending.append(dep)
+    # The generated driver initializes its imports. Lean guards each module
+    # against a second initialization, including transitive imports.
+    units = []
+    for key in needed:
+        obj = program.native_object(key)
+        if obj.index["module"] != list(key):
+            raise Error(f"native object mismatch at {'.'.join(key)}")
+        units.append((".".join(key), obj.c))
+    return roots, units
+
+
+def _literal(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _argument(value):
+    if isinstance(value, dict):
+        return f'.port ⟨{_literal(value["name"])}, .{value["type"].lower()}⟩'
+    if type(value) is bool:
+        return f".constant (.bool {_literal(value)})"
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return f".constant (.nat {value})"
+    raise Error("invalid argument in checked control selection")
+
+
+def _driver(program, info, ir, limit, bindings, work):
+    """Reference the closed Fn constants, preserving private callbacks and instances."""
+    code = work/"main.c"
+    command = ["lean", "--stdin", "-DElab.async=false", "-c", code]
+    header = "import LLVQM.Control.Standalone\n"
+    if info.get("hosts"):
+        definitions = program.definitions(info["entry"])
+        roots, units = _units(program, definitions)
+        header += "".join(f"import {root}\n" for root in roots)
+        command.extend(program._options(work, native=roots))
+        defs = ", ".join("_root_." + d["symbol"] for d in definitions)
+        args = ", ".join(_argument(a) for a in info["arguments"])
+        selection = f'⟨{_literal(info["entry"])}, [{args}]⟩'
+        lower = f"LLVQM.Control.Source.lower {_literal(program.classical)} [{defs}] {selection}"
+        edits = program.gate_changes(info["layout"], ir)
+        call = f"run ({lower}) args {limit} {_literal(edits)} (some {executable.static_size(ir)})"
+        if "prelude" in info:
+            call += " " + _literal(_compact(info["prelude"]))
+        env = program.env
+    else:
+        units = []
+        pairs = ", ".join(f"({_literal(k)}, {_literal(v)})" for k, v in bindings)
+        call = f"runData {_literal(_compact(ir))} [{pairs}] {limit} args"
+        env = _lean_env([])
+    body = header + "def main (args : List String) : IO UInt32 :=\n  LLVQM.Control.Standalone." + call + "\n"
+    invoke(command, body, env)
+    units.append((host_aot.RUNNER, code.read_bytes()))
+    return body, units
+
+
+def validate(ir, bindings, limit):
+    if ir["qubits"] > min(limit, 24):
+        raise LocalLimit(f"qlink capacity exceeded: {ir['qubits']} qubits (--max-qubits {limit}, hard limit 24)")
+    if ir["format"] == "llvqm.host-layout/1":
+        if bindings:
+            raise Error("a source host program does not take angle bindings")
+        from .control_opt import gate_kernel
+        gate_kernel(ir, "lower")
+        return
+    size = invoke([DRIVER, "--prepare-shot"], _compact(ir) + "\n" + _compact([bindings, limit]) + "\n")
+    if int(size) != executable.static_size(ir):
+        raise Error("native plan size disagrees with checked IR")
+
+
+def build(work, program, info, ir, limit, bindings, target, index, files, *, host_lto=False):
+    entry = index["entry"]
+    chain = ", ".join(info.get("hosts", [])) or entry
+    report("qlink", entry, "control/2", target.os, target.cpu)
+    try:
+        if target.sdk:
+            tools = macos.tools(work, target.sdk.resolve(), target.cpu, target.minimum)
+        elif not target.native:
+            raise ToolUnavailable(f"missing target Lean SDK for {target.cpu}. Pass --lean-sdk DIR.")
+        else:
+            tools = host_aot.native_tools(host_aot.ARCHIVE, target.minimum)
+        body, units = _driver(program, info, ir, limit, bindings, work)
+        code = [c for _, c in units]
+        code[-1] += executable.declaration(index).encode()
+        if files is not None:
+            files["main.lean"] = body.encode()
+            files["units.json"] = executable.encode([name for name, _ in units])
+            for i, unit in enumerate(code):
+                files[f"unit{i}.c"] = unit
+        if host_lto:
+            from .host_lto import link_control
+            link_control(work, [name for name, _ in units], code, *tools, target=target, keep=files)
+        else:
+            host_aot.compile_units(work, code, *tools)
+    except (Error, OSError) as exc:
+        detail = macos.explain(exc, target.cpu, target.minimum) if target.os == "macos" else exc
+        raise Error(f"{chain} → {target.os} {target.cpu} runtime: {detail}\n"
+                    "Install the matching Lean toolchain and run lake build LLVQM:static. "
+                    "Rebuild missing user modules with llvqm -c.") from exc

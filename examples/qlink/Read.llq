@@ -1,0 +1,10 @@
+llq 1
+
+def readPair (body : Qubit → Qubit → Circuit Unit) : Circuit (Vector Bool 2) := do
+  let a ← qubit
+  let b ← qubit
+  body a b
+  barrier [a, b]
+  measureAll #v[a, b]
+
+def outputPair := readPair (fun _ _ => pure ())

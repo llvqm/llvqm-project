@@ -1,0 +1,17 @@
+llq 1
+
+-- The middle gate uses neither wire of the two CX gates.
+def levels : Circuit Bool := do
+  let a ← qubit
+  let b ← qubit
+  let c ← qubit
+  cx a b
+  gate .h c
+  cx a b
+  gate .x b
+  gate .x b
+  applyGate .rz [c] ["pi/4"]
+  applyGate .rz [c] ["pi/4"]
+  measure c
+
+#run levels

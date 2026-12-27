@@ -1,0 +1,15 @@
+{
+  "schema": "llvqm.calibration/1",
+  "id": "h2-demo-1",
+  "origin": "synthetic",
+  "device": "h2",
+  "revision": "h2-2026-12-18.1",
+  "operations": [
+    {"name": "h", "wires": [0], "weight": 1},
+    {"name": "h", "wires": [1], "weight": 3},
+    {"name": "x", "wires": [0], "weight": 1},
+    {"name": "x", "wires": [1], "weight": 5},
+    {"name": "measure", "wires": [0], "weight": 0},
+    {"name": "measure", "wires": [1], "weight": 0}
+  ]
+}

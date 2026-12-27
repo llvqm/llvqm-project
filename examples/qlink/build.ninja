@@ -1,0 +1,38 @@
+# Put bin/ on PATH, then run ninja -C examples/qlink -j3.
+ninja_required_version = 1.10
+builddir = .lake/ninja
+imports = $builddir/imports.dd
+
+# Discover the edges before scheduling any compiler, even on a clean build.
+rule scan
+  command = python3 graph.py scan $out $in
+build $imports: scan Prepare.llq Bell.llq Read.llq | graph.py members.txt
+
+rule compile
+  command = llvqm @$out.rsp
+  rspfile = $out.rsp
+  rspfile_content = -c -MD -MF $out.d -I $builddir $in -o $out
+  depfile = $out.d
+  deps = gcc
+build $builddir/Prepare.oq: compile Prepare.llq || $imports
+  dyndep = $imports
+build $builddir/Bell.oq: compile Bell.llq || $imports
+  dyndep = $imports
+build $builddir/Read.oq: compile Read.llq || $imports
+  dyndep = $imports
+
+rule archive
+  command = python3 graph.py archive $out qar
+build $builddir/libpair.aq: archive members.txt | graph.py || $imports
+  dyndep = $imports
+
+rule link
+  command = llvqm @link.rsp $in $flags -MD -MF $out.d -o $out
+  depfile = $out.d
+  deps = gcc
+build $builddir/bell: link $builddir/Bell.oq | $builddir/libpair.aq link.rsp
+  flags = -L $builddir -lpair
+build $builddir/read: link $builddir/Read.oq | link.rsp
+  flags = --entry outputPair
+
+default $builddir/bell $builddir/read

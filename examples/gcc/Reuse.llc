@@ -1,0 +1,4 @@
+llc 2
+import Parity
+
+#run parity (input Nat "n")

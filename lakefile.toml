@@ -5,6 +5,8 @@ testDriver = "tests"
 
 [[lean_lib]]
 name = "LLVQM"
+roots = ["LLVQM", "LLVQM.Control.Frontend", "LLVQM.Control.Standalone"]
+defaultFacets = ["leanArts", "static"]
 
 [[lean_exe]]
 name = "llvqm"

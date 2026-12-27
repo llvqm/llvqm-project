@@ -1,0 +1,13 @@
+llq 2
+
+control def feedback : Bool × Bool := do
+  let coin ← qubit
+  let target ← qubit
+  gate .h coin
+  let m ← measure coin
+  if m then
+    gate .x target
+  let r ← measure target
+  return (m, r)
+
+#run feedback

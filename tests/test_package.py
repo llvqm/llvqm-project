@@ -32,6 +32,16 @@ def member(name, data, kind=tarfile.REGTYPE):
 
 
 class Distribution(unittest.TestCase):
+    def test_linux_linking_runtime(self):
+        sources = set(package.source_names())
+        copies, modules = linux.payload_paths(sources)
+        for tool in ("llvqm", "qlink", "qar", "qnm", "qobjdump", "qsize", "qstrip"):
+            self.assertIn("bin/" + tool, copies & linux.EXECUTABLES & package.EXECUTABLES)
+        for suffix in (".olean", ".ilean"):
+            self.assertIn(".lake/build/lib/lean/LLVQM/Control/Device" + suffix, modules)
+        self.assertIn(linux.CONTROL_ARCHIVE, modules)
+        self.assertNotIn(linux.CONTROL_ARCHIVE, linux.payload_paths(sources - {"python/llvqm/standalone.py"})[1])
+
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
@@ -51,7 +61,7 @@ class Distribution(unittest.TestCase):
             self.assertEqual(set(index["files"]), set(package.source_names()))
             for name, sha in index["files"].items():
                 self.assertEqual(package.sha((root/name).read_bytes()), sha)
-            for relative in ("ci/check.sh", "bin/llvqm"):
+            for relative in package.EXECUTABLES:
                 self.assertTrue((root/relative).stat().st_mode & 0o111)
             self.assertFalse((root/".git").exists())
             (root/"examples"/"user.llq").write_text("-- private\n")

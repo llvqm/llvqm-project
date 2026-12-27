@@ -7,13 +7,14 @@ import random
 from . import h2, ionq, kingston
 from .artifacts import Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
-from .metrics import device_metrics
+from .metrics import TUNINGS, device_metrics
 from .native import THEOREM, contract, lower, residual_scalar, theorem_for
 from .profiles import UnknownCapability, profile, require
 from .result import Diagnostic
 from .routing import RouteError, graph as topology, refine_layout
 
 OBJECTIVES = {
+    **TUNINGS,
     "two-qubit": ("path_two_qubit_max", "path_depth_bound"),
     "depth": ("path_depth_bound", "path_two_qubit_max"),
     "total": ("two_qubit", "path_two_qubit_max", "path_depth_bound"),
@@ -57,6 +58,15 @@ def rank(rows, objective="two-qubit", *, global_phase="exact", legacy=False):
                 and all(v == "checked" for v in r["checks"].values()))
 
     return sorted((r for r in rows if eligible(r)), key=lambda r: _score(r, order))
+
+
+def structural_reason(row, winner, order):
+    if row is winner:
+        return "Best checked candidate under " + ", ".join(order)
+    keys = order[:-1]
+    scores = zip(keys, _score(row, keys), _score(winner, keys), strict=True)
+    return next((f"{k} {a} exceeds selected {b}" for k, a, b in scores if a != b),
+                "Equal objective, later proposal")
 
 
 def _embedding(neighbors, links, tie):
@@ -166,14 +176,30 @@ def check_capacity(ir, data):
         raise Error(f"{ir['qubits']} data qubits exceed {data['backend']} capacity {data['qubits']}")
 
 
-def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None):
+def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None, physical_only=False,
+             calibrated=False):
     """A stable prefix includes the baseline and varies all four decision types."""
     check_capacity(ir, data)
     rng = random.Random(seed)
     first = list(range(ir["qubits"]))
+    if physical_only and data["coupling"] == "all-to-all":
+        # Renaming the wires cannot change any structural cost here and
+        # there are no routing moves. Keep readout stable and try both
+        # verified native decompositions on the original placement.
+        for alternate in (False, True)[:budget]:
+            yield dict(placement=first, passes=[], alternate=alternate, retain=False, reverse=False)
+        if calibrated and first and budget > 2:
+            # Structural cost ignores wire identity on a complete coupling graph.
+            # A per-wire calibration makes another placement worth comparing.
+            other = first[::-1] if len(first) > 1 else [1]
+            for alternate in (False, True)[:budget-2]:
+                yield dict(placement=other, passes=[], alternate=alternate, retain=False, reverse=False)
+        return
     graph = _interaction_graph(ir, data)
     layout = _layout(ir, data, graph=graph)
-    passes = default_passes(ir, omit=omit)
+    # A driver input has already gone through the requested -O level.
+    # No search candidate may silently enable another logical pass.
+    passes = [] if physical_only else default_passes(ir, omit=omit)
     rz = ["merge-rz"] if "merge-rz" in passes else []
     orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()
@@ -185,6 +211,8 @@ def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None):
             if refined is not None:
                 yield refined, 0, True, True, False
         yield layout, 0, True, False, False
+        if physical_only:
+            yield layout, 0, False, False, False
         yield layout, 1, False, True, False
         yield _layout(ir, data, rng, graph=graph), 0, True, True, True
         yield layout, 2, False, True, True
@@ -221,7 +249,7 @@ def _optional_wire(ir, data, passes, bindings, rules=None):
 
 
 def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", legacy=False,
-              lookahead=True, omit=(), rules=None):
+              lookahead=True, omit=(), rules=None, physical_only=False, calibrated=False):
     """Count both exact phase strategies against the same proposal budget.
 
     The preview is independent of synthesis and its limits. Only Kingston
@@ -229,7 +257,7 @@ def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", lega
     rechecks the allocation on the actual routed program in every trial.
     """
     plans = _layouts(ir, data, budget, seed, lookahead=lookahead and not legacy, omit=omit,
-                     rules=rules)
+                     rules=rules, physical_only=physical_only, calibrated=calibrated)
     if legacy:
         yield from plans
         return
@@ -285,8 +313,13 @@ def diagnostic(exc, stage):
                 "repeat": "Measure each Forte data wire once or use H2.",
                 "conditional-op": "Use H2 for measurement or reset inside a conditional.",
                 "nested": "Use H2 for nested control or simplify the condition."}
-        return Diagnostic(exc.code, str(exc), tips.get(exc.code, "Try another layout or target."),
-                          "violation", exc.block, exc.instruction, exc.line).json()
+        issue = Diagnostic(exc.code, str(exc), tips.get(exc.code, "Try another layout or target."),
+                           "violation", exc.block, exc.instruction, exc.line).json()
+        if exc.locations:
+            issue["locations"] = exc.locations
+        if exc.transformed:
+            issue["transformed"] = exc.transformed
+        return issue
     reason = str(exc) or type(exc).__name__
     unknown = isinstance(exc, (UnknownCapability, ImportError, FileNotFoundError))
     code = stage
@@ -409,7 +442,8 @@ def evidence(ir, bindings, data, plan, result, receipt, global_phase="exact"):
 
 
 def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
-           objective="two-qubit", lines=None, timings=None, global_phase="exact"):
+           objective="two-qubit", lines=None, timings=None, global_phase="exact", physical_only=False,
+           cost=None, control=None):
     theorem_for(global_phase)
     options(objective, budget, seed)
     data = profile(device) if isinstance(device, str) else require(device)
@@ -421,7 +455,9 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
                   order=ranking_order(objective), candidates=[])
     trials = report["candidates"]
     cache, best = {}, None
-    plans = proposals(ir, data, budget, seed, bindings=bindings, global_phase=global_phase)
+    checked = {}
+    plans = proposals(ir, data, budget, seed, bindings=bindings, global_phase=global_phase,
+                      physical_only=physical_only, calibrated=cost is not None)
     for i, plan in enumerate(plans):
         checks = dict(proof="pending", constraints="pending", readback="pending")
         row = dict(id=i, baseline=i == 0, plan=plan, checks=checks)
@@ -434,7 +470,7 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             result["trace"] = records
             target = result["program"]
             checks.update(proof="checked", constraints="checked")
-            row.update(metrics=device_metrics(name, target["flow"]), theorem=result["theorem"],
+            row.update(metrics=device_metrics(name, target["flow"], objective), theorem=result["theorem"],
                        ancillas=int(target["ancilla"] is not None), allocation=result["allocation"],
                        phase=result["phase"], equivalence=result["equivalence"])
             if global_phase == "projective":
@@ -448,7 +484,9 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
             binding = evidence(ir, bindings, data, plan, result, receipt, global_phase)
             checks.update(receipt.checks)
             row.update(status=0, verdict="checked", evidence=binding)
-            if best is None or rank([best[0], row], objective, global_phase=global_phase)[0] is row:
+            if cost is not None:
+                checked[i] = row, result, receipt
+            elif best is None or rank([best[0], row], objective, global_phase=global_phase)[0] is row:
                 best = row, result, receipt
         except (ValueError, ImportError, OSError, LookupError, RuntimeError, TypeError) as exc:
             failure = diagnostic(exc, stage)
@@ -467,16 +505,20 @@ def search(ir, device, store, *, bindings=(), seed=0, budget=DEFAULT_BUDGET,
         verdict = "error" if all(row["verdict"] == "error" for row in trials) else "violation"
         report.update(status=3 if unknown else 1, verdict="unverified" if unknown else verdict)
         return Selection(report)
+    if cost is not None:
+        from . import profile_cost
+        programs = {key: value[1]["program"] for key, value in checked.items()}
+        source = control or dict(ir=ir, bindings=bindings)
+        qualified = profile_cost.order(cost, source["ir"], source["bindings"], data, report, qualified,
+                                       programs, labels=source.get("labels"), inputs=source.get("inputs"))
+        best = checked[qualified[0]["id"]]
     winner = qualified[0]
     for index, row in enumerate(qualified):
         row["rank"] = index+1
-        if not index:
-            row["reason"] = "Best checked candidate under " + ", ".join(report["order"])
-            continue
-        keys = report["order"][:-1]
-        scores = zip(keys, _score(row, keys), _score(winner, keys), strict=True)
-        row["reason"] = next((f"{k} {a} exceeds selected {b}" for k, a, b in scores if a != b),
-                             "Equal objective, later proposal")
+        if cost is not None:
+            row["reason"] = report["cost"]["scores"][str(row["id"])]["reason"]
+        else:
+            row["reason"] = structural_reason(row, winner, report["order"])
     report.update(status=0, verdict="checked", selected=winner["id"])
     if best is None or best[0] is not winner:
         raise Error("inconsistent ranking of verified proposals")

@@ -8,12 +8,12 @@ from unittest.mock import patch
 from llvqm import search
 from llvqm.artifacts import Artifacts, recheck
 from llvqm.core import Error, ROOT, block, flow, instruction as op, kernel, load
-from llvqm.metrics import metrics
+from llvqm.metrics import candidate_metrics, metrics
 from llvqm.native import lower
 from llvqm.profiles import UnknownCapability, profile
 
 
-def diamond(left, right, depth):
+def diamond(left, right, depth, objective=None):
     # Both paths run a measurement. Use padding on one arm for the chosen depth.
     double = op("cz", 0, 1)
     ir = flow(2, [
@@ -21,11 +21,12 @@ def diamond(left, right, depth):
         block([double]*right+[op("x", 0)]*(depth-right-1)),
         block([op("measure", 0)], test=0, one=1, zero=0)
     ], 0)
-    return metrics(ir)
+    return candidate_metrics(ir, objective)
 
 
-def candidates():
-    return [dict(id=i, metrics=diamond(*values), status=0, verdict="checked", theorem=search.THEOREM, ancillas=0,
+def candidates(objective=None):
+    return [dict(id=i, metrics=diamond(*values, objective=objective), status=0, verdict="checked",
+                 theorem=search.THEOREM, ancillas=0,
                  checks=dict(proof="checked", constraints="checked", readback="checked", isa="checked"))
             for i, values in enumerate([(8, 8, 14), (4, 10, 12), (1, 11, 15)])]
 
@@ -58,9 +59,9 @@ class Ranking(unittest.TestCase):
         self.assertFalse(search.rank(rows))
 
     def test_phase_cost_before_wire_count(self):
-        rows = candidates()
         # Cost wins for every objective. A spare loses a tie even with an earlier ID.
         for objective in search.OBJECTIVES:
+            rows = candidates(objective)
             leader = search.rank(rows, objective)[0]
             cheaper = dict(leader, ancillas=1, id=0)
             tied = dict(leader, ancillas=0, id=1)

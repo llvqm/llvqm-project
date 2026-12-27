@@ -1,9 +1,10 @@
 # CUDA-Q C++ export
 
 This optional output uses the [CUDA-Q 0.17.0 SDK](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0).
-Generating the source requires only the usual LLVQM installation. It reads
-checked, concrete IR, binds angles, checks the export profile and runs the
-ordinary exact optimizer. It never contacts a simulator or sends a job.
+Generating the source requires only the usual LLVQM installation. Both
+writers check the graph and bind angles locally. Version 1 runs the exact
+optimizer on a coherent circuit. Version 2 emits the checked control graph
+directly. Neither writer contacts a simulator or sends a job.
 
 ```sh
 bin/llvqm export examples/bell.llq --to cudaq -o bell.cpp
@@ -29,7 +30,52 @@ bin/llvqm compile examples/phase-family.llq \
 bin/llvqm export measured.llqir --to cudaq -o measured.cpp
 ```
 
-## Interface and readout
+## Version 2 control
+
+Use the [portable control graph](ClassicalControl.md#direct-export) for
+mid-circuit measurement, reset, input-dependent branches and unbounded
+loops. The C++ kernel follows the [CUDA-Q 0.17 guidance on adaptive kernels](https://nvidia.github.io/cuda-quantum/0.17.0/using/examples/sample_vs_run.html).
+It returns one vector of public bits per shot through `cudaq::run`.
+
+```sh
+bin/llvqm export examples/first-hit-v2.llqir --to cudaq -o retry.cpp
+nvq++ --target qpp-cpu retry.cpp -o retry
+./retry true
+
+bin/llvqm export examples/feedback-v2.llq --to cudaq --input-bits 16 -o feedback.cpp
+nvq++ --target qpp-cpu feedback.cpp -o feedback
+./feedback 3
+```
+
+The example main counts 1,024 returned vectors and prints
+`sample PUBLIC_BITS COUNT` per distinct result. An empty result prints
+`-`. The feedback example returns the parity of the measurements and
+the measured spectator, so each result should be `00` or `11`.
+The kernel updates the same wires across loop iterations. The program
+counter is read once per iteration and each edge saves its arguments
+before updating the next frame. Each measurement is converted to a Boolean
+at its instruction. Public bits follow the declared register order.
+
+* Supply fixed values with `--inputs '{"rounds":"3"}'` to remove those
+  ports. Pass remaining inputs in declaration order as `true`, `false`
+  or canonical unsigned decimal strings. Bind gate parameters with
+  `--bind`. Angle literals use the checked binary64 realization.
+* Set `--input-bits N` for open natural inputs. The checker verifies
+  [all arithmetic bounds](ClassicalControl.md#direct-export) on this
+  domain, including back edges. Unbounded values, host calls and explicit
+  `fail` terminators prevent export.
+* Define `LLVQM_CUDAQ_LIBRARY` to omit main. Call
+  `llvqm_run(shots, ...)` to enforce the certified input domain before
+  invoking `llvqm_control`. The internal kernel assumes valid inputs.
+  There is no step budget, pause protocol or amplitude readout in the
+  generated executable. Use a [live session](QJIT.md#version-2-control)
+  for those operations.
+* Barriers emit no operation. A zero-wire global phase uses one auxiliary
+  wire for the scalar gate decomposition. A purely classical program
+  needs no wire. Successful emission is independent of a target's support
+  for classical operations, adaptive execution and return types.
+
+## Version 1 interface and readout
 
 - `__qpu__ void llvqm_apply(cudaq::qview<> q)` applies the coherent
   operator to the caller's distinct wires in logical order. Supply exactly
@@ -49,7 +95,7 @@ bin/llvqm export measured.llqir --to cudaq -o measured.cpp
   Rows are grouped by full key. Sum their counts for each public key.
   No extra wire permutation is inserted.
 
-## Domain and exact correspondence
+## Version 1 domain and exact correspondence
 
 The example supports 1 through 20 wires. It accepts the standard complex
 profile and the complex embedding of a checked `llvqm.dyadic/k` stage
@@ -109,7 +155,9 @@ python3.12 ci/check_cudaq.py --target nvidia > gpu.json
 ```
 
 The [runner](../ci/check_cudaq.py) compiles the generated translation
-units in a temporary directory and runs them locally. It also compiles
+units in a temporary directory and runs them locally. Besides the version 1
+checks, it compares the version 2 retry parity and feedback correlations
+against their expected distributions. It also compiles
 a separate caller of `llvqm_apply` under `cudaq::control` and checks the
 actual state precision and processor. It requests
 [FP64 on NVIDIA](https://nvidia.github.io/cuda-quantum/latest/using/backends/sims/svsims.html).
@@ -117,7 +165,26 @@ Exit 0 denotes a pass, 1 a failed check or execution, and 3 an unavailable
 compiler or target. A missing target leaves the case list empty. No
 simulator is required by the ordinary test suite.
 
-## Recorded simulator runs
+## Recorded control run
+
+The [CPU report](cudaq/qpp-cpu-control.json) records all 17 cases and
+external coherent control on macOS arm64 in FP64. The compiler came
+from the [CUDA-Q 0.17.0 release](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0)
+(`install_cuda_quantum_darwin-0.17.0.arm64`). The installer matched the
+release SHA-256 digest
+`b6dac5b01ad11b163413d07f46628166658c820c8524764fccb9ccacd4204fb2`.
+This build prints a commit in `nvq++ --version` without a version number.
+
+| Kernel | Observed in 1,024 shots | Expected |
+| --- | --- | --- |
+| `first-hit-v2`, want true | 320 even and 704 odd | A fair retry has odd length with probability 2/3. |
+| `feedback-v2`, 3 rounds | 529 results of `00` and 495 of `11` | The two bits agree, each outcome has probability 1/2. |
+
+The runner checks legal keys, sample totals and absolute frequency errors
+below 0.125. Counts vary across runs. The control cases have only been
+tested here with `qpp-cpu`. The older NVIDIA report below covers version 1.
+
+## Recorded version 1 simulator runs
 
 Both runs used the [CUDA-Q 0.17.0 C++ SDK](https://github.com/NVIDIA/cuda-quantum/releases/tag/0.17.0)
 for CUDA 13 on Ubuntu 26.04.1 x86_64 with CUDA 13.5 and driver 620.70.10.

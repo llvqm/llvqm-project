@@ -7,16 +7,28 @@ from .profiles import UnknownCapability
 
 
 class RouteError(Error):
-    def __init__(self, code, message, block, instruction, lines=None, *, stage=None):
+    def __init__(self, code, message, block, instruction, lines=None, *, stage=None, origins=()):
+        from .debug_info import _points
         self.code = code
         self.detail = message
+        self.locations = []
+        self.transformed = None
+        if not stage:
+            origins = (dict(block=block, instruction=instruction),)
+        for origin in origins:
+            site = (lines or {}).get((origin["block"], origin["instruction"]))
+            if isinstance(site, dict):
+                self.locations.extend(_points(site))
         if stage:
+            self.transformed = dict(stage=stage, block=block, instruction=instruction)
             self.block = self.instruction = self.line = None
             super().__init__(f"{stage} block {block}, instruction {instruction}: {message}")
             return
         self.block = block
         self.instruction = instruction
-        self.line = (lines or {}).get((block, instruction))
+        self.line = site if isinstance(site, int) else None
+        if len(self.locations) == 1 and not self.locations[0].get("candidate"):
+            self.line = self.locations[0]["line"]
         location = f"line {self.line}" if self.line else f"block {block}, instruction {instruction}"
         super().__init__(f"{location}: {message}")
 

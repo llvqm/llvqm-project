@@ -11,17 +11,20 @@ import shlex
 import tempfile
 
 from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices, family_info
-from .core import Error, digest
+from .core import Error, digest, run
 from .debug import Debugger
+from .metrics import static_size
 
 WEB = Path(__file__).with_name("web")
 
 
-def _path(src, bindings, samples, result, events, max_qubits):
+def _path(src, bindings, samples, result, events, max_qubits, inputs=None):
     name = src["name"]
     command = None
     if name not in ("-", "<IR>"):
-        args = ["llvqm", "debug", name, *src.get("arguments", [])]
+        args = ["llvqm", "run" if inputs is not None else "debug", name, *src.get("arguments", [])]
+        if inputs is not None:
+            args.extend(["--inputs", json.dumps(inputs), "--trace-limit", str(static_size(src["ir"]))])
         for key, value in bindings:
             args.extend(["--bind", key+"="+value])
         if max_qubits != 20:
@@ -29,6 +32,41 @@ def _path(src, bindings, samples, result, events, max_qubits):
         command = shlex.join([*args, "--samples", ",".join(map(str, samples)), "--json"])
     return dict(bits="".join("1" if x else "0" for x in result["bits"]), result=result,
                 events=events, samples=samples, command=command)
+
+
+def _control_paths(data, build, records, paths, max_qubits):
+    from .control_device import signature, validate
+
+    if records:
+        raise Error("use --path-samples with a version 2 device build")
+    src, inputs, bindings = build["input"], build["inputs"], build["bindings"]
+    ir = src["ir"]
+    data["input"].update(entry=ir["entry"], inputs=inputs)
+
+    def add(samples, result, limit):
+        events = result["events"]
+        view = {k: v for k, v in result.items() if k != "events"}
+        view["path"] = [e["block"] for e in events if e["instruction"] == 0]
+        data["paths"].append(_path(src, bindings, samples, view, events, limit, inputs))
+
+    if saved := build.get("execution"):
+        stages = [saved[key] for key in ("original", "optimized", "scheduled")]
+        if "jit" in saved:
+            stages.append(saved["jit"])
+        baseline = signature(saved["original"])
+        if all(signature(stage) == baseline for stage in stages) != saved["matches"]:
+            raise Error("inconsistent saved simulation")
+        data["comparison"] = dict(matches=saved["matches"], first=None,
+                                  jit="jit" in saved, stages=len(stages))
+        add(saved["samples"], saved["original"], build.get("maxQubits", max_qubits))
+    if paths:
+        validate(ir, bindings, inputs)
+        limit = static_size(ir)
+        for samples in paths:
+            result = run(ir, bindings=bindings, inputs=inputs, samples=samples, max_qubits=max_qubits,
+                         trace_limit=limit, max_steps=limit)
+            signature(result)
+            add(samples, result, max_qubits)
 
 
 def _artifact(receipt):
@@ -95,6 +133,9 @@ def report_data(build, records=(), *, paths=(), max_qubits=20):
     data["input"]["qubits"] = src["ir"]["qubits"]
     data["input"]["blocks"] = src["ir"]["blocks"]
     data["input"]["registers"] = src["ir"]["registers"]
+    if src["ir"]["format"] == "llvqm.ir/2":
+        _control_paths(data, build, records, paths, max_qubits)
+        return data
     bindings = build["bindings"]
     execution = build.get("execution")
     if execution and "comparison" in execution:

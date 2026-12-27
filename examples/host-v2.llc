@@ -1,0 +1,18 @@
+llc 2
+
+def divisible (n divisor : Nat) : Bool :=
+  divisor != 0 && n % divisor == 0
+
+control def checkFactor (n k : Nat) : Bool := do
+  let hit ← host divisible n k
+  return hit
+
+control def hasFactor (n : Nat) : Bool := do
+  let mut k := 2
+  while k * k ≤ n do
+    let found ← checkFactor n k
+    if found then return true
+    k := k + 1
+  return false
+
+#run hasFactor (input Nat "n")

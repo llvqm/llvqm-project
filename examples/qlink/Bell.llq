@@ -1,0 +1,10 @@
+llq 1
+import Prepare
+
+def bell : Circuit (Vector Bool 2) := do
+  let a ← qubit
+  let b ← qubit
+  prepare a b
+  measureAll #v[a, b]
+
+#run bell

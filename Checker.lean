@@ -1,5 +1,8 @@
 import LLVQM.Request
+import LLVQM.Grouping
 import LLVQM.ClassicalIR
+import LLVQM.Control.Backend
+import LLVQM.Control.Device
 import LLVQM.ISA
 import LLVQM.Target.ForteFile
 import LLVQM.Target.H2File
@@ -81,6 +84,9 @@ private def check (input : String) : LLVQM.Result String := do
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (← Placement.place p device revision labels capacity r.entries)).compress
   | "opt" => return (← p.optimize (r.passes.getD p.defaultPasses)).render
+  | "group-wires" =>
+    let (grouped, order) ← p.groupWires
+    return (Json.mkObj [("flow", toJson grouped.flow), ("order", toJson order)]).compress
   | "kingston" => return (← LLVQM.OpenQASM.kingston p r.bindings).render
   | "bind" => return (← p.bindAngles r.bindings).render
   | "reducePeriods" => return (← p.reducePeriods).render
@@ -134,11 +140,16 @@ def main (args : List String) : IO UInt32 := do
   try
     let run ← match args with
       | [] => pure check
+      | ["--plan2"] => pure Control.Backend.request
+      | ["--device2"] => pure Control.Device.request
+      | ["--export2"] => pure Control.Export.request
+      | ["--llqir2"] => pure fun text => do return (← Control.readIR text).render
+      | ["--llcir2"] => pure fun text => do return (← Control.readClassical text).val.render
       | ["--isa"] => pure checkISA
       | ["--ionq"] => pure checkIonQ
       | ["--kingston"] => pure checkKingston
       | ["--h2"] => pure checkH2
-      | _ => throw (IO.userError "usage: llvqm-checker [--isa|--ionq|--kingston|--h2] < request.json")
+      | _ => throw (IO.userError "usage: llvqm-checker [--plan2|--device2|--export2|--llqir2|--llcir2|--isa|--ionq|--kingston|--h2] < input.json")
     IO.println (← IO.ofExcept (run (← (← IO.getStdin).readToEnd)))
     return 0
   catch e =>

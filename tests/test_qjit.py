@@ -149,6 +149,14 @@ def qjit : Host signature := { host with family := { family with generator := ba
 """)
             with FamilySession(source) as session, self.assertRaises(Error) as caught:
                 session.run(R3)
+            reply = subprocess.run([ROOT/"bin/llvqm", "qjit", source, "-fdiagnostics-format=sarif-stderr",
+                                    "--request", json.dumps(R3)], capture_output=True, text=True)
+            self.assertEqual(reply.returncode, 1)
+            self.assertEqual(json.loads(reply.stdout), {"error": str(caught.exception)})
+            result, = json.loads(reply.stderr)["runs"][0]["results"]
+            location = result["locations"][0]["physicalLocation"]
+            self.assertEqual(location["artifactLocation"]["uri"], source.as_uri())
+            self.assertEqual(location["region"], dict(startLine=5, startColumn=18, endLine=5, endColumn=43))
         self.assertTrue(str(caught.exception).startswith(f"{source}:5:18: p argument 0 (pi/8)"),
                         caught.exception)
 

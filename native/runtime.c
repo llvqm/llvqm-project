@@ -1,4 +1,4 @@
-/* QIR runtime for LLVQM's LLVM ORC backend. Wire zero is the low bit. */
+/* Shared QIR runtime for ORC and standalone programs. Wire zero is the low bit. */
 #include <complex.h>
 #include <math.h>
 #include <stdbool.h>
@@ -11,6 +11,10 @@ typedef double complex Z;
 typedef void *Handle;
 static const double PI = 3.14159265358979323846;
 static size_t size, width, slots, draws, available, measured, written, outputs;
+#ifdef LLVQM_AOT
+static double next_sample(void);
+static bool json_output;
+#endif
 static Z *state;
 static size_t *order;
 static unsigned char *results, *bits;
@@ -30,11 +34,23 @@ void llvqm_enter(uint64_t block) {
 }
 #endif
 
-static void fail(const char *s) { fprintf(stderr, "qJIT: %s\n", s); exit(2); }
+static void fail(const char *s) {
+#ifdef LLVQM_AOT
+    fprintf(stderr, "qlink: %s\n", s);
+#else
+    fprintf(stderr, "qJIT: %s\n", s);
+#endif
+    exit(2);
+}
+#ifdef LLVQM_CONTROL
+static double next_draw(void);
+static void trace_draw(double sample, double p1, bool bit);
+#else
 static void need_draws(size_t need) {
     fprintf(stderr, "qJIT: need at least %zu draws on this path, got %zu\n", need, available);
     exit(2);
 }
+#endif
 static size_t mask(Handle q) {
     if ((uintptr_t)q >= width) fail("invalid wire");
     return (size_t)1 << (uintptr_t)q;
@@ -45,7 +61,9 @@ static size_t slot(Handle r) {
 }
 void __quantum__rt__initialize(Handle unused) {
     (void)unused;
+#if !defined(LLVQM_CONTROL) && !defined(LLVQM_AOT)
     if (!terminal && scanf("%zu", &available) != 1) fail("missing draw count");
+#endif
     draws = measured = written = outputs = 0;
     memset(state, 0, size * sizeof(Z));
     memset(results, 0, slots);
@@ -115,10 +133,16 @@ void G(cu)(double t,double p,double l,double g,Handle w,Handle q) {
     u(t,p,l,cexp(I*g),mask(w),q);
 }
 static bool measure(Handle q, Handle r, bool reset) {
+#ifdef LLVQM_CONTROL
+    double sample = next_draw();
+#elif defined(LLVQM_AOT)
+    double sample = next_sample();
+#else
     double sample;
     if (draws >= available) need_draws(draws + 1);
     if (scanf("%lf", &sample) != 1 || !(sample >= 0 && sample < 1))
         fail("invalid draw, expected a number in [0,1)");
+#endif
     ++draws;
     size_t bit = mask(q);
     double p[2] = {0,0};
@@ -136,16 +160,25 @@ static bool measure(Handle q, Handle r, bool reset) {
     (void)r;
     (void)reset;
 #endif
+#ifdef LLVQM_CONTROL
+    trace_draw(sample, p[1]/(p[0]+p[1]), one);
+#endif
     double factor = 1/sqrt(p[one]);
     for (size_t j=0; j<size; ++j) state[j] = (!!(j & bit) == one) ? state[j]*factor : 0;
     return one;
 }
 void G(mz)(Handle q,Handle r) {
     size_t i = slot(r);
+#ifdef LLVQM_CONTROL
+    /* A loop reuses its static result slot. The SSA read captures the
+       current outcome before control can revisit the measurement. */
+    results[i] = 1 + measure(q,r,false);
+#else
     if (measured >= slots) fail("too many measurements");
     if (terminal) wire_masks[measured] = mask(q);
     else results[i] = 1 + measure(q,r,false);
     order[measured++] = i;
+#endif
 }
 void G(reset)(Handle q) {if(measure(q,NULL,true)) G(x)(q);}
 bool __quantum__rt__read_result(Handle r) {
@@ -180,9 +213,17 @@ void __quantum__rt__result_record_output(Handle r,Handle label) {
         projections[written++] = slot(r) + 1;
     } else __quantum__rt__bool_record_output(__quantum__rt__read_result(r),label);
 }
+#ifndef LLVQM_CONTROL
 /* Write only completed shots. Each measurement slot is unique in checked IR. */
 static void write_result(void) {
     if (!bits || written != outputs) fail("incomplete output");
+#ifdef LLVQM_AOT
+    if (!json_output) {
+        for (size_t i = 0; i < outputs; ++i) putchar(bits[i] ? '1' : '0');
+        putchar('\n');
+        return;
+    }
+#endif
 #ifdef LLVQM_OBSERVE
     printf("],");
 #else
@@ -289,9 +330,8 @@ static void sample_terminal(size_t shots) {
     free(data);
 }
 
-int32_t llvqm_run(int64_t (*shot)(void)) {
-    size_t shots;
-    if (scanf("%zu%zu%zu", &width, &slots, &shots) != 3 || width > 24 || slots > 1000000)
+static int32_t run_shots(int64_t (*shot)(void), size_t shots) {
+    if (width > 24 || slots > 1000000)
         fail("resource limit exceeded");
     size = (size_t)1 << width;
     state = malloc(size * sizeof(Z));
@@ -312,7 +352,9 @@ int32_t llvqm_run(int64_t (*shot)(void)) {
         bits = NULL;
     } else for (size_t i = 0; i < shots; ++i) {
         if (shot() != 0) fail("shot failed");
+#ifndef LLVQM_AOT
         discard_unused();
+#endif
         write_result();
         free(bits);
         bits = NULL;
@@ -322,3 +364,12 @@ int32_t llvqm_run(int64_t (*shot)(void)) {
     free(state);
     return 0;
 }
+
+#ifndef LLVQM_AOT
+int32_t llvqm_run(int64_t (*shot)(void)) {
+    size_t shots;
+    if (scanf("%zu%zu%zu", &width, &slots, &shots) != 3) fail("resource limit exceeded");
+    return run_shots(shot, shots);
+}
+#endif
+#endif

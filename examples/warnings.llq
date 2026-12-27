@@ -1,0 +1,15 @@
+llq 1
+
+-- Intentionally triggers all seven checks with -Wall -Wextra.
+def warningExample : Circuit Bool := do
+  let q ← qubit
+  let _ ← qubit
+  gate .x q
+  gate .x q
+  applyGate .rz [q] ["θ+-θ"]
+  reset q
+  reset q
+  let _ ← measure q
+  measure q
+
+#circuit warningExample with { params := ["θ", "φ"] }

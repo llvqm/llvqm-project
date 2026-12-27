@@ -1,0 +1,18 @@
+llq 2
+
+control def feedback (rounds : Nat) : Bool × Bool := do
+  let coin ← qubit
+  let target ← qubit
+  let mut remaining := rounds
+  let mut odd := false
+  while remaining != 0 do
+    gate .h coin
+    let bit ← measure coin
+    if bit then
+      gate .x target
+      odd := !odd
+    remaining := remaining - 1
+  let result ← measure target
+  return (odd, result)
+
+#run feedback (input Nat "rounds")

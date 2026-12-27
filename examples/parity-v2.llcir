@@ -1,0 +1,36 @@
+{
+  "format": "llvqm.ir/2",
+  "inputs": [{"name": "n", "type": "Nat"}],
+  "qubits": 0,
+  "params": [],
+  "coefficients": {"name": null, "features": [], "symbols": [], "equations": [], "hadamard": ["h"]},
+  "registers": [{"name": "out", "width": 1}],
+  "entry": 0,
+  "blocks": [
+    {
+      "id": 0, "params": [{"name": "n", "type": "Nat"}], "ops": [],
+      "term": {"op": "jump", "edge": {"target": 1, "args": [{"ref": "n"}, {"bool": false}]}}
+    },
+    {
+      "id": 1, "params": [{"name": "k", "type": "Nat"}, {"name": "odd", "type": "Bool"}],
+      "ops": [{"op": "eq", "out": "zero", "args": [{"ref": "k"}, {"nat": "0"}]}],
+      "term": {
+        "op": "br", "cond": {"ref": "zero"},
+        "one": {"target": 3, "args": [{"ref": "odd"}]},
+        "zero": {"target": 2, "args": [{"ref": "k"}, {"ref": "odd"}]}
+      }
+    },
+    {
+      "id": 2, "params": [{"name": "k", "type": "Nat"}, {"name": "odd", "type": "Bool"}],
+      "ops": [
+        {"op": "sub", "out": "next", "args": [{"ref": "k"}, {"nat": "1"}]},
+        {"op": "not", "out": "flip", "args": [{"ref": "odd"}]}
+      ],
+      "term": {"op": "jump", "edge": {"target": 1, "args": [{"ref": "next"}, {"ref": "flip"}]}}
+    },
+    {
+      "id": 3, "params": [{"name": "answer", "type": "Bool"}], "ops": [],
+      "term": {"op": "return", "bits": [{"ref": "answer"}]}
+    }
+  ]
+}

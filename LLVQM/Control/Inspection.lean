@@ -1,0 +1,183 @@
+import LLVQM.Control.Lower
+import LLVQM.Object
+import Lean.Meta.LitValues
+import Lean.Elab.Command
+
+/-! Inspect the constructor terms produced by the control frontend. Keep
+    literal types and callback signatures, never their implementations.
+    The resulting graph is used only for the existing static checks. -/
+namespace LLVQM.Control.Source.Inspect
+open Lean Meta Elab Command
+
+def descriptor (n : Name) := n ++ `_llvqmControlType
+
+private def string (e : Lean.Expr) : MetaM String := do
+  let some s := getStringValue? e.consumeMData | throwError "expected a control name"
+  return s
+
+private def flag (e : Lean.Expr) : MetaM Bool := do
+  match_expr e with
+  | Bool.true => return true
+  | Bool.false => return false
+  | _ => throwError "expected a control flag"
+
+private def many (e : Lean.Expr) (read : Lean.Expr → MetaM α) : MetaM (List α) := do
+  let some xs ← getListLit? e | throwError "expected a list of control terms"
+  xs.toList.mapM read
+
+private def optional (e : Lean.Expr) (read : Lean.Expr → MetaM α) : MetaM (Option α) := do
+  match_expr e with
+  | Option.none _ => return none
+  | Option.some _ x => return some (← read x)
+  | _ => throwError "expected an optional control term"
+
+private def scalar (α : Lean.Expr) : MetaM Ty := do
+  let α ← whnf α
+  if α.isConstOf ``Bool then return .bool
+  if α.isConstOf ``Nat then return .nat
+  throwError "expected Bool or Nat, got {α}"
+
+private def witness (α : Lean.Expr) : MetaM Value := do
+  return if (← scalar α) == .bool then .bool false else .nat 0
+
+private def param (e : Lean.Expr) : MetaM Param := do
+  let_expr Param.mk name ty := e | throwError "expected a control parameter"
+  let_expr Scalar.ty α _ := ty | throwError "expected a scalar parameter"
+  return ⟨← string name, ← scalar α⟩
+
+private partial def shape (α : Lean.Expr) : MetaM Shape := do
+  let α ← whnf α
+  match_expr α with
+  | PUnit => return .unit
+  | Prod a b => return .pair (← shape a) (← shape b)
+  | Option t => return .optional (← shape t)
+  | Vector t n =>
+    let some size ← getNatValue? (← whnf n) | throwError "expected a static vector size"
+    unless (← scalar t) == .bool do throwError "expected a vector of Bool"
+    return .vector size
+  | _ => return .scalar (← scalar α)
+
+private def layout (e : Lean.Expr) : MetaM Shape := do
+  let_expr Layout.shape α _ := e | throwError "expected a control layout"
+  shape α
+
+private def signature (e : Lean.Expr) : MetaM Callback := do
+  let_expr callback α _ _ := e | throwError "expected an explicit host function"
+  forallTelescopeReducing α fun args result => do
+    let inputs ← args.toList.mapM fun x => inferType x >>= scalar
+    return ⟨inputs, ← scalar result, fun _ => .error "no callback in a type check"⟩
+
+private partial def expression (e : Lean.Expr) : MetaM Source.Expr := do
+  match_expr e with
+  | literal α _ _ => return .lit (← witness α)
+  | Source.Expr.localVar n => return .localVar (← string n)
+  | Source.Expr.prim op xs =>
+    let some (.str _ opName) := op.constName? | throwError "expected a primitive operation"
+    let .ok prim := fromJson? (α := Prim) (.str opName)
+      | throwError "unknown control operation"
+    return .prim prim (← many xs expression)
+  | Source.Expr.host n fn xs => return .host (← string n) (← signature fn) (← many xs expression)
+  | Source.Expr.unit => return .unit
+  | Source.Expr.pair a b => return .pair (← expression a) (← expression b)
+  | Source.Expr.vector xs => return .vector (← many xs expression)
+  | Source.Expr.present x => return .present (← expression x)
+  | Source.Expr.absent => return .absent
+  | Source.Expr.measure q => return .measure (← string q)
+  | _ => throwError "expected a control expression"
+
+private partial def statement (e : Lean.Expr) : MetaM Stmt := do
+  match_expr e with
+  | Stmt.site loc st => return .site (← string loc) (← statement st)
+  | Stmt.bind n writable ty x =>
+    return .bind (← string n) (← flag writable) (← optional ty layout) (← expression x)
+  | Stmt.assign n x => return .assign (← string n) (← expression x)
+  | Stmt.call n writable ty callee args =>
+    return .call (← optional n string) (← flag writable) (← optional ty layout)
+      (← string callee) (← many args expression)
+  | Stmt.branch c yes no => return .branch (← expression c) (← many yes statement) (← many no statement)
+  | Stmt.loop c body => return .loop (← optional c expression) (← many body statement)
+  | Stmt.exitLoop => return .exitLoop
+  | Stmt.next => return .next
+  | Stmt.ret x => return .ret (← expression x)
+  | Stmt.fail s => return .fail (← string s)
+  | Stmt.alloc n => return .alloc (← string n)
+  | Stmt.quantum n qs angles => return .quantum (← string n) (← many qs string) (← many angles string)
+  | _ => throwError "expected a control statement"
+
+private def definition (name : Name) : MetaM Fn := do
+  let info ← getConstInfo (descriptor name)
+  let some e := info.value? | throwError "missing definition of '{name}'"
+  let_expr Fn.mk n args ty body := e | throwError "expected a control definition"
+  let n ← string n
+  unless n == name.toString do throwError "incorrect control definition '{n}'"
+  return ⟨n, ← many args param, ← layout ty, ← many body statement⟩
+
+private def argument (e : Lean.Expr) : MetaM Argument := do
+  match_expr e with
+  | Argument.port p => return .port (← param p)
+  | constant α _ _ => return .constant (← witness α)
+  | _ => throwError "expected a control argument"
+
+private def selection (name : Name) : MetaM Entry := do
+  let some e := (← getConstInfo name).value? | throwError "missing control entry"
+  let_expr Entry.mk n args := e | throwError "expected a control entry"
+  return ⟨← string n, ← many args argument⟩
+
+partial def dependencies (body : List Stmt) : List String :=
+  body.flatMap fun
+    | .site _ st => dependencies [st]
+    | .call _ _ _ name _ => [name]
+    | .loop _ b => dependencies b
+    | .branch _ a b => dependencies a ++ dependencies b
+    | _ => []
+
+def closure (name : Name) : MetaM (List Fn) := do
+  let f ← definition name
+  let mut functions := [f]
+  let mut pending := dependencies f.body
+  let mut seen : Std.HashSet String := {f.name}
+  while let n :: rest := pending do
+    pending := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let .ok id := fromJson? (α := Name) (.str n) | throwError "invalid control name '{n}'"
+    let helper ← definition id
+    functions := helper :: functions
+    pending := dependencies helper.body ++ pending
+  return functions.reverse
+
+def record (ref : Syntax) (name : Name) (hosts : Array Json) : CommandElabM Unit := do
+  let f ← liftTermElabM (definition name)
+  let ty := String.intercalate " → " (f.args.map (toString ·.type) ++ [f.result.describe])
+  LLVQM.Object.record `control <| Json.mkObj [
+    ("name", toJson f.name), ("symbol", toJson (descriptor name).toString), ("hosts", .arr hosts),
+    ("type", toJson ty), ("calls", toJson (dependencies f.body)), ("range", ← LLVQM.Object.site ref)]
+
+def symbols (name : Name) : CommandElabM (Array Ident) := do
+  let functions ← liftTermElabM (closure name)
+  functions.toArray.mapM fun f => do
+    let .ok id := fromJson? (α := Name) (.str f.name) | throwError "invalid control name '{f.name}'"
+    return mkIdent (`_root_ ++ descriptor id)
+
+private def check (classical : Bool) (name : Name) (entry : Option Name) : MetaM (Result Unit) := do
+  let functions ← closure name
+  let f :: _ := functions | throwError "empty control closure"
+  return checkDefinition classical functions f (← entry.mapM selection)
+
+/-- A lowerer error includes a stack of enclosing statement ranges.
+    Point at the innermost statement, or at the selected entry for port errors. -/
+def validate (ref : Syntax) (classical : Bool) (name : Name) (entry : Option Name := none) :
+    CommandElabM Unit := withRef ref do
+  let .error message ← liftTermElabM (check classical name entry) | return
+  let map ← getFileMap
+  let mut site := ref
+  let mut parts := message.splitOn ": "
+  while let loc :: rest := parts do
+    let [some l, some c, some r, some d] := (loc.splitOn ":").map String.toNat? | break
+    let start := map.ofPosition ⟨l, c - 1⟩
+    let stop := map.ofPosition ⟨r, d - 1⟩
+    site := .atom (.synthetic start stop true) ""
+    parts := rest
+  throwErrorAt site "{String.intercalate ": " parts}"
+
+end LLVQM.Control.Source.Inspect

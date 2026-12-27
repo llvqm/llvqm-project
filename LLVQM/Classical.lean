@@ -3,6 +3,8 @@ import LLVQM.ClassicalIR
 import Lean.Elab.SyntheticMVars
 import Lean.Compiler.ImplementedByAttr
 import Lean.Util.FoldConsts
+import Lean.Compiler.CSimpAttr
+import Lean.Compiler.InitAttr
 
 /-! LLC 1 shares the LLQ circuit type and public bit encoding. A successful
     computation ends in a value; there is no state vector or sample stream. -/
@@ -26,17 +28,24 @@ open Lean Elab Term
 /-- Follow resolved dependencies, including user imports and instance bodies.
     The shared Circuit monad handles quantum constructors internally; it is a
     trusted primitive, as are the library's classical readout operations. -/
-def checkConstants (env : Environment) (roots : List Name) : Except String Unit := do
+def checkConstants (env : Environment) (roots : List Name) (control := false) : Except String Unit := do
   let mut pending := roots
   let mut seen : NameSet := {}
   while let n :: rest := pending do
     pending := rest
     if seen.contains n then continue
     seen := seen.insert n
+    if control then
+      if n == ``sorryAx then throw "LLC 2: cannot inspect sorry"
+      if let some entry := (Compiler.CSimp.ext.getState env).map.find? n then
+        pending := entry.toDeclName :: entry.thmName :: pending
     if let some idx := env.getModuleIdxFor? n then
       let mod := env.header.moduleNames[idx.toNat]!
       if [`Init, `Lean, `Std].contains mod.getRoot then continue
       if mod.getRoot == `LLVQM then
+        if control && (mod == `LLVQM.Control.Source ||
+            [`LLVQM.Control.Param, `LLVQM.Control.Prim, `LLVQM.Control.Ty].any (·.isPrefixOf n)) then
+          continue
         if [``Circuit, ``Circuit.done, ``Circuit.fail, ``Circuit.instMonad, ``Circuit.bind,
             ``Result, ``Checked, ``LLVQM.LLC.compile, ``evaluate].contains n ||
             (``Readout).isPrefixOf n then
@@ -47,6 +56,8 @@ def checkConstants (env : Environment) (roots : List Name) : Except String Unit 
           continue
         throw s!"LLC 1: quantum or unsupported LLVQM operation '{n}'"
     let some info := env.find? n | throw s!"LLC 1: unknown declaration '{n}'"
+    if control && (hasInitAttr env n || info matches .axiomInfo _) then
+      throw s!"LLC 2: cannot inspect '{n}'"
     -- Lean generates the tag projection and its implementation for inductives.
     let tag := match n with | .str p "_impl" => p | _ => n
     if let .str parent "ctorIdx" := tag then
