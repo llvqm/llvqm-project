@@ -7,6 +7,9 @@ Each option defaults to off. The last setting for each wins independently,
 including `-fno-host-lto` and `-fno-lto`. You can reuse the same
 `.oq` and `.aq` inputs for all four settings.
 
+The same flags work with the [Rust linker](RustLinker.md#full-lto-and-macos-target-sdks).
+Build the helper once and add `--linker=rust` to the final link command.
+
 | Flags at executable link | Logical optimization boundary | Host inputs to LLVM full LTO |
 | --- | --- | --- |
 | Neither | Within each stage | None |

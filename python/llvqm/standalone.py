@@ -199,7 +199,7 @@ def validate(ir, bindings, limit):
         raise Error("native plan size disagrees with checked IR")
 
 
-def build(work, program, info, ir, limit, bindings, target, index, files, *, host_lto=False):
+def build(work, program, info, ir, limit, bindings, target, index, files, *, host_lto=False, helper=None):
     entry = index["entry"]
     chain = ", ".join(info.get("hosts", [])) or entry
     report("qlink", entry, "control/2", target.os, target.cpu)
@@ -215,14 +215,18 @@ def build(work, program, info, ir, limit, bindings, target, index, files, *, hos
         body, units = _driver(program, info, ir, limit, bindings, work, save=files is not None)
         code = [c for _, c in units]
         code[-1] += executable.declaration(index).encode()
+        names = [name for name, _ in units]
         if files is not None:
             files["main.lean"] = body.encode()
-            files["units.json"] = executable.encode([name for name, _ in units])
-            for i, unit in enumerate(code):
-                files[f"unit{i}.c"] = unit
-        if host_lto:
+            files["units.json"] = executable.encode(names)
+            if not helper:
+                files.update({f"unit{i}.c": unit for i, unit in enumerate(code)})
+        if helper:
+            from . import rust_link
+            rust_link.build_control(helper, work, names, code, portable, tools, target.sdk, index, files)
+        elif host_lto:
             from .host_lto import link_control
-            link_control(work, [name for name, _ in units], code, *tools, target=target, keep=files)
+            link_control(work, names, code, *tools, target=target, keep=files)
         else:
             host_aot.compile_units(work, code, *tools)
     except (Error, OSError) as exc:

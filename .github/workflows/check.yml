@@ -68,6 +68,8 @@ jobs:
       - name: Build and smoke-test the supplementary Linux x86_64 bundle
         if: matrix.suite == 'all'
         run: |
+          pin=$(python -c 'import tomllib; print(tomllib.load(open("native/qlink/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$pin" --profile minimal --component rust-docs
           commit="$(git rev-parse HEAD)"
           source="dist/$PACKAGE_ROOT.tar.gz"
           python ci/linux_bundle.py "$source" --commit "$commit" --adapters --output dist/linux

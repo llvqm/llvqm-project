@@ -13,6 +13,16 @@ from .core import Error, ToolUnavailable, invoke, invoke_parallel
 from .driver import report
 
 
+def archive_paths(sdk, *, minimal):
+    """The SDK archive order is also used for probe-free linker previews."""
+    names = ("leancpp", "Init", "Std", "Lean", "leanrt", "cadical", "Lake", "LeanExport")
+    files = [sdk/"lib/lean"/f"lib{name}.a" for name in names]
+    if minimal:
+        files.insert(0, sdk/"lib/lean"/host_aot.MINIMAL_INIT)
+    files.extend(sdk/"lib"/f"lib{name}.a" for name in ("gmp", "uv", "ssl", "crypto"))
+    return files
+
+
 def libraries(sdk, arch, *, portable=False):
     """Use the target's copies of the static libraries selected by Lean 4.36."""
     version = sdk/"include/lean/version.h"
@@ -24,14 +34,10 @@ def libraries(sdk, arch, *, portable=False):
         raise Error(f"{version}: expected Lean {expected}")
     if f'#define LEAN_PLATFORM_TARGET "{arch}-apple-darwin' not in header:
         raise Error(f"{version}: expected macOS SDK for {arch}")
-    names = ("leancpp", "Init", "Std", "Lean", "leanrt", "cadical", "Lake", "LeanExport")
-    files = [sdk/"lib/lean"/f"lib{name}.a" for name in names]
     # Satisfy lean_initialize before libleancpp can pull in the compiler.
     # This archive is optional, and must match the requested CPU as well.
     minimal = sdk/"lib/lean"/host_aot.MINIMAL_INIT
-    if portable and minimal.is_file():
-        files.insert(0, minimal)
-    files.extend(sdk/"lib"/f"lib{name}.a" for name in ("gmp", "uv", "ssl", "crypto"))
+    files = archive_paths(sdk, minimal=portable and minimal.is_file())
     for path in files:
         if not path.is_file():
             raise Error(f"missing {arch} static library {path}")

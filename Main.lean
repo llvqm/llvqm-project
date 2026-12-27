@@ -390,6 +390,12 @@ private def pythonCommand (root : System.FilePath) : IO String := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | ["--link-native"] =>
+      -- Internal llvqm.link/1 transport. The frontend has already staged
+      -- the selected inputs. Inherit its working directory and all streams.
+      let helper := (← IO.appPath).parent.get! / "llvqm-link"
+      let child ← IO.Process.spawn { cmd := helper.toString }
+      child.wait
     | ["--select-control"] =>
       let request ← IO.ofExcept (Json.parse (← (← IO.getStdin).readToEnd) >>= fromJson?)
       Control.Source.ObjectEntry.run request

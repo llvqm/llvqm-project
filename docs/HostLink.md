@@ -8,6 +8,11 @@ two build checks. Both language versions now use [ABI v1](ABI.md) and the
 [common object format](Objects.md). The public driver uses the native linking
 mechanism exercised by the two build checks below.
 
+For native and macOS cross-CPU builds, add `--linker=rust` to the link command after
+[building the experimental Rust linker](RustLinker.md#use-the-rust-linker).
+Both linkers share the same entry selection, Lean callbacks, initializers
+and output formats. The default remains `--linker=python`.
+
 ## Link a version 2 program
 
 Use `lake build` from the source root, then put `bin` on `PATH`. Link with

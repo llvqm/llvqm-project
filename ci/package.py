@@ -28,7 +28,9 @@ TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Checker.lean", "Tests.le
        ".github/workflows/host-matrix.yml"}
 FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
 REQUIRED = TOP | EXECUTABLES | {
-    "ci/linux_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md",
+    "ci/linux_bundle.py", "ci/linker_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md", "ci/macos/README.md",
+    "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
+    *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),
     "ci/linux/libuv/LICENSE", "ci/linux/libuv/LICENSE-extra", "ci/linux/mimalloc/LICENSE",
     "ci/linux/libuv/inet-license.txt", "ci/linux/libuv/tree-license.txt",
     INDEX, "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
@@ -64,7 +66,7 @@ REQUIRED = TOP | EXECUTABLES | {
     "examples/device/bell.llq", "examples/device/feedback.llq",
     "examples/cost/h2-calibration.json", "examples/cost/h2-noise.json",
     "examples/qlink/host/Decide.lean", "examples/qlink/host/Hit.llq",
-    "native/qlink.c", "python/llvqm/qlink.py", "python/llvqm/abi.py", "python/llvqm/deps.py",
+    "native/qlink.c", "python/llvqm/qlink.py", "python/llvqm/rust_link.py", "python/llvqm/abi.py", "python/llvqm/deps.py",
     "python/llvqm/archive.py", "tests/test_archive.py", "python/llvqm/driver.py", "tests/test_driver.py",
     "python/llvqm/entries.py",
     "LLVQM/Warnings.lean", "python/llvqm/warnings.py", "examples/warnings.llq", "tests/test_warnings.py",

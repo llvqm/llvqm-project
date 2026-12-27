@@ -23,6 +23,7 @@ package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 with patch.object(sys, "path", [str(ROOT/"ci"), *sys.path]):
     import linux_bundle as linux
+    import linker_bundle as linker
 
 
 def member(name, data, kind=tarfile.REGTYPE):
@@ -35,6 +36,18 @@ class Distribution(unittest.TestCase):
     def test_linux_linking_runtime(self):
         sources = set(package.source_names())
         copies, modules = linux.payload_paths(sources)
+        self.assertIn("native/qlink.c", copies)
+        self.assertIn("python/llvqm/rust_link.py", copies)
+        self.assertIn("native/qlink/Cargo.toml", sources)
+        self.assertFalse(any(path.startswith("native/qlink/") for path in copies))
+        self.assertIn(linker.HELPER, linux.binaries(sources))
+        self.assertIn(linker.HELPER, linux.EXECUTABLES)
+        self.assertNotIn(linker.HELPER, linux.binaries(sources - {linker.PIN}))
+        self.assertNotIn(linux.CONTROL_ARCHIVE+".rsp", modules)
+        for host in ("macos-arm64", "macos-x86_64"):
+            _, sdk = linux.payload_paths(sources, host)
+            self.assertIn(linux.CONTROL_ARCHIVE+".rsp", sdk)
+            self.assertIn(".lake/build/ir/LLVQM/Control/Standalone.c", sdk)
         for tool in ("llvqm", "qlink", "qar", "qnm", "qobjdump", "qsize", "qstrip"):
             self.assertIn("bin/" + tool, copies & linux.EXECUTABLES & package.EXECUTABLES)
         for suffix in (".olean", ".ilean"):
@@ -45,6 +58,35 @@ class Distribution(unittest.TestCase):
         self.assertNotIn(linux.HOST_DRIVER, linux.payload_paths(sources - {"LLVQM/Control/HostMain.lean"})[1])
         self.assertNotIn(linux.PORTABLE_DRIVER, linux.payload_paths(sources - {"LLVQM/Control/PortableMain.lean"})[1])
         self.assertNotIn(linux.CONTROL_ARCHIVE, linux.payload_paths(sources - {"python/llvqm/standalone.py"})[1])
+
+    def test_linker_inventory_checks_host_lock_and_licenses_without_running_tools(self):
+        import tomllib
+        pin, lock = (ROOT/linker.PIN).read_bytes(), (ROOT/linker.LOCK).read_bytes()
+        sources = {linker.PIN: package.sha(pin), linker.LOCK: package.sha(lock)}
+        deps = [dict(name=p["name"], version=p["version"], license="MIT", notices={"LICENSE": "example"})
+                for p in tomllib.loads(lock.decode())["package"] if "source" in p]
+        parts = {name: b"test" for name in linker.FILES}
+        parts[linker.NOTICES+"Cargo.lock"] = lock
+        parts[linker.NOTICES+"rust-toolchain.toml"] = pin
+        parts[linker.CRATES] = json.dumps(deps).encode()
+        with patch.object(linker.host_image, "_parse", return_value=({"os":"macos","cpu":"arm64"}, {})), \
+                patch.object(subprocess, "run", side_effect=AssertionError("unexpected execution")):
+            def inspect(host="macos-arm64"):
+                return linker.inventory(parts, sources, host)
+            info = inspect()
+            self.assertEqual(len(info["dependencies"]), len(deps))
+            self.assertEqual(info["files"][linker.HELPER], package.sha(parts[linker.HELPER]))
+            with self.assertRaisesRegex(ValueError, "host mismatch"):
+                inspect("macos-x86_64")
+            parts[linker.CRATES] = json.dumps(deps[:-1]).encode()
+            with self.assertRaisesRegex(ValueError, "missing Rust dependencies"):
+                inspect()
+            parts[linker.NOTICES+"Cargo.lock"] += b" "
+            with self.assertRaisesRegex(ValueError, "source mismatch"):
+                inspect()
+            del parts[linker.HELPER]
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                inspect()
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
