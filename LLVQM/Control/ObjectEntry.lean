@@ -61,6 +61,18 @@ private def param (e : Lean.Expr) : Option Param := do
   let_expr Scalar.ty _ inst := ty | failure
   return ⟨← string name, ← scalar inst⟩
 
+private def formal (e : Lean.Expr) : Option Formal := do
+  match_expr (meta := false) e with
+  | Formal.scalar p => return .scalar (← param p)
+  | Formal.wire n => return .wire (← string n)
+  | _ => failure
+
+private def domain (e : Lean.Expr) : Option StaticDomain := do
+  match_expr (meta := false) e with
+  | StaticDomain.range lo hi => return .range (← natural lo) (← natural hi)
+  | StaticDomain.wires ns => return .wires (← many ns string)
+  | _ => failure
+
 private partial def shape (inst : Lean.Expr) : Option Shape := do
   match_expr (meta := false) inst with
   | instLayoutOfScalar _ s => return .scalar (← scalar s)
@@ -119,7 +131,9 @@ private partial def statement (e : Lean.Expr) : Option Stmt := do
     return .call (← optional n string) (← flag writable) (← optional ty layout)
       (← string callee) (← many args expression)
   | Stmt.branch c yes no => return .branch (← expression c) (← many yes statement) (← many no statement)
-  | Stmt.loop c body => return .loop (← optional c expression) (← many body statement)
+  | Stmt.loop c body qs =>
+    return .loop (← optional c expression) (← many body statement) (← optional qs (many · string))
+  | Stmt.staticFor n d body => return .staticFor (← string n) (← domain d) (← many body statement)
   | Stmt.exitLoop => return .exitLoop
   | Stmt.next => return .next
   | Stmt.ret x => return .ret (← expression x)
@@ -147,7 +161,7 @@ private def definition (decls : Decls) (name : Name) : Option Fn := do
   let_expr Fn.mk n args ty stmts := (← body decls name) | failure
   let n ← string n
   _root_.guard (n == name.getPrefix.toString)
-  return ⟨n, ← many args param, ← layout ty, ← many stmts statement⟩
+  return ⟨n, ← many args formal, ← layout ty, ← many stmts statement⟩
 
 private abbrev Selection := List Fn × Entry × String
 

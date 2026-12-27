@@ -28,6 +28,46 @@ class Native(Project):
             self.assertEqual(p.returncode, error, p.stderr)
             return p
 
+    def test_static_callback_sites(self):
+        (self.root/"Repeat.llq").write_text("""llq 2
+def invert (b : Bool) := !b
+control def sample (a : Qubit) : Bool := do
+  let bit ← measure a
+  let flipped ← host invert bit
+  return flipped
+control def go : Bool := do
+  let q ← qubit
+  let mut result := false
+  qfor static _ in [:0] do
+    let b ← sample q
+    let c ← host invert b
+  qfor static _ in [:3] do
+    gate .x q
+    let v ← sample q
+    let w ← host invert v
+    result := w
+  return result
+#run go
+""")
+        self.cli("-c", "Repeat.llq")
+        (self.root/"Repeat.llq").unlink()
+        info = json.loads(self.cli("inspect", "Repeat.oq").stdout)
+        self.assertEqual(info["hosts"], ["go → sample → invert", "go → invert"]*3)
+        self.assertEqual(len(info["hostReferences"]), 6)
+        self.cli("Repeat.oq", "-o", "app", tool=LINK)
+        self.assertEqual(self.isolated("app", "--samples", ".25,.75,.25").stdout, "1\n")
+
+    def test_scoped_loops_from_object(self):
+        src = EX/"qrepeat-v2.llq"
+        expected = self.cli("-S", src, "-o", "-").stdout
+        self.cli("-c", src, "-o", "Retry.oq")
+        linked = self.cli("-v", "-S", "Retry.oq", "-o", "-")
+        self.assertIn("selected compiled entry", linked.stderr)
+        self.assertEqual(linked.stdout, expected)
+        self.cli("Retry.oq", "-o", "retry", tool=LINK)
+        args = ["--inputs", '{"rounds":"1"}', "--samples", ".25,.75,.25,.25,.25"]
+        self.assertEqual(self.isolated("retry", *args).stdout, "1\n")
+
     def test_public_feedback(self):
         for name in ("Decide.lean", "Hit.llq"):
             shutil.copyfile(EX/"qlink/host"/name, self.root/name)

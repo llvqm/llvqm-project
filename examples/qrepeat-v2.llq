@@ -1,0 +1,24 @@
+llq 2
+
+control def toss (coin : Qubit) : Bool := do
+  reset coin
+  gate .h coin
+  let bit ← measure coin
+  return bit
+
+-- Flip the data wire once per successful round. Only the outer loop
+-- can touch data. Each attempt consumes one reset and one measurement.
+control def retry (rounds : Nat) : Bool := do
+  let coin ← qubit
+  let data ← qubit
+  let mut k := 0
+  qwhile k < rounds using [coin, data] do
+    qrepeat using [coin]
+      let success ← toss coin
+      if success then break
+    gate .x data
+    k := k + 1
+  let result ← measure data
+  return result
+
+#run retry (input Nat "rounds")

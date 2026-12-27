@@ -121,6 +121,136 @@ control def forward (x : Bool) : Bool := do
                 else:
                     self.assertNotIn("bits", r)
 
+    def test_wire_helpers_and_static_lists(self):
+        src = (EX/"qfor-v2.llq").read_text()
+        ir = llvqm.compile_source(src)
+        self.assertEqual(ir["qubits"], 4)
+        self.assertEqual([p["name"] for p in ir["inputs"]], ["one"])
+        gates = [op["wires"] for b in ir["blocks"] for op in b["ops"] if op.get("name") == "cx"]
+        self.assertEqual(gates, [[0, 3], [1, 3], [1, 3], [2, 3]])
+        for one in (False, True):
+            result = llvqm.run(ir, [.25, .75, .25, .75], inputs={"one": one})
+            self.assertEqual((result["bits"], result["draws"]), ([one, False], 4))
+
+    def test_static_ranges_are_scoped_and_acyclic(self):
+        ir = llvqm.compile_source("""llq 2
+control def sample : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  let mut total := 0
+  let i := 7
+  qfor static i in [1:4] do
+    let k := i
+    total := total + k
+    qfor static a in [a, b] do
+      gate .x a
+  qfor static _ in [:0] do
+    total := 100
+    let unused ← measure b
+  qfor static q in [] do
+    reset q
+  let bit ← measure b
+  return (bit, total + i == 13)
+#run sample
+""")
+        self.assertEqual((ir["qubits"], len(ir["blocks"])), (2, 1))
+        ops = ir["blocks"][0]["ops"]
+        self.assertEqual([op["wires"] for op in ops if op["op"] == "gate"], [[0], [1]]*3)
+        self.assertEqual(llvqm.run(ir, [.25])["bits"], [True, True])
+
+    def test_static_wire_errors(self):
+        src = """llq 2
+control def pair (x y : Qubit) : Unit := do
+  cx x y
+  return ()
+control def test (n : Nat) : Unit := do
+  let q ← qubit
+  BODY
+  return ()
+#run test 2
+"""
+        for body, reason in [
+                ("pair q q", "duplicate wire"), ("pair q n", "static wire"),
+                ("let x ← host Nat.succ q", "wire is not a classical value"),
+                ("qfor static i in [:n] do reset q", "literal bound"),
+                ("qfor static i in [:0] do reset n", "static wire"),
+                ("qfor static i in [:0] do cx q q", "distinct|duplicate|repeated"),
+                ("qfor static i in [:2] do let a ← qubit", "allocation must be static"),
+                ("qfor static i in [:2] do break", "break"),
+                ("qfor static i in [:100001] do reset q", "size budget")]:
+            with self.subTest(body=body), self.assertRaisesRegex(llvqm.Error, reason):
+                llvqm.compile_source(src.replace("BODY", body))
+        with self.assertRaisesRegex(llvqm.Error, "cannot be an entry"):
+            llvqm.compile_source(src.replace("BODY", "reset q").replace("#run test 2", "#run pair 0 1"))
+        with self.assertRaisesRegex(llvqm.Error, "LLC 2"):
+            compile_body("control def a : Unit := do\n  qfor static i in [:0] do return ()\n  return ()\n#run a")
+
+    def test_scoped_loops_match_ordinary_loops(self):
+        src = (EX/"qrepeat-v2.llq").read_text()
+        ordinary = src.replace("qwhile k < rounds using [coin, data]", "while k < rounds")
+        ordinary = ordinary.replace("qrepeat using [coin]", "repeat")
+        ir = llvqm.compile_source(src)
+        self.assertEqual(ir, llvqm.compile_source(ordinary))
+        for rounds, draws, expected in [(0, [.25], False), (1, [.25, .75, .25, .25, .25], True),
+                                        (2, [.25]*5, False)]:
+            with self.subTest(rounds=rounds):
+                result = llvqm.run(ir, draws, inputs={"rounds": str(rounds)})
+                self.assertEqual((result["bits"], result["draws"]), ([expected], len(draws)))
+
+    def test_scoped_loop_continue_and_wire_aliases(self):
+        src = """llq 2
+control def go : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  let mut i := 0
+  qwhile i < 2 using [a, b] do
+    i := i + 1
+    if i == 1 then continue
+    qfor static w in [a] do
+      qrepeat using [w]
+        gate .h w
+        let hit ← measure w
+        if !hit then continue
+        break
+    gate .x b
+  let first ← measure a
+  let second ← measure b
+  return (first, second)
+#run go
+"""
+        ir = llvqm.compile_source(src)
+        result = llvqm.run(ir, [.75, .25, .25, .25])
+        self.assertEqual((result["bits"], result["draws"]), ([True, True], 4))
+
+    def test_scoped_loop_errors(self):
+        src = """llq 2
+control def touch (q : Qubit) : Unit := do
+  gate .x q
+  return ()
+control def go (n : Nat) : Unit := do
+  let a ← qubit
+  let b ← qubit
+  BODY
+  return ()
+#run go 1
+"""
+        for body, reason in [
+                ("qwhile a using [a] do break", "wire is not a classical value"),
+                ("qwhile n using [a] do break", "expected Bool"),
+                ("qrepeat using [a, a] break", "duplicate wire"),
+                ("qrepeat using [n] break", "static wire"),
+                ("qwhile false using [a] do touch b", "outside.*using"),
+                ("qrepeat using [a]\n    let bit ← measure b\n    break", "outside.*using"),
+                ("qrepeat using [a]\n    qwhile false using [b] do break\n    break", "outside.*using"),
+                ("qwhile false using [a] do\n    qfor static a in [b] do reset a", "outside.*using"),
+                ("qrepeat using [a]\n    let bit ← measure a\n  until bit", "unexpected token"),
+                ("repeat\n    let bit ← measure a\n  until bit", "unsupported control statement")]:
+            with self.subTest(body=body), self.assertRaisesRegex(llvqm.Error, reason):
+                llvqm.compile_source(src.replace("BODY", body))
+        for loop in ("qwhile true using [] do", "qrepeat using []"):
+            with self.subTest(loop=loop), self.assertRaisesRegex(llvqm.Error, "require LLQ 2"):
+                compile_body(f"control def go : Unit := do\n  {loop}\n    break\n  return ()\n#run go")
+
     def test_retry_graph(self):
         p = json.loads(self.cli("compile", HIT))
         self.assertEqual((p["qubits"], len(p["blocks"])), (1, 3))

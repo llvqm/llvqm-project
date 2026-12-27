@@ -10,6 +10,23 @@ open Lean Elab Command
 syntax (name := controlDef) "control " "def " ident ("(" ident+ " : " term ")")*
   " : " term " := " term : command
 
+-- Keep both words available as identifiers in ordinary Lean code.
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qforStatic := leading_parser
+  atomic (nonReservedSymbol "qfor " (includeIdent := true) >> nonReservedSymbol "static ") >>
+    (Parser.ident <|> "_") >> " in " >> withForbidden "do" termParser >> " do " >> doSeq
+
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qwhileLoop := leading_parser
+  atomic (nonReservedSymbol "qwhile " (includeIdent := true) >>
+    withForbidden "using" termParser >> " using ") >>
+    "[" >> sepBy Parser.ident ", " >> "]" >> " do " >> doSeq
+
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qrepeatLoop := leading_parser
+  atomic (nonReservedSymbol "qrepeat " (includeIdent := true) >> " using ") >>
+    "[" >> sepBy Parser.ident ", " >> "]" >> optional " do " >> doSeq
+
 private structure Scope where
   functions : List Name
   locals : NameSet := {}
@@ -101,6 +118,23 @@ private def listItems (e : Syntax) : CommandElabM (Array Syntax) := do
   unless e[0].getAtomVal == "[" do throwErrorAt e "expected a static list"
   return e[1].getSepArgs
 
+private def staticDomain (e : Syntax) : CommandElabM Term := do
+  let bound (x : Syntax) : CommandElabM Nat := do
+    let some n := x.isNatLit?
+      | throwErrorAt x "qfor static requires a literal bound, use while for runtime bounds"
+    return n
+  match e with
+  | `([ : $stop ]) => `(.range 0 $(quote (← bound stop)))
+  | `([ $start : $stop ]) =>
+    let lo ← bound start
+    let hi ← bound stop
+    if hi < lo then throwErrorAt e "qfor static upper bound must be at least the lower bound"
+    `(.range $(quote lo) $(quote hi))
+  | `([$xs,*]) =>
+    let names ← xs.getElems.mapM (fun x => named x)
+    `(.wires $(quote names.toList))
+  | _ => throwErrorAt e "qfor static expects [:stop], [start:stop] or a list of wires"
+
 private def checkHost (s : Scope) (f : Syntax) : CommandElabM Ident := do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let info ← getConstInfo name
@@ -141,7 +175,8 @@ private def action (s : Scope) (name : String) (mutFlag : Bool) (ty : Term)
 
 private def effect (s : Scope) (e : Syntax) : CommandElabM Term := do
   let (fn, args) := application e
-  if (← s.helper fn).isSome then return ← action s "_" false (← `(some .unit)) e
+  if (← s.helper fn).isSome then
+    return ← action s "_" false (← `(some (LLVQM.Control.Source.Layout.shape Unit))) e
   if fn == `fail && args.size == 1 then
     let some msg := args[0]!.isStrLit? | throwErrorAt e "expected a literal diagnostic"
     return ← `(.fail $(quote msg))
@@ -215,11 +250,27 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
       result ← `(.assign $(quote (← named d[0][0])) $(← expression s d[4]))
     else if kind == ``Parser.Term.doIf then
       let yes ← statements s st[3]
+      -- Collect callback metadata in the same order as the resulting body.
+      let alts ← st[4].getArgs.mapM fun arm => statements s arm[3]
       let mut no ← if st[5].getNumArgs == 0 then pure #[] else statements s st[5][1]
-      for arm in st[4].getArgs.reverse do
-        let alt ← statements s arm[3]
+      for arm in st[4].getArgs.reverse, alt in alts.reverse do
         no := #[← located arm (← `(.branch $(← condition s arm[1]) [$alt,*] [$no,*]))]
       result ← `(.branch $(← condition s st[1]) [$yes,*] [$no,*])
+    else if kind == ``qforStatic then
+      let id := st[2]
+      let binder := if id.isIdent then id.getId.toString else "_"
+      let domain ← staticDomain st[4]
+      let scope := if id.isIdent then {s with locals := s.locals.insert id.getId} else s
+      let inner ← statements scope st[6]
+      result ← `(.staticFor $(quote binder) $domain [$inner,*])
+    else if kind == ``Parser.Term.doFor then
+      throwErrorAt st "use 'qfor static' for finite expansion or 'while' for runtime iteration"
+    else if kind == ``qwhileLoop || kind == ``qrepeatLoop then
+      let test := kind == ``qwhileLoop
+      let wires ← st[if test then 4 else 3].getSepArgs.mapM named
+      let cond ← if test then `(some $(← expression s st[1])) else `(none)
+      let inner ← statements s st[if test then 7 else 6]
+      result ← `(.loop $cond [$inner,*] (some $(quote wires.toList)))
     else if kind == ``Parser.Term.doWhile || kind == ``Parser.Term.doRepeat then
       let test := kind == ``Parser.Term.doWhile
       let i := if test then 2 else 1
@@ -227,7 +278,7 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
         throwErrorAt st "unsupported loop clause"
       let inner ← statements s st[if test then 5 else 3]
       let cond ← if test then `(some $(← condition s st[1])) else `(none)
-      result ← `(.loop $cond [$inner,*])
+      result ← `(.loop $cond [$inner,*] none)
     else if kind == ``Parser.Term.doBreak then result ← `(.exitLoop)
     else if kind == ``Parser.Term.doContinue then result ← `(.next)
     else if kind == ``Parser.Term.doReturn then
@@ -244,6 +295,16 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
     body := body.push (← located st result)
   return body
 
+private def isWireType (ty : Term) : CommandElabM Bool := do
+  let id := unparen ty
+  unless id.isIdent do return false
+  -- A bare Qubit also works without opening LLVQM. Respect a shadowing
+  -- declaration and recognize abbreviations of LLVQM.Qubit.
+  if id.getId == `Qubit && (← resolveGlobalName id.getId).isEmpty then return true
+  liftTermElabM do
+    let type ← Term.elabType ty
+    return (← Lean.Meta.whnf type).isConstOf ``LLVQM.Qubit
+
 private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspecting : Bool)
     (hosts : Option (IO.Ref (Array Json))) :
     CommandElabM Term := do
@@ -251,9 +312,13 @@ private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspect
   let mut locals : NameSet := {}
   for group in cmd[3].getArgs do
     let ty : Term := ⟨group[3]⟩
+    let isWire ← isWireType ty
     for id in group[1].getArgs do
       let n ← named id
-      params := params.push (← `(LLVQM.Control.Param.mk $(quote n) (LLVQM.Control.Source.Scalar.ty $ty)))
+      let param ← if isWire then `(LLVQM.Control.Source.Formal.wire $(quote n))
+        else `(LLVQM.Control.Source.Formal.scalar
+          (LLVQM.Control.Param.mk $(quote n) (LLVQM.Control.Source.Scalar.ty $ty)))
+      params := params.push param
       locals := locals.insert id.getId
   let ret ← layout cmd[5]
   let doTerm := cmd[7]
@@ -332,7 +397,8 @@ private def processFile (input : Parser.InputContext) (classical asModule : Bool
         withRef cmd do LLC.checkedCommand (← `(def $id := $value)) true
         unless (← get).messages.hasErrors do
           Inspect.validate cmd classical name
-          if let some records := hosts then Inspect.record cmd name (← records.get)
+          unless (← get).messages.hasErrors do
+            if let some records := hosts then Inspect.record cmd name (← records.get)
       else
         defs := defs.push (← capture cmd value)
     else if let `(#run $value:term) := cmd then

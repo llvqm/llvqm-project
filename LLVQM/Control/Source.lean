@@ -92,6 +92,23 @@ inductive Expr where
 
 def literal {α} [Scalar α] (x : α) : Expr := .lit (Scalar.wrap x)
 
+/-- A wire is bound while inlining a helper. It never occupies a runtime port. -/
+inductive Formal where
+  | scalar (param : Param)
+  | wire (name : String)
+
+def Formal.name : Formal → String
+  | .scalar p => p.name
+  | .wire n => n
+
+inductive StaticDomain where
+  | range (start stop : Nat)
+  | wires (names : List String)
+
+def StaticDomain.size : StaticDomain → Nat
+  | .range start stop => stop - start
+  | .wires names => names.length
+
 inductive Stmt where
   | site (location : String) (body : Stmt)
   | bind (name : String) (writable : Bool) (type : Option Shape) (value : Expr)
@@ -99,17 +116,19 @@ inductive Stmt where
   /-- A tail call has no new binding and inherits the caller's return destination. -/
   | call (name : Option String) (writable : Bool) (type : Option Shape) (callee : String) (args : List Expr)
   | branch (cond : Expr) (yes no : List Stmt)
-  | loop (cond : Option Expr) (body : List Stmt)
+  /-- A present wire list limits the body of a qwhile or qrepeat. -/
+  | loop (cond : Option Expr) (body : List Stmt) (wires : Option (List String) := none)
   | exitLoop
   | next
   | ret (value : Expr)
   | fail (reason : String)
   | alloc (name : String)
   | quantum (name : String) (wires : List String) (angles : List String)
+  | staticFor (binder : String) (domain : StaticDomain) (body : List Stmt)
 
 structure Fn where
   name : String
-  args : List Param
+  args : List Formal
   result : Shape
   body : List Stmt
 
