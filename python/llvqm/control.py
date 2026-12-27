@@ -287,7 +287,10 @@ class LinkedControl(ControlSource):
             for host in control["hosts"]:
                 path = " → ".join((*chain, host["label"]))
                 references[path].append(dict(host, path=path))
-            pending.extend((*chain, callee) for callee in reversed(control["calls"]))
+            # The definition closure includes empty static loops for checking.
+            # Host accounting follows the number of inlined calls.
+            calls = control.get("expandedCalls", control["calls"])
+            pending.extend((*chain, callee) for callee in reversed(calls))
         # Retain repeated calls and the order of the lowered sites, including
         # direct hosts interleaved with calls to other control definitions.
         ordered = []

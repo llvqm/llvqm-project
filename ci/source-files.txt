@@ -159,6 +159,7 @@ examples/parity.llc
 examples/phase-cost.llq
 examples/phase-family.llq
 examples/physical.qasm
+examples/qfor-v2.llq
 examples/qlink/Bell.llq
 examples/qlink/CMakeLists.txt
 examples/qlink/Makefile
@@ -180,6 +181,7 @@ examples/qlink/matrix/Decision.lean
 examples/qlink/matrix/Feedback.llq
 examples/qlink/matrix/Main.llq
 examples/qlink/members.txt
+examples/qrepeat-v2.llq
 examples/rotations.llq
 examples/runtime-family.llq
 examples/select.llc

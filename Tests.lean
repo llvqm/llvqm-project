@@ -656,7 +656,7 @@ private def testClassicalMachine : IO Unit := do
 private def testControlHost : IO Unit := do
   let divisible := fun (n k : Nat) => k != 0 && n % k == 0
   let fn : Control.Source.Fn := {
-    name := "test", args := [⟨"n", .nat⟩], result := .scalar .bool
+    name := "test", args := [.scalar ⟨"n", .nat⟩], result := .scalar .bool
     body := [.ret (.host "divisible" (Control.Source.callback divisible)
       [.localVar "n", .lit (.nat 7)])] }
   let resolved ← IO.ofExcept (Control.Source.resolveEntry true [fn] ⟨"test", [.port ⟨"x", .nat⟩]⟩)

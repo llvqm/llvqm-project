@@ -45,6 +45,21 @@ private def param (e : Lean.Expr) : MetaM Param := do
   let_expr Scalar.ty α _ := ty | throwError "expected a scalar parameter"
   return ⟨← string name, ← scalar α⟩
 
+private def formal (e : Lean.Expr) : MetaM Formal := do
+  match_expr e with
+  | Formal.scalar p => return .scalar (← param p)
+  | Formal.wire n => return .wire (← string n)
+  | _ => throwError "expected a control formal"
+
+private def domain (e : Lean.Expr) : MetaM StaticDomain := do
+  match_expr e with
+  | StaticDomain.range lo hi =>
+    let some start ← getNatValue? lo | throwError "expected a static lower bound"
+    let some stop ← getNatValue? hi | throwError "expected a static upper bound"
+    return .range start stop
+  | StaticDomain.wires ns => return .wires (← many ns string)
+  | _ => throwError "expected a qfor static domain"
+
 private partial def shape (α : Lean.Expr) : MetaM Shape := do
   let α ← whnf α
   match_expr α with
@@ -95,7 +110,9 @@ private partial def statement (e : Lean.Expr) : MetaM Stmt := do
     return .call (← optional n string) (← flag writable) (← optional ty layout)
       (← string callee) (← many args expression)
   | Stmt.branch c yes no => return .branch (← expression c) (← many yes statement) (← many no statement)
-  | Stmt.loop c body => return .loop (← optional c expression) (← many body statement)
+  | Stmt.loop c body qs =>
+    return .loop (← optional c expression) (← many body statement) (← optional qs (many · string))
+  | Stmt.staticFor n d body => return .staticFor (← string n) (← domain d) (← many body statement)
   | Stmt.exitLoop => return .exitLoop
   | Stmt.next => return .next
   | Stmt.ret x => return .ret (← expression x)
@@ -110,7 +127,7 @@ private def definition (name : Name) : MetaM Fn := do
   let_expr Fn.mk n args ty body := e | throwError "expected a control definition"
   let n ← string n
   unless n == name.toString do throwError "incorrect control definition '{n}'"
-  return ⟨n, ← many args param, ← layout ty, ← many body statement⟩
+  return ⟨n, ← many args formal, ← layout ty, ← many body statement⟩
 
 private def argument (e : Lean.Expr) : MetaM Argument := do
   match_expr e with
@@ -127,7 +144,7 @@ partial def dependencies (body : List Stmt) : List String :=
   body.flatMap fun
     | .site _ st => dependencies [st]
     | .call _ _ _ name _ => [name]
-    | .loop _ b => dependencies b
+    | .loop _ b _ | .staticFor _ _ b => dependencies b
     | .branch _ a b => dependencies a ++ dependencies b
     | _ => []
 
@@ -146,12 +163,45 @@ def closure (name : Name) : MetaM (List Fn) := do
     pending := dependencies helper.body ++ pending
   return functions.reverse
 
+private structure Sites where
+  calls : Array String := #[]
+  hosts : Array Json := #[]
+  nextHost : Nat := 0
+
+-- Keep the syntactic call graph for checking empty ranges. The object index
+-- separately records the expanded sites in order, after budget validation.
+private partial def sites (refs : Array Json) (body : List Stmt) : StateM Sites Unit := do
+  for st in body do
+    match st with
+    | .site _ x => sites refs [x]
+    | .branch _ a b => sites refs a; sites refs b
+    | .loop _ b _ => sites refs b
+    | .staticFor _ d b =>
+      let outer ← get
+      set ({nextHost := outer.nextHost} : Sites)
+      sites refs b
+      let inner ← get
+      set {outer with nextHost := inner.nextHost}
+      for _ in [:d.size] do
+        modify fun s => {s with calls := s.calls ++ inner.calls, hosts := s.hosts ++ inner.hosts}
+    | .call _ _ _ name _ => modify fun s => {s with calls := s.calls.push name}
+    | .bind _ _ _ (.host ..) =>
+      modify fun s => {s with hosts := s.hosts.push refs[s.nextHost]!, nextHost := s.nextHost + 1}
+    | _ => pure ()
+
 def record (ref : Syntax) (name : Name) (hosts : Array Json) : CommandElabM Unit := do
   let f ← liftTermElabM (definition name)
-  let ty := String.intercalate " → " (f.args.map (toString ·.type) ++ [f.result.describe])
-  LLVQM.Object.record `control <| Json.mkObj [
-    ("name", toJson f.name), ("symbol", toJson (descriptor name).toString), ("hosts", .arr hosts),
-    ("type", toJson ty), ("calls", toJson (dependencies f.body)), ("range", ← LLVQM.Object.site ref)]
+  let types := f.args.map fun
+    | .scalar p => toString p.type
+    | .wire _ => "Qubit"
+  let ty := String.intercalate " → " (types ++ [f.result.describe])
+  let calls := dependencies f.body
+  let (_, expanded) := (sites hosts f.body).run {}
+  unless expanded.nextHost == hosts.size do throwErrorAt ref "inconsistent host site count"
+  let extra := if expanded.calls.toList == calls then [] else [("expandedCalls", toJson expanded.calls)]
+  LLVQM.Object.record `control <| Json.mkObj (extra ++ [
+    ("name", toJson f.name), ("symbol", toJson (descriptor name).toString), ("hosts", .arr expanded.hosts),
+    ("type", toJson ty), ("calls", toJson calls), ("range", ← LLVQM.Object.site ref)])
 
 def symbols (name : Name) : CommandElabM (Array Ident) := do
   let functions ← liftTermElabM (closure name)

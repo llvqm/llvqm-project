@@ -1,7 +1,7 @@
 import LLVQM.Control.Source
 import LLVQM.Control.Session
 
-/-! Lower each syntactic loop once. A label captures the ordered lexical
+/-! Lower each runtime loop once. A label captures the ordered lexical
     environment at its declaration. Transfers read its prefix of the current
     bindings, dropping locals introduced by inner scopes. -/
 namespace LLVQM.Control.Source
@@ -22,6 +22,9 @@ private structure Local where
   wire : Option Nat := none
   deriving Inhabited
 
+private def Local.qubit (name : String) (q : Nat) : Local :=
+  {name, val := ⟨.unit, []⟩, wire := some q}
+
 private structure Label where
   id : Nat
   params : List Param
@@ -30,11 +33,13 @@ private structure Label where
 
 private structure Context where
   functions : List Fn
+  classical : Bool
   chain : List String
   result : Shape
   base : Nat := 0
   caller : Option Label := none
   loopTargets : Option (Label × Label) := none
+  allowedWires : Option (Std.HashSet Nat) := none
   nested : Bool := false
 
 private structure Builder where
@@ -121,7 +126,21 @@ private def lookup (ctx : Context) (name : String) : M (Nat × Local) := do
 
 private def wire (ctx : Context) (name : String) : M Nat := do
   let some q := (← lookup ctx name).2.wire | throw s!"expected a static wire '{name}'"
+  if let some allowed := ctx.allowedWires then
+    unless allowed.contains q do throw s!"wire '{name}' is outside the loop's using list"
   return q
+
+/-- Resolve the list in the enclosing scope. IDs survive renaming by
+    inlined helpers and static iteration. An inner loop can only narrow it. -/
+private def loopScope (ctx : Context) (wires : Option (List String)) : M Context := do
+  let some names := wires | return ctx
+  if ctx.classical then throw "LLC 2: qwhile and qrepeat require LLQ 2"
+  let mut allowed : Std.HashSet Nat := {}
+  for name in names do
+    let q ← wire ctx name
+    if allowed.contains q then throw s!"duplicate wire '{name}' in using list"
+    allowed := allowed.insert q
+  return {ctx with allowedWires := some allowed}
 
 private def checkType (expected : Option Shape) (v : Val) : M Val := do
   if let some ty := expected then
@@ -231,6 +250,23 @@ private def resolve (functions : List Fn) (name : String) (arity : Nat) : Result
   unless f.args.length == arity do throw s!"'{name}' expects {f.args.length} arguments"
   return f
 
+/-- Resolve all actuals in the caller before introducing any formal, including
+    when a formal shadows a later actual. Check aliases by wire ID. -/
+private def bindArgs (ctx : Context) (f : Fn) (args : List Expr) : M Unit := do
+  let mut bound := #[]
+  let mut used : Std.HashSet Nat := {}
+  for formal in f.args, arg in args do
+    match formal with
+    | .scalar p =>
+      bound := bound.push ({name := p.name, val := ← eval ctx arg (some (.scalar p.type))} : Local)
+    | .wire name =>
+      let .localVar id := arg | throw s!"expected a static wire for '{name}' in '{f.name}'"
+      let q ← wire ctx id
+      if used.contains q then throw s!"duplicate wire '{id}' in call to '{f.name}'"
+      used := used.insert q
+      bound := bound.push (.qubit name q)
+  for x in bound do declare x
+
 mutual
 private partial def sequence (ctx : Context) (body : List Stmt) (dest : Option Label) : M Unit := do
   let size := body.length
@@ -269,10 +305,10 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
         discard <| checkType (some ctx.result) ⟨f.result, []⟩
         pure ctx.caller
     let base := (← get).locals.size
-    let vals ← (args.zip f.args).mapM fun (arg, param) => eval ctx arg (some (.scalar param.type))
-    for param in f.args, val in vals do declare {name := param.name, val}
-    let child := {functions := ctx.functions, chain := ctx.chain ++ [callee], base,
-                  caller, result := f.result, nested := true : Context}
+    bindArgs ctx f args
+    let child := {ctx with
+      chain := ctx.chain ++ [callee], base, loopTargets := none,
+      caller, result := f.result, nested := true}
     sequence child f.body none
     if (← get).active then throw s!"missing return in '{callee}'"
     if name.isSome then
@@ -289,7 +325,8 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
       enter zero
       sequence inner no (some join)
     if tail.isNone then enter join
-  | .loop cond body =>
+  | .loop cond body wires =>
+    let ctx ← loopScope ctx wires
     let header ← label
     let first ← if cond.isSome then label else pure header
     let done ← label
@@ -302,6 +339,42 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     sequence {ctx with loopTargets := some (plan.entry, plan.done), nested := true}
       body (some (loopEdge plan.entry plan.done .fallthrough))
     enter plan.done
+  | .staticFor binder domain body =>
+    if ctx.classical then throw "LLC 2: qfor static requires LLQ 2"
+    let count := domain.size
+    if count > (← get).budget then throw "qfor static exceeds the control expansion size budget"
+    -- The witness for an empty wire list exists only during validation.
+    let witness := (← get).qubits
+    let allowedWires := if domain matches .wires [] then
+        ctx.allowedWires.map (·.insert witness)
+      else ctx.allowedWires
+    let inner := {ctx with nested := true, loopTargets := none, allowedWires}
+    let base := (← get).locals.size
+    let wires ← match domain with
+      | .wires names => (·.toArray) <$> names.mapM (wire ctx)
+      | .range .. => pure #[]
+    -- An empty expansion still checks the body once using a witness. Keep
+    -- its validation cost, but discard all instructions, sites and effects.
+    let saved ← if count == 0 then do
+        let s ← get
+        set {s with blocks := #[], ops := #[], qubits := s.qubits + (if domain matches .wires _ then 1 else 0)}
+        pure (some s)
+      else pure none
+    for i in [:max 1 count] do
+      tick
+      match domain with
+      | .range start _ => declare {name := binder, val := .lit (.nat (start + i))}
+      | .wires _ => declare (.qubit binder (wires[i]?.getD witness))
+      sequence inner body none
+      -- Only carry updates to outer variables into the next copy.
+      modify fun s => {s with locals := s.locals.shrink base}
+    if let some s := saved then
+      if (← get).active then finish (.fail "empty qfor")
+      let checked ← get
+      let p : RuntimeProgram := {entry := 0, qubits := checked.qubits, blocks := checked.blocks}
+      let (flow, location) := p.quantumProjection RuntimeOp.signature
+      ofExcept (flow.checkWith location)
+      set {s with budget := checked.budget, parameterBudget := checked.parameterBudget}
   | .exitLoop | .next =>
     let some (again, done) := ctx.loopTargets | throw "break or continue outside a loop"
     jump (loopEdge again done (if stmt matches .next then .next else .exitLoop))
@@ -311,7 +384,7 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     if ctx.nested || (← get).current.id != 0 then
       throw "qubit allocation must be static in the entry block"
     let n := (← get).qubits
-    declare {name, val := ⟨.unit, []⟩, wire := some n}
+    declare (.qubit name n)
     modify fun s => {s with qubits := n + 1}
   | .quantum name names angles =>
     let qs ← names.mapM (wire ctx)
@@ -412,18 +485,28 @@ def liveness (p : RuntimeProgram) : Projection := Id.run do
     pending := incoming.getD n [] ++ pending
   return ⟨params, live⟩
 
-private def lowerOne (functions : List Fn) (entry : Entry) (publicResult : Bool) :
+private def lowerOne (classical : Bool) (functions : List Fn) (f : Fn) (selection : Option Entry) :
     Result Lowered := do
-  let f ← resolve functions entry.name entry.args.length
+  if let some entry := selection then
+    unless entry.args.length == f.args.length do throw s!"'{f.name}' expects {f.args.length} arguments"
   if f.result.width > 100000 then throw "output width exceeds 100000"
   let hasNat := f.result.types.contains .nat
-  if publicResult && hasNat then throw "a Nat result needs an explicit bit encoding"
+  if selection.isSome && hasNat then throw "a Nat result needs an explicit bit encoding"
   let mut inputs := #[]
   let mut locals := #[]
   let mut names : Std.HashSet String := {}
-  for p in f.args, arg in entry.args do
-    if names.contains p.name then throw s!"duplicate parameter '{p.name}'"
-    names := names.insert p.name
+  let actuals := (selection.map (·.args.toArray)).getD #[]
+  let mut qubits := 0
+  for formal in f.args, i in [:f.args.length] do
+    if names.contains formal.name then throw s!"duplicate parameter '{formal.name}'"
+    names := names.insert formal.name
+    let .scalar p := formal | do
+      if classical then throw "LLC 2: a Qubit parameter requires LLQ 2"
+      if selection.isSome then throw s!"'{f.name}' takes a Qubit and cannot be an entry point"
+      locals := locals.push (Local.qubit formal.name qubits)
+      qubits := qubits + 1
+      continue
+    let arg := actuals[i]?.getD (.port ⟨s!"arg{i}", p.type⟩)
     let val ← match arg with
       | .port param => do
         inputs := inputs.push param
@@ -432,8 +515,8 @@ private def lowerOne (functions : List Fn) (entry : Entry) (publicResult : Bool)
     unless val.shape == .scalar p.type do throw s!"expected {p.type} for '{p.name}'"
     locals := locals.push ({name := p.name, val} : Local)
   let site : Label := ⟨0, inputs.toList, locals⟩
-  let init := {ports := .ofList (site.params.map Param.name), current := site, locals : Builder}
-  let ctx := {functions, chain := [f.name], result := f.result : Context}
+  let init := {ports := .ofList (site.params.map Param.name), current := site, locals, qubits : Builder}
+  let ctx := {functions, classical, chain := [f.name], result := f.result, nested := qubits > 0 : Context}
   let (_, s) ← (sequence ctx f.body none).run init
   if s.active then throw s!"missing return in '{f.name}'"
   let width := if hasNat then 0 else f.result.width
@@ -447,8 +530,7 @@ private def lowerOne (functions : List Fn) (entry : Entry) (publicResult : Bool)
     callback, input value, or loop iteration is needed. -/
 def checkDefinition (classical : Bool) (functions : List Fn) (f : Fn)
     (selection : Option Entry := none) : Result Unit := do
-  let params := f.args.zipIdx.map fun (p, i) => Argument.port ⟨s!"arg{i}", p.type⟩
-  let r ← lowerOne functions (selection.getD ⟨f.name, params⟩) selection.isSome
+  let r ← lowerOne classical functions f selection
   if classical && !r.program.isClassical then throw s!"LLC 2: quantum operation in '{f.name}'"
 
 /-- Check all definitions, including unused helpers. Only calls reachable
@@ -460,7 +542,8 @@ def resolveEntry (classical : Bool) (functions : List Fn) (entry : Entry) : Resu
     names := names.insert f.name
     if f.name == entry.name then continue
     checkDefinition classical functions f
-  let r ← lowerOne functions entry true
+  let f ← resolve functions entry.name entry.args.length
+  let r ← lowerOne classical functions f (some entry)
   if classical && !r.program.isClassical then
     throw s!"LLC 2: quantum operation in '{entry.name}'"
   return r

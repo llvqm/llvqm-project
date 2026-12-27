@@ -57,6 +57,38 @@ end Demo
         with self.assertRaisesRegex(Error, "disagrees with the checked"):
             program.inspect(build=True)
 
+    def test_wire_helper_in_imported_object(self):
+        self.write("Wires.llq", """llq 2
+namespace Wires
+control def flip (q : Qubit) (enabled : Bool) : Unit := do
+  if enabled then gate .x q
+  return ()
+control def send (a b : Qubit) : Unit := do
+  flip b true
+  cx b a
+  return ()
+end Wires
+""")
+        self.write("Caller.llq", """llq 2
+import Wires
+control def go : Bool := do
+  let a ← qubit
+  let b ← qubit
+  qfor static _ in [:3] do
+    Wires.send b a
+  let x ← measure a
+  return x
+#run go
+""")
+        self.cli("-c", "Wires.llq", "Caller.llq")
+        self.hide("Wires.llq", "Caller.llq")
+        args = ["-v", "-S", "Caller.oq", "-I.", "-o", "-"]
+        fast = self.cli(*args)
+        self.assertIn("selected compiled entry", fast.stderr)
+        self.assertEqual(fast.stdout, self.cli(*args, "--entry", "go").stdout)
+        self.assertEqual(run(json.loads(fast.stdout), [.25])["bits"], [True])
+        self.cli(*args, "--entry", "Wires.flip true true", error="cannot be an entry")
+
     def test_custom_scalar_dictionary(self):
         self.write("Custom.llq", """llq 2
 open LLVQM.Control.Source

@@ -338,7 +338,7 @@ public control application such as `'parity (input Nat "n")'` to select it.
 The [frontend](../LLVQM/Control/Frontend.lean) uses Lean's parser for the
 file and elaborates static expressions and explicit callbacks in their
 original scope. The [lowerer](../LLVQM/Control/Lower.lean) turns structured
-control into a finite graph. It compiles a loop body once per call site,
+control into a finite graph. It compiles a runtime loop body once per call site,
 passes live values on edges and removes unused block parameters. A runtime
 branch always has two checked edges, even for a literal condition.
 
@@ -351,6 +351,8 @@ branch always has two checked edges, even for a literal condition.
 | Calls | `let y ← helper x`, `return helper x` or `let y ← host leanFn x` |
 | Exits | `return value`, `return ()` or `fail "diagnostic"` |
 | LLQ 2 only | `let q ← qubit`, `gate .h q`, `cx a b`, `applyGate .rz [q] ["pi/2"]`, `barrier [a, b]`, `reset q`, `let bit ← measure q` |
+| LLQ 2 static expansion | [Helper parameters of type `Qubit` and `qfor static`](#reuse-wires-and-expand-a-finite-loop) |
+| LLQ 2 runtime loops | [`qwhile condition using [a, b] do` and `qrepeat using [a]`](#restrict-the-wires-of-a-runtime-loop) |
 
 Define helpers before calling them. Calls inline with a size budget.
 Use loop edges for recurrence. Recursive control functions are rejected.
@@ -365,6 +367,84 @@ has a zero flag and zero payload. Helpers may return `Nat`. Encode it
 explicitly as bits before returning from the entry. For custom encodings
 write a helper or a host function that produces the needed bits.
 The controller has no implicit call to a Lean `Readout` instance.
+
+### Reuse wires and expand a finite loop
+
+In [qfor-v2.llq](../examples/qfor-v2.llq), two calls measure adjacent
+pairs using the same ancilla. The caller allocates all four wires.
+
+```lean
+control def parityOf (left right anc : Qubit) : Bool := do
+  reset anc
+  qfor static data in [left, right] do
+    cx data anc
+  let bit ← measure anc
+  return bit
+```
+
+Pass distinct, already allocated wires by name. Each call operates on
+the caller's wires. A helper can pass them on to another helper and
+return a classical result. A wire cannot be returned, passed to a Lean
+host callback or supplied as a runtime input. Select a wrapper that
+allocates the wires for `#run` or `--entry`. As for other frontend
+changes, rebuild older `.oq` files that import a different frontend.
+
+```sh
+bin/llvqm run examples/qfor-v2.llq --inputs '{"one":true}' --samples .25,.75,.25,.75
+```
+
+Expect `10`. Each reset and each measurement consumes one draw.
+
+Use `qfor static q in [a, b] do` for an ordered list of wire names.
+Use `qfor static i in [:3] do` for indices 0, 1, 2 or
+`qfor static i in [2:5] do` for 2, 3, 4. Use `_` for an unused binder.
+The bounds must be literal natural numbers in ascending or equal order.
+For a count supplied at runtime, use `while`.
+
+Each copy has fresh local bindings. Assignments to outer mutable
+variables persist. An empty range or list still checks the body and
+emits no operations. Nested expansions share the control expansion
+budget. Allocate qubits before the loop. Neither `break` nor `continue`
+can target a static expansion. Expansion adds no runtime back edge,
+so [device builds](ControlDevices.md) can accept a repeated sequence
+when its body satisfies the chosen device's restrictions.
+
+### Restrict the wires of a runtime loop
+
+In LLQ 2, `qwhile` tests a classical Boolean before each iteration.
+`qrepeat` enters the body immediately. The [retry example](../examples/qrepeat-v2.llq)
+uses a helper to reset and measure a coin. Only the outer loop can
+operate on the data wire.
+
+```lean
+qwhile k < rounds using [coin, data] do
+  qrepeat using [coin]
+    let success ← toss coin
+    if success then break
+  gate .x data
+  k := k + 1
+```
+
+List distinct, already allocated wires in `using`. An inner list may
+only select wires available in the enclosing scope. The compiler checks
+wire identities through helper arguments, static iteration and nested
+ordinary loops, even for a branch that will never run. `using []`
+allows no wire access. The restriction ends when the loop exits.
+
+Fallthrough and `continue` recheck the condition of `qwhile` or restart
+the body of `qrepeat`. Use `break` to leave the innermost loop.
+As with Lean's `repeat`, the body of `qrepeat` may start on the next
+line. An explicit `do` before the body is also accepted.
+The compiler emits the same runtime graph as for `while` and `repeat`.
+Existing loops retain their behavior and [device builds](ControlDevices.md)
+still require an acyclic graph.
+
+```sh
+bin/llvqm run examples/qrepeat-v2.llq --inputs '{"rounds":"1"}' --samples .25,.75,.25,.25,.25
+```
+
+Expect `1` after two attempts. Each attempt uses two draws and the
+final data measurement uses one.
 
 ### Reuse one compiled classical program
 
@@ -603,9 +683,9 @@ needed by the destination, in declaration order, including unchanged inputs.
 | Source edge | Destination and arguments |
 | --- | --- |
 | End of an `if` arm | Join with that arm's current values. A missing `else` passes the original values. An arm that returned supplies no edge. |
-| Entry to `while` | Header with initial values. Evaluate the condition here, including on the first visit. A false result goes to the exit. |
-| Entry to `repeat` | Body with initial values. Execute the body before any back edge. |
-| Body fallthrough or `continue` | Innermost loop's header for `while`, body entry for `repeat`, with current values. |
+| Entry to `while` or `qwhile` | Header with initial values. Evaluate the condition here, including on the first visit. A false result goes to the exit. |
+| Entry to `repeat` or `qrepeat` | Body with initial values. Execute the body before any back edge. |
+| Body fallthrough or `continue` | Pass current values to the innermost loop's condition if it has one, or back to its body otherwise. |
 | `break` | Innermost loop's exit with current values. No further condition or measurement runs. |
 | `return` or `fail` | End this invocation. When inlining a helper, route its returns to the caller's continuation. Failure ends the shot. |
 
