@@ -54,6 +54,12 @@ Use `bin/qnm libpair.aq`, `bin/qobjdump app` or `bin/qsize app` for
 offline inspection. `bin/qstrip -o copy/app app` leaves the original
 file and any debug companion intact.
 
+Add `--linker=rust` to the final link command to use the prebuilt
+`.lake/build/bin/llvqm-link`. The default is `--linker=python`.
+Both use the same host tools. There is no Cargo or rustup requirement
+on the installation host. For example, with the Lean toolchain installed
+run `bin/qlink --linker=rust examples/parity-v2.llcir -o parity`.
+
 At link time `-flto` enables logical optimization across coherent
 `--stage` inputs. `-fhost-lto` separately enables LLVM full LTO of the
 executable. Version 1 needs a matching LLD, such as `lld-18` with
@@ -131,7 +137,7 @@ for the coefficient models and the Python session API.
 ## Distribution
 
 Built for Linux x86_64 with Lean @LEAN@. The launcher
-`bin/llvqm` uses the ELF executables `llvqm` and `llvqm-checker` in
+`bin/llvqm` uses the ELF executables `llvqm`, `llvqm-checker` and `llvqm-link` in
 `.lake/build/bin`. The package includes compiled LLVQM modules, Python
 code, report assets, runtime C source, profiles and examples. Python, the
 Lean toolchain, LLVM, Clang and third-party Python adapters are external
@@ -142,6 +148,8 @@ from commit `@COMMIT@`. The source archive
 `llvqm-@VERSION@.tar.gz` has SHA-256
 `@SOURCE@`. Keep that archive for rebuilding.
 `BUNDLE.json` includes its hash and a SHA-256 for each payload file.
+The `rustLinker.files` inventory lists the whole Rust linker component
+for embedding at the same relative paths, including its notices.
 For a published download compare the archive against the separate
 [release record](https://github.com/llvqm/llvqm-project/tree/main/docs/releases)
 before unpacking. A development build can have a different hash from the

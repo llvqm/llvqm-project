@@ -15,8 +15,12 @@ from .core import Error, ROOT, VERSION, _ir_text
 _verbose = ContextVar("llvqm_verbose", default=False)
 
 
+def verbose():
+    return _verbose.get()
+
+
 def report(*args):
-    if _verbose.get():
+    if verbose():
         print(" " + shlex.join(map(str, args)), file=sys.stderr, flush=True)
 
 
@@ -24,7 +28,7 @@ def report(*args):
 def diagnostics(options, program, argv):
     token = _verbose.set(options.verbose or options.dry_run)
     try:
-        if _verbose.get():
+        if verbose():
             toolchain = (ROOT/"lean-toolchain").read_text().strip()
             mode = " (dry run)" if options.dry_run else ""
             print(f"{program} {VERSION}  {toolchain}{mode}", file=sys.stderr)
@@ -180,7 +184,7 @@ def _control_input(path):
 
 def preview(a, deps, *, objects=None):
     """Read headers and direct object indices. Never elaborate or open an archive."""
-    from . import machine, qlink
+    from . import machine, qlink, rust_link
     from .core import _module_path, _ordered_sources, object_inputs
     from .debug_info import sidecar
     from .objects import preview_owners
@@ -196,6 +200,7 @@ def preview(a, deps, *, objects=None):
             for path in deps.destinations(paths):
                 report("dependencies", path)
 
+    helper = rust_link.select(a.linker or "python", a.target)
     work = Path("<tmp>")
     stages = a.stage if a.emit_ir else []
     if objects is not None:
@@ -282,7 +287,9 @@ def preview(a, deps, *, objects=None):
                 report("xcrun", "clang", *a.target.clang_flags, "-I", a.target.sdk/"include")
                 report("qlink", "runtime", a.target.cpu,
                        "rebuild" if os.environ.get("LLVQM_MACOS_CACHE") == "0" else "check cache")
-            if a.host_lto:
+            if helper:
+                rust_link.preview_control(helper, a.target, units, bool(a.save_temps), a.host_lto)
+            elif a.host_lto:
                 host_lto.preview_control(work, a.target, units)
             else:
                 report("leanc" if not a.target.sdk else "clang", "-O2", "<selected units>",
@@ -296,11 +303,14 @@ def preview(a, deps, *, objects=None):
             tool = Path(os.getenv("LLVM_BIN", ""))
             count = 1 if a.emit_ir or a.lto else len(a.stage)+1
             target = a.target if not a.emit_ir else None
-            for args, source in qlink._host_commands(work, count, host, not a.emit_ir, lambda t: tool/t, target,
-                                                     host_lto=a.host_lto):
-                if source:
-                    report("generate", source)
-                report(*args)
+            if helper:
+                rust_link.preview_qir(helper, target, count, tool, bool(a.save_temps), a.host_lto)
+            else:
+                for args, source in qlink._host_commands(work, count, host, not a.emit_ir, lambda t: tool/t, target,
+                                                         host_lto=a.host_lto):
+                    if source:
+                        report("generate", source)
+                    report(*args)
             if target:
                 report("verify", "executable index", target.os, target.cpu)
         stdout_name = qlink.ir_path(Path(owner.name), stages[0], a.march) if str(a.output) == "-" else None

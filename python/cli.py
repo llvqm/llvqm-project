@@ -405,6 +405,8 @@ def driver_command(argv, *, link_only=False):
     p.add_argument("-arch", dest="cpu", choices=("arm64", "x86_64"),
                    help="host executable CPU (default: native, cross builds on macOS)")
     p.add_argument("--lean-sdk", type=Path, help="target Lean installation for a macOS version 2 executable")
+    p.add_argument("--linker", choices=("python", "rust"),
+                   help="host executable linker (default: python, experimental: rust)")
     p.add_argument("-mmacosx-version-min", dest="minimum", metavar="VERSION",
                    help="minimum macOS version for the host executable")
     p.add_argument("inputs", nargs="*", type=Path, metavar="INPUT",
@@ -461,6 +463,8 @@ def _request(a, p, link_only, argv):
     linking = not (a.check_abi or a.abi_profile or not link_only and
                    (a.compile_only or a.emit_ir or a.expand or a.syntax_only or a.depmode in ("-M", "-MM")))
     native_link = linking and not a.march
+    if a.linker and not native_link:
+        p.error("--linker requires a host executable link")
     if a.host_lto and not native_link:
         p.error("-fhost-lto requires a host executable link. Omit it for a device file or intermediate output.")
     if a.lto and not linking:
@@ -561,7 +565,7 @@ def _drive(a, p, link_only):
          root=a.root, bindings=a.bind, max_qubits=20 if a.max_qubits is None else a.max_qubits,
          allow_legacy=a.allow_legacy, dependencies=deps, level=a.level, temps=a.temps, warnings=a.warnings,
          debug=a.debug_info, arch=a.march, tune=a.mtune, target=a.target, options=a.optimization,
-         lto=a.lto, host_lto=a.host_lto, device_inputs=a.device_inputs, cost=a.cost)
+         lto=a.lto, host_lto=a.host_lto, linker=a.linker or "python", device_inputs=a.device_inputs, cost=a.cost)
     return 0
 
 
@@ -982,6 +986,7 @@ Circuit tools
   @FILE         Read UTF-8 arguments in place, including quotes and nested @FILE
   --passes LIST       Select an exact pipeline instead of a level or individual flags
   -arch CPU           Select arm64 or x86_64 on macOS, --lean-sdk DIR supplies a target Lean SDK
+  --linker=rust       Use the experimental native Rust linker (default: python)
   -L DIR -lNAME Resolve imports from DIR/libNAME.aq during compilation, scanning or linking
   qar           Add or replace .oq members (rcs) or list a library (t)
   qnm, qobjdump, qsize  Inspect symbols, contents and sizes offline

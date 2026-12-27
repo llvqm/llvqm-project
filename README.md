@@ -27,6 +27,10 @@ The first shot prints `11`. By default, `llvqm` runs
 local state-vector simulator and produces a native program for the build
 host. The program runs without LLVQM, Lean, Python or LLVM installed.
 
+New [developer archives](docs/RustLinker.md#build-a-developer-archive)
+include a prebuilt Rust linker for the developer host. Add `--linker=rust`
+to a link command to select it. The installed helper needs no Cargo.
+
 For version 2 the driver uses `leanc` and the static runtime built by
 `lake build`. A [standalone controller](docs/HostLink.md#link-a-version-2-program)
 can call Lean functions, loop and resume a shot with its quantum state intact.

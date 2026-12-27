@@ -379,7 +379,8 @@ These are consistency checks against trusted local inputs. They cannot authentic
 ## Check a Linux x86_64 bundle
 
 On x86_64 Ubuntu 24.04 install the [build dependencies](../README.md#compile-for-three-devices)
-and GNU binutils. From a clean checkout with a matching source archive, run
+and GNU binutils. Install the [pinned Rust toolchain and library notices](RustLinker.md#build-a-developer-archive)
+on the build host. From a clean checkout with a matching source archive, run
 
 ```sh
 archive="$PWD/dist/llvqm-0.1.3.tar.gz"
@@ -391,7 +392,7 @@ out="$(mktemp -d)"
 
 The [recipe](../ci/linux_bundle.py) compares the source with the checkout,
 extracts it into a fresh directory, runs Lake, generates four portable
-examples and collects the compiled modules, runtime, launcher, adapters,
+examples and collects the compiled modules, runtime, launcher, Rust linker, adapters,
 [notices](../ci/linux/NOTICE.md) and examples. The release archive contains
 `BUNDLE.json` with its source commit, source archive and inventory digests,
 recipe path and digest, and a SHA-256 for each payload file. The launcher

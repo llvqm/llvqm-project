@@ -1,8 +1,8 @@
-# LLVQM Linux x86_64 third-party notices
+# LLVQM developer archive third-party notices
 
-LLVQM uses Lean 4.36.0. The Linux executables include the Lean runtime,
-GMP, libuv, mimalloc, CaDiCaL and LLVM runtime libraries. The system
-provides glibc. See `lean/LICENSE` and `lean/LICENSES` in the bundle
+LLVQM uses Lean 4.36.0. The Lean executables include the Lean runtime,
+GMP, libuv, mimalloc, CaDiCaL and LLVM runtime libraries. Linux provides
+glibc. See `lean/LICENSE` and `lean/LICENSES` in the bundle
 for the notices supplied with the Lean toolchain.
 
 - [libuv 1.48.0](https://github.com/libuv/libuv/tree/v1.48.0) is pinned by
@@ -14,6 +14,17 @@ for the notices supplied with the Lean toolchain.
   [Lean's build configuration](https://github.com/leanprover/lean4/blob/v4.36.0/CMakeLists.txt).
   See [LICENSE](mimalloc/LICENSE). The distributed header credits
   Microsoft Research and Daan Leijen, copyright 2018–2026.
+
+## Rust linker
+
+The prebuilt `llvqm-link` uses the standard library described in
+[COPYRIGHT-library.html](rust/COPYRIGHT-library.html). See
+[crates.json](rust/crates.json) for each crate's version, license
+expression and full notices. The component includes
+[Cargo.lock](rust/Cargo.lock) and the [toolchain pin](rust/rust-toolchain.toml).
+To rebuild, use rustup with the pinned toolchain in `native/qlink` and
+run `cargo build --locked --release`. The bundle recipe uses a native
+target triple and verifies the resulting executable's library dependencies.
 
 ## Rebuild and relink
 

@@ -1,6 +1,12 @@
 name: Host matrix and GCC comparison
 on:
   workflow_dispatch:
+    inputs:
+      linker:
+        description: Host executable linker
+        type: choice
+        default: python
+        options: [python, rust]
   push:
     branches: [check-166-kl]
 permissions:
@@ -32,13 +38,32 @@ jobs:
           lean --version
           lake build
           lake build LLVQM:static
+      - name: Build and test the Rust linker
+        if: inputs.linker == 'rust'
+        working-directory: native/qlink
+        run: |
+          pin=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$pin" --profile minimal --component rust-docs
+          cargo test --locked
+          cargo build --locked
+      - name: Verify the relocated developer archive
+        if: inputs.linker == 'rust'
+        env:
+          BUNDLE_HOST: ${{ matrix.host }}
+        run: |
+          python ci/package.py
+          root=$(python -c 'from ci.package import ROOT; print(ROOT)')
+          python ci/linux_bundle.py "dist/$root.tar.gz" --platform "$BUNDLE_HOST" --commit "$GITHUB_SHA" --output dist/host
+          python ci/linux_bundle.py "dist/$root.tar.gz" --platform "$BUNDLE_HOST" --commit "$GITHUB_SHA" --check "dist/host/$root-$BUNDLE_HOST.tar.gz"
       - name: Compare clean intermediates and reuse the same objects
         shell: bash
+        env:
+          LINKER: ${{ inputs.linker || 'python' }}
         run: |
           if [ -n "${CROSS_SDK:-}" ]; then
-            python ci/check_hosts.py build --cross-sdk "$CROSS_SDK" --output transfers
+            python ci/check_hosts.py build --linker "$LINKER" --cross-sdk "$CROSS_SDK" --output transfers
           else
-            python ci/check_hosts.py build --output transfers
+            python ci/check_hosts.py build --linker "$LINKER" --output transfers
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
