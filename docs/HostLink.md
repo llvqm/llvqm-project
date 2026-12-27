@@ -38,9 +38,12 @@ can run forever.
 and `qlink Hit.oq Decide.oq -o hit` select the same program. Use `--entry`
 to specialize another definition. The linker verifies the object and its
 imports, then reconstructs the selection from typed descriptors and the
-checked arguments. The generated driver imports the defining modules.
-Their generated C and transitive imports supply the actual functions and
-initializers. A shared initializer runs once. A bare `.olean` can supply
+checked arguments. For [compiled selections](Objects.md#entry-selection-at-link-time)
+the linker can use the [host main](../LLVQM/Control/HostMain.lean) generated
+by Lake. Lean supplies each control definition's mangled symbol. The
+linker matches these against the defining modules' generated C and calls
+their initializers in import order. Each definition supplies its own
+callbacks. Shared dependencies initialize once. A bare `.olean` can supply
 type information, but a native dependency needs its generated C. Rebuild
 that module and its users with `llvqm -c` if the link reports missing code.
 
@@ -51,10 +54,17 @@ program's original angles and capacity are checked before optimization.
 `lake build` generates the [portable main](../LLVQM/Control/PortableMain.lean)
 once. The linker combines its C code with the UTF-8 data for this entry,
 its bindings and the qubit limit. A saved version 2 graph therefore needs
-no Lean source elaboration at link time. Selecting an entry from source or
-objects still runs the frontend. An SDK missing the generated C uses the
-original Lean driver. With `-save-temps`, `main.lean` is equivalent source
-for inspection and `unit0.c` is the portable unit actually compiled.
+no Lean source elaboration at link time. Where the target Lean SDK provides
+`libinitialize_minimal.a`, the linker uses its reduced initializer for
+this closed driver. This avoids retaining the full compiler in a portable
+executable. Programs that call Lean functions retain the full initializer.
+
+For either driver, `-v` prints `qlink embed` and the chosen C file.
+An SDK missing a generated main, an unfamiliar symbol layout or a host
+selection requiring general elaboration uses the original `lean --stdin`
+path. With `-save-temps`, `main.lean` is equivalent source for inspection.
+The `unit*.c` files are the actual compilation inputs, including the
+entry-specific configuration and retained executable index.
 
 The driver compiles up to four independent C or QIR inputs concurrently.
 The final link waits for their completion and uses the original input order.
@@ -109,6 +119,10 @@ compiler. Reuse requires matching preprocessed bytes, compiler identity,
 Lean toolchain, SDK path, target and flags, including the deployment target.
 The linker verifies the stored object's SHA-256 before copying it into a
 private build directory. It always assembles the selected archive anew.
+For a portable link, the linker can restrict the archive to the import
+closure recorded by Lake in `PortableMain.setup.json`. It keeps the
+original member order and cache slots. Missing or incompatible dependency
+information selects the complete runtime.
 
 Only this SDK runtime uses the object cache. The linker still checks
 `.oq` and `.aq` inputs and compiles the selected user units and driver.

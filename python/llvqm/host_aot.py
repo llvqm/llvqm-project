@@ -159,7 +159,29 @@ def compile_units(work, units, compiler, libraries, flags, env):
     invoke([*compiler, *objects, *tail], env=env)
 
 
-def native_tools(archive, minimum=None):
+MINIMAL_INIT = "libinitialize_minimal.a"
+
+
+def _portable_init(env, sysroot=None):
+    """Use Lean's reduced initializer only for our closed data-only driver.
+
+    The regular leanc link flags still provide the runtime and all transitive
+    dependencies. Older installations can link with the full initializer.
+    """
+    prefix = env.get("LEAN_SYSROOT") or sysroot
+    if not prefix:
+        try:
+            prefix = invoke(["lean", "--print-prefix"], env=env).strip()
+        except (Error, OSError):
+            return None
+    if prefix and Path(prefix).is_absolute():
+        path = Path(prefix)/"lib/lean"/MINIMAL_INIT
+        if path.is_file():
+            return path
+    return None
+
+
+def native_tools(archive, minimum=None, *, portable=False, sysroot=None):
     archive = Path(archive).resolve()
     if not archive.is_file():
         raise ToolUnavailable(f"missing LLVQM static library {archive}, run lake build LLVQM:static")
@@ -176,7 +198,10 @@ def native_tools(archive, minimum=None):
             env["MACOSX_DEPLOYMENT_TARGET"] = minimum
         env.setdefault("MACOSX_DEPLOYMENT_TARGET", ".".join(platform.mac_ver()[0].split(".")[:2]))
         flags.append("-Wl,-fatal_warnings")
-    return [leanc], [archive], flags, env
+    libraries = [archive]
+    if portable and (init := _portable_init(env, sysroot)):
+        libraries.append(init)
+    return [leanc], libraries, flags, env
 
 
 def link(directory, output, *, archive=ARCHIVE):

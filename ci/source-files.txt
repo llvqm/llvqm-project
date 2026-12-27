@@ -13,10 +13,12 @@ LLVQM/Control/Check.lean
 LLVQM/Control/Device.lean
 LLVQM/Control/Export.lean
 LLVQM/Control/Frontend.lean
+LLVQM/Control/HostMain.lean
 LLVQM/Control/IR.lean
 LLVQM/Control/Inspection.lean
 LLVQM/Control/Interpreter.lean
 LLVQM/Control/Lower.lean
+LLVQM/Control/ObjectEntry.lean
 LLVQM/Control/Plan.lean
 LLVQM/Control/PortableMain.lean
 LLVQM/Control/Session.lean
@@ -300,6 +302,7 @@ python/llvqm/debug_info.py
 python/llvqm/deps.py
 python/llvqm/diagnostics.py
 python/llvqm/driver.py
+python/llvqm/entries.py
 python/llvqm/env.py
 python/llvqm/executable.py
 python/llvqm/execution_profile.py

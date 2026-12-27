@@ -1,4 +1,5 @@
 import LLVQM.Control.Frontend
+import LLVQM.Control.ObjectEntry
 import LLVQM.Warnings
 import LLVQM.IR.Rules
 import LLVQM.Request
@@ -178,6 +179,7 @@ private partial def visit (opts : ObjectOptions) (stdlib : System.FilePath) (mod
     let row := Json.mkObj [
       ("module", toJson (moduleParts mod)), ("chain", toJson path), ("file", toJson file),
       ("kind", toJson (if isSDK then "sdk" else if isObject then "oq" else "olean")),
+      ("plain", toJson (isObject && Control.Source.ObjectEntry.plain info)),
       ("artifacts", toJson arts), ("imports", toJson (importNames info.imports)),
       ("manifest", toJson manifest), ("index", toJson index)]
     modify fun d => { d with objects := d.objects.insert mod arts, modules := d.modules.push row }
@@ -388,6 +390,10 @@ private def pythonCommand (root : System.FilePath) : IO String := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | ["--select-control"] =>
+      let request ← IO.ofExcept (Json.parse (← (← IO.getStdin).readToEnd) >>= fromJson?)
+      Control.Source.ObjectEntry.run request
+      return 0
     | ["--prepare-shot"] =>
       -- Validate bindings and capacity before publishing a standalone program.
       -- Preparing a plan does not start a shot or require runtime port values.

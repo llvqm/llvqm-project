@@ -10,7 +10,7 @@ from .abi import Session
 from .control import ControlSource
 from .debug_info import SourceMap, publish, saved_map, sidecar
 from .driver import report, snapshots
-from .core import (ROOT, Error, compile_link_objects, export, kernel, link_objects, load,
+from .core import (ROOT, Error, compile_link_objects, export, kernel, load,
                    object_inputs, optimize_level)
 
 
@@ -301,10 +301,11 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
         if sources:
             generated, _ = compile_link_objects(sources, modules, paths, root, Path(tmp), session=session)
             modules.extend(generated)
+        from .entries import selections
+        parts = selections(modules, stages, entry, paths, session, warnings)
         programs, maps = [], []
-        for stage in stages:
-            sites = {} if session.track else None
-            ir = link_objects(modules, stage, paths, session=session, locations=sites)
+        for _ in stages:
+            ir, sites = next(parts)
             if isinstance(ir, ControlSource):
                 details = ir.inspect(build=True)
                 sites = ir.locations(details) if session.track else None
@@ -312,8 +313,7 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
             programs.append(ir)
             if session.track:
                 maps.append(SourceMap.start(ir, sites))
-        locations = {} if session.track or warnings else None
-        program = link_objects(modules, entry, paths, session=session, locations=locations)
+        program, locations = next(parts)
         if isinstance(program, ControlSource):
             if warnings:
                 raise Error("circuit warnings require version 1")

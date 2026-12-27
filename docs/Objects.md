@@ -45,6 +45,30 @@ in the working directory.
   entry or opening a library. Defaults in source files remain conditional
   until the sources have been elaborated.
 
+## Entry selection at link time
+
+Run `qlink -v` to see which selection steps ran. `-###` describes the
+possible steps without running a selection. Neither optimization stores
+evaluation results between invocations.
+
+- For LLQ 1, `shared Lean import` means the explicitly named `Circuit`
+  stages and final entry use one Lean import. Each runs in order, with
+  its own IR, source locations and independent checker invocation. A
+  failed selection stops the sequence. General Lean expressions and
+  modules with initializers keep their individual imports.
+- For LLC 2 and LLQ 2, `selected compiled entry` means the driver read
+  the typed definitions from the verified, frozen objects. It recognizes
+  a compiled `#run` or a direct control name with literal `Nat`, `Bool`
+  and typed input arguments. The same rule applies to `--stage`. The
+  [reader](../LLVQM/Control/ObjectEntry.lean) accepts standard instance
+  dictionaries and lowers with the ordinary Lean control lowerer. The
+  driver still cross-checks the selected entry and host call graph.
+  Portable IR goes through `llvqm-checker`.
+- Computed arguments, custom instances, external `.olean` dependencies
+  and unfamiliar module extensions can require the full Lean frontend.
+  The driver uses that path for diagnostics if the shorter selection
+  cannot lower the program. Live host execution loads the actual functions.
+
 ## Choose a control program
 
 ```sh

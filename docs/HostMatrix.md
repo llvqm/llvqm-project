@@ -56,12 +56,13 @@ for the requested deployment target. A prebuilt archive targeting a newer
 OS cannot be linked unchanged into a program targeting an older one.
 
 Each output directory such as `transfers/macos-arm64-to-macos-x86_64`
-contains `build.json` and 13 compressed programs. The manifest records
+contains `build.json` and 14 compressed programs. The manifest records
 the source digest, SDK profile, compiler, target, linker, clean source
 directories, hashes of inputs and generated stages, link times, file sizes,
 byte differences and retained indices. The link time is wall time for one
-`qlink` invocation with `-v -g -save-temps`, including validation, any runtime
-rebuild and the final link. Times from CI are descriptive measurements.
+`qlink` invocation, including validation, any runtime rebuild and the final
+link. The 13 host links use `-v -g -save-temps`. The portable link uses
+`-v -O1 -fhost-lto`. Times from CI are descriptive measurements.
 
 For each macOS LTO setting, `first` disables the [SDK cache](HostLink.md#repeated-macos-sdk-links)
 to provide an independently rebuilt reference. `second` uses fresh application
@@ -163,6 +164,11 @@ python3 ci/check_hosts.py check records/*-to-*.json --output summary.json
   recognized metadata regions and leaves unexplained bytes unattributed.
   Final executable bytes can vary. A debug companion includes the digest
   of its own executable and is checked against that executable.
+- Each route also selects `retry (input Bool "want")` from the same
+  compiled archive. The build checks the choice of driver and SDK
+  initializer. The target runs this portable program in isolation with
+  two measurement draws, then repeats it with ten one-step resumptions.
+  The five final traces must agree.
 
 [The four GCC tasks](GCC.md) use a separate workload. [Issue 213](https://github.com/llvqm/llvqm-project/issues/213)
 tracks signing and notarization. [Issue 209](https://github.com/llvqm/llvqm-project/issues/209)

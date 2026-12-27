@@ -1,5 +1,6 @@
 """Checks for the reproducible build and transfer protocol."""
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,32 @@ import host_trials as builder
 
 
 class Protocol(unittest.TestCase):
+    def test_portable_sdk_members_and_optional_initializer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup = root/"ir/LLVQM/Control/PortableMain.setup.json"
+            setup.parent.mkdir(parents=True)
+            runtime = root/"lib/lean"/macos.host_aot.MINIMAL_INIT
+            runtime.parent.mkdir(parents=True)
+            src = {1: root/"ir/LLVQM/Gate.c", 2: root/"ir/LLVQM/Warnings.c",
+                   5: root/"ir/LLVQM/Control/Standalone.c"}
+            imports = {"LLVQM.Control.Standalone": [["/old/location"]], "LLVQM.Gate": []}
+            with patch.object(macos.host_aot, "BUILD", root):
+                self.assertEqual(macos._portable_sources(src), src)
+                setup.write_text(json.dumps(dict(name="LLVQM.Control.PortableMain", importArts=imports)))
+                self.assertEqual(list(macos._portable_sources(src)), [1, 5])
+                imports["LLVQM.Missing"] = []
+                setup.write_text(json.dumps(dict(name="LLVQM.Control.PortableMain", importArts=imports)))
+                self.assertEqual(macos._portable_sources(src), src)
+                setup.write_text("not JSON")
+                self.assertEqual(macos._portable_sources(src), src)
+            env = dict(LEAN_SYSROOT=str(root))
+            self.assertIsNone(macos.host_aot._portable_init(env))
+            runtime.touch()
+            self.assertEqual(macos.host_aot._portable_init(env), runtime)
+            with patch("llvqm.host_aot.invoke", side_effect=Error("no compiler")):
+                self.assertIsNone(macos.host_aot._portable_init({}))
+
     def test_sdk_cache_tracks_preprocessed_inputs_and_toolchain(self):
         # Exercise the same protocol on machines without Apple's tools.
         with tempfile.TemporaryDirectory() as tmp:
@@ -157,3 +184,9 @@ class Native(unittest.TestCase):
             calls[0]["out"],calls[1]["out"] = calls[1]["out"],calls[0]["out"]
             with self.assertRaisesRegex(ValueError,"invocation order"):
                 hosts.validate_trace(result,image["index"],*hosts.CASES[0])
+            retry = base/"portable/app"
+            retry.parent.mkdir()
+            row = builder.portable_link(base/"common",retry,target,sdk)
+            self.assertEqual(row["minimal"],(sdk/"lib/lean"/macos.host_aot.MINIMAL_INIT).is_file())
+            result, = hosts.exercise(retry,row["executable"]["index"],[])
+            self.assertEqual(result["resumes"], 10)

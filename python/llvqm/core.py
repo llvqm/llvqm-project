@@ -327,11 +327,11 @@ def compile_link_objects(sources, inputs, paths, root, work, *, session,
     return modules, circuits
 
 
-def link_objects(inputs, entry, paths=(), *, session=None, locations=None, family=None):
+def link_objects(inputs, entry, paths=(), *, session=None, locations=None, family=None, together=()):
     """Bring the selected modules into one Lean environment before specialization."""
     return _compile_lean("llq 1\n", entry, inputs[0][1], paths,
                          inputs=inputs, session=session, locations=locations,
-                         select_objects=True, family=family)
+                         select_objects=True, family=family, together=together)
 
 
 def check_abi(objects, paths=(), root=None, *, inventory=False):
@@ -443,7 +443,7 @@ def scan_dependencies(sources, paths=(), root=None):
 
 def _compile_lean(source, entry, filename, paths, *, locations=None, output=None, inputs=(),
                   available=(), select_objects=False, session=None, inspect_only=False,
-                  inventory=False, module=None, classical=False, family=None, original=None, root=None):
+                  inventory=False, module=None, classical=False, family=None, original=None, root=None, together=()):
     from .abi import Session
     from .diagnostics import LocatedError
     from .driver import report
@@ -517,6 +517,10 @@ def _compile_lean(source, entry, filename, paths, *, locations=None, output=None
             setup = Path(d) / "setup.json"
             setup.write_text(json.dumps(plan["setup"]), encoding="utf-8")
             cmd = ["lean", "--stdin", f"--setup={setup}"]
+            if select_objects and together and selection.dialect == "llq1":
+                from .entries import NamedEntries, eligible
+                if eligible(together, graph, abi):
+                    return NamedEntries(original, together, target).run(cmd, env, session)
             if output:
                 env["LLVQM_EMIT_OBJECT"] = original.mode
                 env["LLVQM_DEBUG_SOURCE"] = source_id(graph["module"])

@@ -41,6 +41,8 @@ class Distribution(unittest.TestCase):
             self.assertIn(".lake/build/lib/lean/LLVQM/Control/Device" + suffix, modules)
         self.assertIn(linux.CONTROL_ARCHIVE, modules)
         self.assertIn(linux.PORTABLE_DRIVER, modules)
+        self.assertIn(linux.HOST_DRIVER, modules)
+        self.assertNotIn(linux.HOST_DRIVER, linux.payload_paths(sources - {"LLVQM/Control/HostMain.lean"})[1])
         self.assertNotIn(linux.PORTABLE_DRIVER, linux.payload_paths(sources - {"LLVQM/Control/PortableMain.lean"})[1])
         self.assertNotIn(linux.CONTROL_ARCHIVE, linux.payload_paths(sources - {"python/llvqm/standalone.py"})[1])
 

@@ -46,7 +46,11 @@ class Native(Project):
         self.assertIn("leanc", preview)
         self.assertNotIn("llvm-link", preview)
         self.assertFalse((self.root/"archived.temps").exists())
-        self.cli(*cmd, tool=LINK)
+        log = self.cli("-v", *cmd, tool=LINK).stderr
+        self.assertIn("selected compiled entry", log)
+        self.assertIn("HostMain.c", log)
+        self.assertNotIn("lean --stdin", log)
+        self.assertNotIn(host_aot.MINIMAL_INIT, log)
         index = json.loads((self.root/"archived.temps/index.json").read_bytes())
         self.assertEqual(index["staticInstructions"], 7)
         self.assertEqual(index["entry"], "firstHit")
@@ -103,7 +107,9 @@ end Answers
         for name in sources:
             (self.root/name).unlink()
         inputs = ["Answers.oq", "Same.oq", "Other.oq", "Shared.oq"]
-        self.cli(*inputs, "--entry", 'Answers.compare (input Nat "n")', "-o", "both", tool=LINK)
+        log = self.cli("-v", *inputs, "--entry", 'Answers.compare (input Nat "n")', "-o", "both", tool=LINK).stderr
+        self.assertNotIn("selected compiled entry", log)
+        self.assertIn("lean --stdin", log)
         index = executable.read_index(self.root/"both")
         self.assertEqual(index["staticInstructions"], 3)
         self.assertEqual([h["name"] for h in index["hosts"]], ["Same.classify", "Other.classify"])
@@ -151,6 +157,9 @@ end Answers
             log = self.cli(option, *cmd, tool=LINK).stderr
             self.assertIn("qlink embed", log)
             self.assertNotIn("lean --stdin", log)
+            if (Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) /
+                    "lib/lean" / host_aot.MINIMAL_INIT).is_file():
+                self.assertIn(host_aot.MINIMAL_INIT, log)
             if option == "-###":
                 self.assertFalse((self.root/"app").exists())
         self.assertIn(b"llvqm_control_data", (self.root/"app.temps/unit0.c").read_bytes())
@@ -205,6 +214,40 @@ end Helper
         for value, bit in [(n, "1"), (3, "0")]:
             p = self.isolated("app", "--inputs", json.dumps({"n": str(value)}))
             self.assertEqual((p.stdout, p.stderr), (bit+"\n", ""))
+
+    def test_compiled_host_driver_matches_plain_lean(self):
+        n = 2**120 + 5
+        (self.root/"Helper.llc").write_text("""llc 2
+namespace Demo
+private def equal (x y : Nat) := x == y
+control def «一致» (x y : Nat) : Bool := do
+  let b ← host equal x y
+  return b
+end Demo
+""")
+        (self.root/"Client.llc").write_text(f"""llc 2
+import Helper
+control def compare (a b : Nat) (invert : Bool) : Bool := do
+  let eq ← Demo.«一致» a b
+  return eq ^^ invert
+#run compare (input Nat "n") {n} true
+""")
+        sources = ["Helper.llc", "Client.llc"]
+        self.cli("-c", *sources)
+        for name in sources:
+            (self.root/name).unlink()
+        inputs = [self.root/"Client.oq", self.root/"Helper.oq"]
+        log = self.cli("-v", *inputs, "-o", "fast", tool=LINK).stderr
+        self.assertIn("HostMain.c", log)
+        self.assertNotIn("lean --stdin", log)
+        with patch.object(standalone, "HOST", self.root/"absent"):
+            qlink.link(inputs, self.root/"reference")
+        self.assertEqual(executable.read_index(self.root/"fast"), executable.read_index(self.root/"reference"))
+        for x in (n, n+1):
+            args = ["--inputs", json.dumps({"n": str(x)}), "--session", "--trace-limit", "20"]
+            data = [self.isolated(name, *args, stdin="1\n100\n").stdout for name in ("fast", "reference")]
+            self.assertEqual(data[0], data[1])
+            self.assertEqual(json.loads(data[0].splitlines()[-1])["bits"], [x != n])
 
     def test_missing_target_code_is_atomic(self):
         src = self.root/"Decide.lean"

@@ -2,9 +2,10 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 import zipfile
 
-from llvqm import ControlSession, run
+from llvqm import ControlSession, Error, run
 from llvqm.archive import library_paths
 from llvqm.core import ROOT, read_program
 from llvqm.objects import Object, digest
@@ -20,6 +21,56 @@ class Objects(Project):
     def hide(self, *names):
         for name in names:
             (self.root/name).unlink()
+
+    def test_closed_control_entry_and_real_lean_fallback(self):
+        n = 2**100 + 1
+        self.write("Values.llc", f"""llc 2
+namespace Demo
+def limit := {n}
+control def collect (x : Nat) (b : Bool) : Unit × Vector Bool 3 × Option Bool := do
+  let bits := #v[b, x == {n}, b]
+  if b then return ((), bits, some false)
+  return ((), bits, none)
+#run collect {n} (input Bool "判定")
+end Demo
+""")
+        self.cli("-c", "Values.llc")
+        self.hide("Values.llc")
+        args = ["-v", "-S", "Values.oq", "-o", "-"]
+        direct = self.cli(*args)
+        self.assertIn("selected compiled entry", direct.stderr)
+        self.assertIn("--llcir2", direct.stderr)
+        for value, fast in [(str(n), True), ("Demo.limit", False), (f"({n-1} + 1)", False)]:
+            p = self.cli(*args, "--entry", f'Demo.collect {value} (input Bool "判定")')
+            self.assertEqual("selected compiled entry" in p.stderr, fast)
+            self.assertEqual(p.stdout, direct.stdout)
+        error = self.cli(*args, "--entry", "Demo.collect true false", error="expected Nat")
+        self.assertIn("--entry", error.stderr)
+        self.assertNotIn("selected compiled entry", error.stderr)
+        program = read_program(self.root/"Values.oq")
+        self.hide("Values.oq")
+        fast = program.inspect(build=True)
+        with patch.object(program, "_object_entry", return_value=None):
+            self.assertEqual(program.inspect(build=True), fast)
+        # A valid selection must still agree with the authenticated index.
+        program.target = "Demo.unrelated"
+        with self.assertRaisesRegex(Error, "disagrees with the checked"):
+            program.inspect(build=True)
+
+    def test_custom_scalar_dictionary(self):
+        self.write("Custom.llq", """llq 2
+open LLVQM.Control.Source
+local instance : Scalar Bool := { instScalarBool with wrap := fun b => instScalarBool.wrap (!b) }
+control def choose (x : Bool) : Bool := do
+  return x
+#run choose true
+""")
+        self.cli("-c", "Custom.llq")
+        self.hide("Custom.llq")
+        p = self.cli("-v", "-S", "Custom.oq", "-o", "-")
+        self.assertNotIn("selected compiled entry", p.stderr)
+        self.assertEqual(self.cli("run", "Custom.oq").stdout, "0\n")
+        self.assertEqual(json.loads(p.stdout), read_program(self.root/"Custom.oq").compile())
 
     def test_saved_scopes_and_explicit_inputs(self):
         self.write("Defs.llq", """llq 1

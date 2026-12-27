@@ -8,10 +8,10 @@ name = "LLVQM"
 roots = ["LLVQM", "LLVQM.Control.Frontend", "LLVQM.Control.Standalone"]
 defaultFacets = ["leanArts", "static"]
 
-# Keep the generated main and its external data hook out of libllvqm_LLVQM.
+# Keep the generated mains and their external hooks out of libllvqm_LLVQM.
 [[lean_lib]]
 name = "LLVQMPortable"
-roots = ["LLVQM.Control.PortableMain"]
+roots = ["LLVQM.Control.PortableMain", "LLVQM.Control.HostMain"]
 defaultFacets = ["leanArts"]
 
 [[lean_exe]]

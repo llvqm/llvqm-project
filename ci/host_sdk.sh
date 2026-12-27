@@ -28,7 +28,7 @@ unpack_lean() {
         echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
     else
         zstd -dc "$file" | tar xf - -C "$RUNNER_TEMP" "$name/include" \
-            "$name"/lib/lean/lib{leancpp,Init,Std,Lean,leanrt,cadical,Lake,LeanExport}.a \
+            "$name"/lib/lean/lib{initialize_minimal,leancpp,Init,Std,Lean,leanrt,cadical,Lake,LeanExport}.a \
             "$name"/lib/lib{gmp,uv,ssl,crypto}.a
         echo "CROSS_SDK=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
     fi

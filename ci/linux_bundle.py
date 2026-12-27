@@ -24,6 +24,7 @@ KERNEL = ".lake/build/bin/llvqm"
 CHECKER = ".lake/build/bin/llvqm-checker"
 CONTROL_ARCHIVE = ".lake/build/lib/libllvqm_LLVQM.a"
 PORTABLE_DRIVER = ".lake/build/ir/LLVQM/Control/PortableMain.c"
+HOST_DRIVER = ".lake/build/ir/LLVQM/Control/HostMain.c"
 EXECUTABLES = {KERNEL, CHECKER} | {p for p in package.EXECUTABLES if p.startswith("bin/")}
 EXAMPLES = ("bell", "order", "adaptive", "choose")
 NOTICES = ("NOTICE.md", "libuv/LICENSE", "libuv/LICENSE-extra", "libuv/tree-license.txt",
@@ -71,6 +72,8 @@ def payload_paths(sources):
         modules.add(CONTROL_ARCHIVE)
     if "LLVQM/Control/PortableMain.lean" in sources:
         modules.add(PORTABLE_DRIVER)
+    if "LLVQM/Control/HostMain.lean" in sources:
+        modules.add(HOST_DRIVER)
     require(all(package.allowed(p) for p in copied) and "bin/llvqm" in copied and modules,
             "invalid source inventory for Linux")
     return copied, modules

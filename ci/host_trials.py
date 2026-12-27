@@ -16,6 +16,7 @@ from time import perf_counter
 import host_image
 from check_hosts import (FLAGS, LINUX, MAC, MINIMUM, ROOT, digest, identity, inspect_app, machine, read,
                          require, sha, write)
+from llvqm.host_aot import MINIMAL_INIT
 from llvqm.objects import Object
 
 FIXTURE = ROOT/"examples/qlink/matrix"
@@ -134,7 +135,7 @@ def tools_and_runtime(target, sdk):
                      linker=command(ROOT,"xcrun","ld","-version_details"),
                      sdk=command(ROOT,"xcrun","--sdk","macosx","--show-sdk-version"))
         from llvqm.macos import libraries
-        libs = libraries(sdk, target.split("-")[1])
+        libs = libraries(sdk, target.split("-")[1], portable=True)
     else:
         tools.update(compiler=command(ROOT,"leanc","--version"), linker=command(ROOT,sdk/"bin/ld.lld","--version"))
         libs = sorted((sdk/"lib/lean").glob("*.a"))
@@ -190,6 +191,8 @@ def link(work, output, inputs, target, sdk, flags, variant):
     trace = cli(work, "qlink", "-v", *options, *args, "--stage", "preparePair", "-o", app,
                 diagnostics=True, overrides=overrides)
     seconds = perf_counter()-started
+    require(trace.count("selected compiled entry")==2 and "HostMain.c" in trace
+            and "lean --stdin" not in trace and MINIMAL_INIT not in trace, "unexpected host link path")
     runtime = None
     if target in MAC:
         cpu = target.split("-")[1]
@@ -217,6 +220,21 @@ def same(before, after, label):
 def pack(out, key, app):
     with app.open("rb") as source, gzip.open(out/(key+".gz"), "xb", compresslevel=1) as dest:
         shutil.copyfileobj(source,dest)
+
+
+def portable_link(work, app, target, sdk):
+    """Use the same archive, selecting only the feedback loop without hosts."""
+    options = ["-v", "-O1", "-fhost-lto", *ARCHIVE, "--entry", ENTRY, "-o", app]
+    if target in MAC:
+        options.extend(["-arch",target.split("-")[1],"-mmacosx-version-min="+MINIMUM,"--lean-sdk",sdk])
+    start = perf_counter()
+    trace = cli(work, "qlink", *options, diagnostics=True)
+    elapsed = perf_counter()-start
+    minimal = (sdk/"lib/lean"/MINIMAL_INIT).is_file()
+    require("selected compiled entry" in trace and "PortableMain.c" in trace and "lean --stdin" not in trace
+            and (MINIMAL_INIT in trace)==minimal, "unexpected portable link path")
+    return dict(executable=inspect_app(app, target, "L0H1", portable=True),
+                linkSeconds=round(elapsed,6), minimal=minimal)
 
 
 def route(package, scratch, common, target, sdk, info):
@@ -254,7 +272,11 @@ def route(package, scratch, common, target, sdk, info):
                 pack(package,key,app)
                 print(f"{developer} → {target} {key} {row['linkSeconds']:.2f}s "
                       f"{row['executable']['bytes']} bytes",flush=True)
-    write(package/"build.json", dict(info, target=target, tools=tools, runtime=runtime,
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        app = Path(tmp).resolve()/"app"
+        portable = portable_link(scratch/"common", app, target, sdk)
+        pack(package, "portable", app)
+    write(package/"build.json", dict(info, target=target, tools=tools, runtime=runtime, portable=portable,
                                     programs=programs, comparisons=comparisons))
 
 

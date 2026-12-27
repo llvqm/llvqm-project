@@ -67,6 +67,14 @@ class ControlSource:
     def _check_selection(self, info):
         pass
 
+    def _finish(self, info):
+        if not info["hosts"]:
+            text = _compact(info["ir"])
+            info["ir"] = _check_text(text, "--llcir2" if self.classical else "--llqir2")
+            if self._transform:
+                info["ir"] = self._transform(info, info["ir"])
+        return info, None
+
     def start(self, driver, *, execute=False, build=False):
         driver.write_text(self.body, encoding="utf-8")
         env = self.env.copy()
@@ -92,12 +100,7 @@ class ControlSource:
             rest = child.communicate()[0]
             if child.returncode:
                 raise Error(rest.replace(str(driver), str(self.filename)) or "control frontend failed")
-            if not info["hosts"]:
-                text = _compact(info["ir"])
-                info["ir"] = _check_text(text, "--llcir2" if self.classical else "--llqir2")
-                if self._transform:
-                    info["ir"] = self._transform(info, info["ir"])
-            return info, None
+            return self._finish(info)
         except BaseException:
             if child.poll() is None:
                 child.kill()
@@ -161,8 +164,13 @@ class LinkedControl(ControlSource):
         self.diagnostic = Source(Path(self.filename), "", selection.dialect, plan["graph"]["header"],
                                  entry=expression, entry_prefix=f'#llvqm_control_entry "{selection.dialect[:3]}" ')
         self.target = None
+        self._symbol = None
+        self._expression = expression
+        self.sysroot = plan["graph"]["sysroot"]
+        self.native_symbols = {}
         if selection.entry:
             self.target = selection.entry["target"]
+            self._symbol = selection.entry["symbol"]
             self.diagnostic.selected = dict(file=self.filename, **selection.entry["range"])
             self.body = self.diagnostic.body + f'\ndef main : IO Unit := _root_.{selection.entry["symbol"]} ()\n'
         else:
@@ -189,6 +197,42 @@ class LinkedControl(ControlSource):
                 self._controls[name] = dict(control, module=key)
                 self.files[name] = session.sources.get(key, session.debug_files.get(source_id(key), index["source"]))
                 self.lines[name] = session.source_lines.get(source_id(key), [])
+
+    def _object_entry(self, directory):
+        """Try a compiled #run or a simple application without evaluating user terms."""
+        from .driver import report
+        from .entries import plain_objects
+        objects = plain_objects(self.modules.values(), control=True)
+        if not objects:
+            return None
+        # The archive may have gone away. Reuse the exact bytes frozen by
+        # preflight, even when a path has since been replaced.
+        files = []
+        for i, row in enumerate(objects):
+            file = directory / f"entry{i}.oq"
+            file.write_bytes(self._artifacts[row["artifacts"][0][0]])
+            files.append(str(file))
+        request = dict(symbol=self._symbol, expression=self._expression, classical=self.classical, files=files)
+        reply = invoke([DRIVER, "--select-control"], _compact(request), dict(self.env, LLVQM_CONTROL_BUILD="1"))
+        if reply.strip() == "fallback":
+            report("qlink", "using Lean frontend for", self._symbol or self._expression)
+            return None
+        line, _, symbols = reply.partition("\n")
+        if not line.startswith(_MARKER):
+            raise Error("invalid compiled control selection reply")
+        info = json.loads(line[len(_MARKER):])
+        if info["hosts"]:
+            self.native_symbols = dict(json.loads(symbols))
+        report("qlink", "selected compiled entry", self._symbol or info["entry"])
+        return info
+
+    def start(self, driver, *, execute=False, build=False):
+        if build and not execute:
+            info = self._object_entry(driver.parent)
+            if info is not None:
+                self._check_selection(info)
+                return self._finish(info)
+        return super().start(driver, execute=execute, build=build)
 
     def _options(self, directory, *, native=None):
         setup = deepcopy(self._setup)

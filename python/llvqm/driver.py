@@ -228,18 +228,23 @@ def preview(a, deps, *, objects=None):
         if objects:
             return
 
+    control = any(map(_control_input, a.inputs))
     conditional = a.emit_ir and len(sources) == len(a.inputs) > 1 and a.entry is None
     if not conditional and a.inputs[0].suffix not in qlink.SAVED:
+        if not control and not a.emit_ir and a.stage and a.entry:
+            report("qlink", "shared Lean import if eligible", *a.stage, a.entry)
         for entry in ([] if a.emit_ir else a.stage) + [a.entry]:
             report("specialize", entry or "<default entry>")
-            report("lean", "--stdin", f"--setup={work}/setup.json")
+            if control:
+                report("llvqm", "--select-control", "or", "lean", "--run", work/"Control.lean")
+            else:
+                report("lean", "--stdin", f"--setup={work}/setup.json")
     if not a.emit_ir:
         owners = [a.output or machine.default_output(a.march)]
     elif a.inputs[0].suffix not in qlink.SAVED:
         owners = preview_owners(a.inputs, a.entry)
     else:
         owners = a.inputs
-    control = any(map(_control_input, a.inputs))
     policy = a.optimization.label(a.level)
     for owner in owners:
         if conditional or len(owners) > 1:
@@ -263,15 +268,16 @@ def preview(a, deps, *, objects=None):
             machine.report_selection(a.march, a.mtune, a.level, policy, a.device_inputs, a.cost)
             report("verify", machine.CODECS[a.march].device, "readback", "isa")
         if control and not stages and not a.march:
-            from . import host_lto, standalone
+            from . import host_aot, host_lto, standalone
             units = host_lto.preview_units(a.inputs, a.entry)
-            template = standalone.PORTABLE.is_file()
-            if template and units == []:
+            if standalone.PORTABLE.is_file() and units in ([], None):
                 report("qlink", "embed", standalone.PORTABLE)
-            elif template and units is None:
-                report("qlink", "embed", standalone.PORTABLE, "or", "lean", "--stdin", "for host calls")
-            else:
+            if units != [] and standalone.HOST.is_file():
+                report("qlink", "embed", standalone.HOST, "if selected host symbols match")
+            if units != [] or not standalone.PORTABLE.is_file():
                 report("lean", "--stdin", "-DElab.async=false", "-c", work/"main.c")
+            if not units:
+                report("qlink", "portable initializer if available", host_aot.MINIMAL_INIT)
             if a.target.sdk:
                 report("xcrun", "clang", *a.target.clang_flags, "-I", a.target.sdk/"include")
                 report("qlink", "runtime", a.target.cpu,

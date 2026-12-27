@@ -13,7 +13,7 @@ from .core import Error, ToolUnavailable, invoke, invoke_parallel
 from .driver import report
 
 
-def libraries(sdk, arch):
+def libraries(sdk, arch, *, portable=False):
     """Use the target's copies of the static libraries selected by Lean 4.36."""
     version = sdk/"include/lean/version.h"
     if not version.is_file():
@@ -26,6 +26,11 @@ def libraries(sdk, arch):
         raise Error(f"{version}: expected macOS SDK for {arch}")
     names = ("leancpp", "Init", "Std", "Lean", "leanrt", "cadical", "Lake", "LeanExport")
     files = [sdk/"lib/lean"/f"lib{name}.a" for name in names]
+    # Satisfy lean_initialize before libleancpp can pull in the compiler.
+    # This archive is optional, and must match the requested CPU as well.
+    minimal = sdk/"lib/lean"/host_aot.MINIMAL_INIT
+    if portable and minimal.is_file():
+        files.insert(0, minimal)
     files.extend(sdk/"lib"/f"lib{name}.a" for name in ("gmp", "uv", "ssl", "crypto"))
     for path in files:
         if not path.is_file():
@@ -77,7 +82,28 @@ def _publish(slot, key, obj):
         pass  # A read-only SDK still supports linking.
 
 
-def target_archive(compiler, work, arch):
+def _portable_sources(sources):
+    """Select Lake's transitive imports of the closed data driver.
+
+    Only select members of the archive we already have. The paths inside
+    a setup file may still point to the SDK's original build directory.
+    """
+    root = host_aot.BUILD/"ir"
+    try:
+        setup = json.loads((root/"LLVQM/Control/PortableMain.setup.json").read_bytes())
+        imports = setup["importArts"]
+        if (setup["name"] != "LLVQM.Control.PortableMain" or not isinstance(imports, dict)
+                or "LLVQM.Control.Standalone" not in imports):
+            return sources
+        required = {root/("/".join(name.split(".")) + ".c") for name in imports}
+    except (OSError, ValueError, TypeError, KeyError):
+        return sources
+    if not required.issubset(sources.values()):
+        return sources
+    return {i: src for i, src in sources.items() if src in required}
+
+
+def target_archive(compiler, work, arch, *, portable=False):
     # Lake records the actual library members. Scanning all cached C files
     # would pick up obsolete units, other backends or the compiler's own main.
     response = Path(str(host_aot.ARCHIVE) + ".rsp")
@@ -95,14 +121,17 @@ def target_archive(compiler, work, arch):
         except (OSError, Error):
             pass  # No reliable identity. Compile every member as usual.
 
-    sources = [host_aot.ROOT / name.removesuffix(".o.export") for name in members]
-    objects = [work/f"sdk{i}.o" for i in range(len(sources))]
+    sources = {i: host_aot.ROOT / name.removesuffix(".o.export") for i, name in enumerate(members)}
+    if portable:
+        sources = _portable_sources(sources)
+    # Preserve member order and cache slots across portable and host links.
+    objects = [work/f"sdk{i}.o" for i in sources]
     pending = []
     if fingerprint is not None:
         # Ask the same compiler to resolve all nested headers and macros.
         # On a miss compile this snapshot, not a second read of the inputs.
         invoke_parallel(([*cc, "-E", src, "-o", obj.with_suffix(".i")], "")
-                        for src, obj in zip(sources, objects))
+                        for src, obj in zip(sources.values(), objects))
         for obj in objects:
             snapshot = obj.with_suffix(".i")
             h = hashlib.sha256(fingerprint)
@@ -110,7 +139,7 @@ def target_archive(compiler, work, arch):
             if not _restore(cache/(obj.name+".cache"), h.digest(), obj):
                 pending.append((snapshot, obj, h.digest()))
     else:
-        pending = [(src, obj, None) for src, obj in zip(sources, objects)]
+        pending = [(src, obj, None) for src, obj in zip(sources.values(), objects)]
     # Lake lists the large Lower and Frontend modules near the end. Start
     # expensive compilations early, retaining Lake's original archive order.
     pending.sort(key=lambda item: item[0].stat().st_size, reverse=True)
@@ -132,14 +161,14 @@ def commands(sdk, arch, minimum):
     return compiler, flags
 
 
-def tools(work, sdk, arch, minimum):
+def tools(work, sdk, arch, minimum, *, portable=False):
     for name in ("xcrun", "lipo"):
         if not shutil.which(name):
             raise ToolUnavailable(f"missing {name} on PATH for macOS {arch}. "
                                   "Install the Xcode command line tools or check PATH.")
-    libs = libraries(sdk, arch)
+    libs = libraries(sdk, arch, portable=portable)
     compiler, flags = commands(sdk, arch, minimum)
-    archive = target_archive(compiler, work, arch)
+    archive = target_archive(compiler, work, arch, portable=portable)
     return compiler, [archive, *libs], flags, os.environ.copy()
 
 

@@ -155,6 +155,31 @@ control def out : Bool := do
 
 
 class Native(Project):
+    def test_shared_import_preserves_entry_errors_and_initializers(self):
+        body = """llq 1
+def okPart : Circuit Unit := pure ()
+def badPart : Circuit Unit := .fail "first failed"
+def latePart : Circuit Bool := .fail "second failed"
+def donePart : Circuit Bool := pure true
+"""
+        source = self.root/"Parts.llq"
+        source.write_text(body)
+        self.cli("-c", source)
+        for stage, message, name in [("okPart", "second failed", "latePart"),
+                                     ("badPart", "first failed", "badPart")]:
+            p = self.cli("-v", "Parts.oq", "--stage", stage, "--entry", "latePart", "-o", "failed",
+                         tool=LINK, error=message)
+            self.assertIn("shared Lean import", p.stderr)
+            self.assertIn(f"\n{name}\n", p.stderr)
+            self.assertEqual(p.stderr.count("lean --stdin"), 1)
+            self.assertFalse((self.root/"failed").exists())
+        source.write_text(body + 'initialize IO.eprintln "init Parts"\n')
+        self.cli("-c", source)
+        log = self.cli("-v", "Parts.oq", "--stage", "okPart", "--entry", "donePart", "-o", "done",
+                       tool=LINK).stderr
+        self.assertNotIn("shared Lean import", log)
+        self.assertEqual(log.count("lean --stdin"), 2)
+
     def compile_pair(self, version):
         for name in ("Prep", "Read"):
             shutil.copy2(LTO/f"{name}{version}.llq", self.root)
@@ -175,6 +200,11 @@ class Native(Project):
                                "-fopt-info", *flags, "-o", app]
                     preview = self.cli("-###", *command, tool=LINK).stderr
                     result = self.cli("-v", *command, tool=LINK)
+                    if version:
+                        self.assertEqual(result.stderr.count("selected compiled entry"), 2)
+                    else:
+                        self.assertIn("shared Lean import", result.stderr)
+                        self.assertEqual(result.stderr.count("lean --stdin"), 1)
                     for stream in (preview, result.stderr):
                         self.assertEqual("logical-lto 2 parts" in stream, lto)
                     self.assertEqual(read_index(app)["optimization"]["lto"], lto)
