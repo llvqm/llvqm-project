@@ -34,6 +34,108 @@ class ControlSource(unittest.TestCase):
             return p.stderr
         return p.stdout.strip()
 
+    def test_structured_rows(self):
+        src = """llc 2
+
+structure Reading where
+  good : Bool
+  count : Int
+
+structure Packet where
+  reading : Reading
+  valid : Bool
+
+control def checkReading (p : Packet) (samples : Vector Int 2) (i : Nat) : Bool := do
+  let item := samples[i]?
+  let ok := match item with
+    | none => false
+    | some k => k == p.reading.count
+  return ok && p.reading.good && p.valid
+
+control def checkSigned (n : Nat) : Bool × Bool × Bool := do
+  let recd : Reading := { good := true, count := -4 }
+  let packet : Packet := { reading := recd, valid := true }
+  let vs : Array Int := #[-4, 7]
+  let valid ← checkReading packet vs n
+  let mut v : Int := -3
+  let mut i := 0
+  while i < 3 do
+    v := v + 1
+    i := i + 1
+  let z : Int8 := -128
+  let test := narrow Int8 (z - 1)
+  let overflow := match test with
+    | none => true
+    | some x => false
+  return (valid, v == 0, overflow)
+
+#run checkSigned (input Nat "n")
+"""
+        p = llvqm.compile_source(src)
+        self.assertEqual(p, llvqm.compile_source(src.replace("llc 2", "llq 2")))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"samples.llcir"
+            path.write_text(json.dumps(p))
+            self.assertEqual(llvqm.load(path, verify_only=True), p)
+            for n in (0, 1, 2):
+                with llvqm.ClassicalSession(path, {"n": str(n)}) as s:
+                    self.assertEqual(s.advance(18)["status"], "running")
+                    self.assertEqual(s.run()["bits"], [n == 0, True, True])
+
+    def test_variant_after_measurement(self):
+        src = """llq 2
+control def decide (v : Sum Int UInt8) : Bool := do
+  let ok := match v with
+    | .inl x => x < 0
+    | .inr y => y == 255
+  return ok
+control def shot : Bool × Bool := do
+  let q ← qubit
+  gate .h q
+  let bit ← measure q
+  let mut v : Sum Int UInt8 := .inl (-17)
+  if bit then v := .inr 255
+  let ok ← decide v
+  return (bit, ok)
+#run shot
+"""
+        p = llvqm.compile_source(src)
+        for sample in [.25, .75]:
+            with llvqm.ControlSession(p, samples=[sample]) as s:
+                self.assertEqual(s.advance(3)["status"], "running")
+                result = s.run()
+                self.assertEqual(result["bits"], [sample < .5, True])
+                self.assertEqual(result["draws"], 1)
+        with self.assertRaisesRegex(llvqm.Error, "both inl/inr"):
+            llvqm.compile_source(src.replace("| .inr y", "| .inl y"))
+        # A tag on a portable join is a checked Bool lane.
+        tag = next(b for b in p["blocks"] if b["params"] and len(b["params"]) >= 4)
+        tag["params"][1]["type"] = "Nat"
+        with self.assertRaises(llvqm.Error):
+            llvqm.run(p, [.25])
+
+    def test_integer_boundaries_and_empty_array(self):
+        body = """control def limits (x : Int64) : Bool × Bool × Bool × Bool := do
+  let y : UInt64 := 18446744073709551615
+  let empty : Array Int := #[]
+  let missing := match empty[0]? with
+    | none => true
+    | some v => false
+  let safe := match narrow UInt64 (y + 1) with
+    | some v => false
+    | none => true
+  return (x * y < -18446744073709551616, -x == 9223372036854775808, missing, safe)
+#run limits (-9223372036854775808)
+"""
+        p = compile_body(body)
+        with llvqm.ClassicalSession(p) as s:
+            self.assertEqual(s.run()["bits"], [True]*4)
+        for before, after, msg in [("-9223372036854775808", "-9223372036854775809", "outside Int64"),
+                                   ("18446744073709551615", "-1", "outside UInt64"),
+                                   ("Array Int := #[]", "Array Int := #[true]", "type mismatch")]:
+            with self.assertRaisesRegex(llvqm.Error, msg):
+                compile_body(body.replace(before, after))
+
     def test_same_graph_and_live_session(self):
         source = PARITY.read_text()
         ir = llvqm.compile_source(source)

@@ -57,6 +57,28 @@ end Demo
         with self.assertRaisesRegex(Error, "disagrees with the checked"):
             program.inspect(build=True)
 
+    def test_structured_control_object(self):
+        self.write("Packet.llc", """llc 2
+control def readPacket (p : Vector Int 2) (i : Nat) : Bool := do
+  let valid := match p[i]? with
+    | some x => x < 0
+    | none => false
+  return valid
+
+control def probe (x : Int) (i : Nat) : Bool := do
+  let p : Vector Int 2 := #v[x, 1]
+  return readPacket p i
+
+#run probe (-42) (input Nat "i")
+""")
+        self.cli("-c", "Packet.llc")
+        self.hide("Packet.llc")
+        p = self.cli("-v", "-S", "Packet.oq", "-o", "-")
+        self.assertIn("selected compiled entry", p.stderr)
+        for i in (0, 1, 2):
+            with ControlSession(json.loads(p.stdout), inputs={"i": str(i)}) as s:
+                self.assertEqual(s.run()["bits"], [i == 0])
+
     def test_wire_helper_in_imported_object(self):
         self.write("Wires.llq", """llq 2
 namespace Wires

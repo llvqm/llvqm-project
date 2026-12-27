@@ -26,6 +26,181 @@ def single(*ops, bits=(), width=1):
     return dict(p, qubits=width, registers=[dict(name="out", width=len(bits))] if bits else [])
 
 
+class Checkpoint(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = Path(d.name)/"shot.json"
+
+    def resume_at(self, ir, cut, inputs=None, **opts):
+        with llvqm.ControlSession(ir, inputs, trace_limit=100, **opts) as first:
+            before = first.advance(cut)
+            state = first.snapshot() if "draws" in before else None
+            first.save_checkpoint(self.path)
+            expected = first.advance(500)
+            final = first.snapshot() if state else None
+        with llvqm.ControlSession.restore(ir, self.path, trace_limit=100) as second:
+            restored = second.advance(0)
+            self.assertEqual(restored, dict(before, events=[]))
+            if state:
+                self.assertEqual(second.snapshot(), state)
+            result = second.advance(500)
+            self.assertEqual(result, dict(expected, events=expected["events"][cut:]))
+            if state:
+                self.assertEqual(second.snapshot(), final)
+            self.assertEqual(result["status"], "returned")
+
+    def test_entanglement_and_collapse(self):
+        for action in (dict(op="reset", wire=0), measure("first")):
+            p = single(gate("h", 0), gate("s", 0), gate("cx", 0, 1), action,
+                       measure("a"), measure("b", 1), bits=["a", "b"], width=2)
+            for cut in (3, 4):
+                self.resume_at(p, cut, samples=[.25, .75, .1])
+                self.resume_at(p, cut, seed=53, shot=7)
+        # More than one transfer chunk, including the sign of an imaginary component.
+        self.resume_at(single(gate("h", 12), gate("s", 12), measure("m", 12), bits=["m"], width=13),
+                       2, seed=1)
+
+    def test_loop_carried_and_structured(self):
+        for opts in [dict(samples=ROW), dict(seed=0)]:
+            for cut in (2, 3, 6):
+                self.resume_at(HIT, cut, WANT, **opts)
+        self.resume_at(PARITY, 6, {"n": "17"})
+        p = llvqm.compile_source("""llc 2
+control def loopData (n : Nat) : Bool := do
+  let mut x : Int := -12
+  let mut i := 0
+  while i < n do
+    x := x + 2
+    i := i + 1
+  return x == 0
+#run loopData (input Nat "n")
+""")
+        self.resume_at(p, 10, {"n": "6"})
+
+    def test_restore_bindings_and_restart(self):
+        p = single(gate("rx", 0, angles=["theta"]), measure("m"), bits=["m"])
+        p["params"] = ["theta"]
+        with llvqm.ControlSession(p, bindings={"theta": "pi/2"}, samples=[.25]) as s:
+            s.run()
+            s.restart(samples=[.75])
+            s.advance(1)
+            s.save_checkpoint(self.path)
+            result = s.run()
+        with llvqm.ControlSession.restore(p, self.path) as s:
+            self.assertEqual(s.run(), result)
+            self.assertEqual(s.restart(samples=[.25])["shot"], 2)
+
+    def test_optimized_cli_keeps_checkpoint_bindings(self):
+        program = single(gate("h", 0), gate("h", 0), gate("rx", 0, angles=["theta"]),
+                         measure("m"), bits=["m"])
+        program["params"] = ["theta"]
+        src = self.path.with_suffix(".llqir")
+        src.write_text(json.dumps(program))
+
+        def cli(*args):
+            p = subprocess.run([CLI, "run", src, "--json", *args], capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+        for option, other in (("-O0", "-O2"), ("-O2", "-O0")):
+            with self.subTest(option=option):
+                start = [option, "--bind", "theta=pi/2", "--samples", ".25"]
+                restore = [option, "--restore-checkpoint", self.path]
+                save = ["--save-checkpoint", self.path]
+                expected = cli(*start)
+                cli(*start, "--max-steps", "0", *save)
+                self.assertEqual(cli(*restore, "--max-steps", "1", *save)["steps"], 1)
+                self.assertEqual(cli(*restore), expected)
+                data = json.loads(self.path.read_text())
+                self.assertEqual(data["specialization"], [["theta", "pi/2"]])
+                self.assertEqual(data["bindings"], [])
+                conflict = subprocess.run([CLI, "run", src, *restore, "--bind", "theta=pi"],
+                                          capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(conflict.returncode, 0)
+                self.assertIn("checkpoint already supplies", conflict.stderr)
+
+                # Cancelling the pair of H gates changes the graph and the cursor.
+                wrong = subprocess.run([CLI, "run", src, other, "--restore-checkpoint", self.path],
+                                       capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(wrong.returncode, 0)
+                self.assertIn("checkpoint program mismatch", wrong.stderr)
+
+    def test_two_cli_processes(self):
+        def cli(*args):
+            return subprocess.run([CLI, "run", *args, "--json"], capture_output=True, text=True, timeout=45)
+        for path, inputs, extra in [(HIT, WANT, ["--seed", "0"]), (HIT, WANT, ["--samples", ".75,.25"]),
+                                    (PARITY, {"n": "5"}, [])]:
+            args = [path, "--inputs", json.dumps(inputs), *extra]
+            first = cli(*args, "--max-steps", "6", "--save-checkpoint", self.path)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(json.loads(first.stdout)["steps"], 6)
+            last = cli(path, "--restore-checkpoint", self.path)
+            self.assertEqual(last.returncode, 0, last.stderr)
+            self.assertEqual(last.stdout, cli(*args).stdout)
+            saved = self.path.read_bytes()
+            fail = cli(*args, "--max-steps", "200", "--save-checkpoint", self.path)
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertEqual(saved, self.path.read_bytes())
+
+    def test_atomic_write_and_unsupported_modes(self):
+        from unittest.mock import patch
+        with llvqm.ControlSession(HIT, WANT, seed=0) as s:
+            s.advance(2)
+            s.save_checkpoint(self.path)
+            good = self.path.read_bytes()
+            s.advance(1)
+            with patch("llvqm.checkpoint.os.replace", side_effect=OSError("interrupted")):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    s.save_checkpoint(self.path)
+            self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+            self.assertEqual(self.path.read_bytes(), good)
+            self.assertEqual(s.run()["status"], "returned")
+        for path, inputs in [(HIT.parent/"host-v2.llc", {"n": "4"}), (HIT.parent/"bell.llq", {})]:
+            with llvqm.ControlSession(path, inputs) as s:
+                with self.assertRaisesRegex(llvqm.Error, "portable IR 2"):
+                    s.save_checkpoint(self.path)
+        r = subprocess.run([CLI, "run", HIT, "--restore-checkpoint", self.path, "--jit"],
+                           capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("interpreter shot", r.stderr)
+        self.assertEqual(self.path.read_bytes(), good)
+
+    def test_reject_bad_state(self):
+        from llvqm.core import digest
+        with llvqm.ControlSession(HIT, WANT, samples=ROW) as s:
+            s.advance(3)
+            s.save_checkpoint(self.path)
+        saved = self.path.read_bytes()
+        for p, opts, match in [(PARITY, {}, "program mismatch"), (HIT, {"max_qubits": 0}, "qubit"),
+                               (HIT, {"jit": True}, "qJIT")]:
+            with self.assertRaisesRegex(llvqm.Error, match):
+                with llvqm.ControlSession.restore(p, self.path, **opts):
+                    self.fail("unexpected restore")
+        with self.assertRaisesRegex(llvqm.Error, "JSON"):
+            self.path.write_bytes(saved[:-10])
+            llvqm.ControlSession.restore(HIT, self.path)
+        for patch in [dict(block=7), dict(instruction=99), dict(draws=3), dict(frame={}),
+                      dict(frame=dict(bit="1", prev=False, w=True)), dict(qubits=0)]:
+            data = json.loads(saved)
+            del data["checksum"]
+            data["cursor"].update(patch)
+            data["checksum"] = digest(data)
+            self.path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(llvqm.Error, "checkpoint"):
+                with llvqm.ControlSession.restore(HIT, self.path):
+                    self.fail("accepted malformed frame")
+        for key, val in [("format", "llvqm.checkpoint/2"), ("encoding", "other"), ("state", ""),
+                         ("state", "A"*43 + "="), ("unexpected", 1), ("specialization", [["theta"]])]:
+            data = json.loads(saved)
+            del data["checksum"]
+            data[key] = val
+            data["checksum"] = digest(data)
+            self.path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(llvqm.Error, "checkpoint"):
+                llvqm.ControlSession.restore(HIT, self.path)
+
+
 class Feedback(unittest.TestCase):
     def cli(self, *args, stdin="", code=0):
         p = subprocess.run([CLI, "run", *args], input=stdin, text=True,

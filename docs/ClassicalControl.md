@@ -88,6 +88,49 @@ def spin : Program :=
 #eval spin.validate.isOk  -- true
 ```
 
+## Optimize a control graph
+
+The portable version 2 graph passes are opt-in. Keep the usual level
+policy for existing pipelines, version 1 programs and host calls.
+
+```sh
+bin/llvqm opt examples/first-hit-v2.llqir \
+  --passes=control-const,control-dead,control-hoist --trace passes.json -o fast.llqir
+bin/llvqm replay examples/first-hit-v2.llqir --trace passes.json
+```
+
+* `control-const` starts with unknown port values. It visits only executable
+  edges. A slot keeps a literal until an incoming edge disagrees. Revisit
+  affected blocks, including back edges, until stable. Replace constant
+  tests by jumps and discard unreachable blocks. A shared destination
+  alone does not imply identical arguments. Large arithmetic operands
+  over 256 digits remain runtime computations.
+* `control-dead` follows uses backwards from returns, branch conditions and
+  input ports through pure primitives and incoming arguments. It filters
+  parameters and every corresponding edge by the same ordered mask.
+* `control-hoist` moves total invariant computations from a self loop to
+  its single external, unconditional predecessor. The loop receives each
+  result in a fresh parameter and forwards it unchanged on every self edge.
+  This requires no iteration bound. In the two-attempt feedback regression
+  moving two Boolean negations saves two executed instructions.
+
+These passes retain every reachable measurement, reset, barrier and gate
+in order, including unused measurement results. Reachable failures and
+infinite loops stay observable. An explicit graph pass rejects source
+programs with callbacks. Gate passes still support their existing fences.
+The checker validates each transformed IR. Every finite backend must
+derive a new range plan using the selected graph, actual inputs and target.
+The Lean results under `Exact.Rewrite` prove the local merge, substitution,
+branch, dead assignment and invariant conditions. The Python pass selector
+and its search for these conditions remain outside that proof boundary.
+
+Stepping, budgets and execution events count the selected instructions
+and terminators. Removed instructions have no stop. A moved instruction
+keeps its source location. The rewrite trace contains block changes and
+original addresses, including the terminators. Replay recomputes each
+step and checks the complete record and program hashes. In Python use
+`llvqm.trace(ir, ["control-const", "control-dead"])` and `llvqm.replay`.
+
 ## Run and resume classical IR
 
 Run the same program with different inputs. Supply every port exactly once
@@ -135,7 +178,8 @@ A `failed` observation gives the failing position, inclusive step count and
 message, then exits with code 1. Only `returned` has public bits. Use a file
 for the program in session mode because stdin supplies step counts.
 End-of-input with work pending exits with code 3. Cancellation and closing
-the process release the live state. There is no checkpoint file.
+the process release the live state. For longer pauses use a
+[checkpoint](#continue-a-shot-in-another-process).
 
 ### Python
 
@@ -319,6 +363,79 @@ Lean code and specializes branches before the first step. A version 1
 `--max-steps` run can step through its single return. Neither flag pauses
 Lean elaboration or recovers a loop from an already computed constant.
 
+## Continue a shot in another process
+
+Save a live version 2 interpreter shot at the next instruction boundary.
+This example stops on the back edge after the first measurement. The
+second invocation consumes the next draw and returns the same answer
+as the uninterrupted run.
+
+```sh
+bin/llvqm run examples/first-hit-v2.llqir --inputs '{"want":true}' \
+  --samples .75,.25 --max-steps 6 --save-checkpoint shot.json
+bin/llvqm run examples/first-hit-v2.llqir --restore-checkpoint shot.json --json
+```
+
+A successful save prints a running cursor on stdout. Use `--max-steps 0`
+to save the initial state. If the shot has already terminated the save
+fails and leaves the destination unchanged. To continue in slices, supply
+both checkpoint flags and a budget for the next slice. Use the same
+checked program and optimization options. Inputs, angle bindings and
+draws come from the checkpoint. Restore rejects conflicting options.
+If the save used both `-O2` and `--bind theta=pi/2`, restore with `-O2`
+alone. The CLI reapplies the saved angle before optimization and verifies
+the resulting graph against the saved digest.
+
+```python
+from llvqm import ControlSession
+
+program = "examples/first-hit-v2.llqir"
+with ControlSession(program, {"want": True}, seed=0) as live:
+    live.advance(3)
+    live.save_checkpoint("shot.json")
+
+with ControlSession.restore(program, "shot.json", trace_limit=12) as live:
+    assert live.advance(0)["draws"] == 1
+    assert live.run()["steps"] == 12
+```
+
+`ClassicalSession` provides the same methods. The Lean interpreter rebuilds
+the pending instruction list from the checked block. It derives the types of
+all preceding definitions without running them. It installs the frame and
+state vector directly. Future events keep absolute step and draw indices.
+The trace budget applies to the new suffix. Earlier events, profile counters
+and executable continuations are excluded. A `snapshot()` amplitude window
+cannot be used for restore. Version 1, qJIT, profiled sessions and programs
+with host callbacks do not support checkpoints.
+
+### Checkpoint format
+
+`llvqm.checkpoint/1` is a closed JSON object. The file contains the SHA-256
+digest of the checked program, `inputs`, ordered runtime `bindings`, and a `row`
+with shot index, seed and optional explicit samples. When the optimizer has
+already bound the angles, the optional `specialization` list holds those
+bindings and runtime `bindings` is empty. The cursor contains
+the block, instruction index, step and draw counts, qubit count and current
+frame. Frame values use JSON Booleans and canonical decimal strings.
+All structured lanes survive. A classical cursor has null qubits and state.
+The replay row must contain only samples in [0,1). The next measurement or
+reset uses the saved draw count in that row or in the seeded stream.
+
+A quantum `state` is canonical base64 of all 2^n amplitudes in increasing
+basis order. Encoding `complex128-le-wire0-lsb` stores real then imaginary
+IEEE binary64 words in little endian, with wire 0 the least significant
+bit. The transfer preserves every bit. Later floating-point operations
+assume compatible math libraries and rounding. Restore requires finite
+amplitudes and squared norm within 1e−7 of one.
+
+The reader caps files at 64 MiB, quantum shots at 20 qubits or the lower
+configured limit, counters at unsigned 64 bits, local naturals at 100000
+decimal digits each and frames at the live 16777216-bit budget. A checksum
+covers the other fields using the same canonical JSON digest as the program.
+It detects accidental changes and provides no authentication or proof of
+reachability. Save validates the payload and replaces the destination
+atomically from a temporary file in the same directory.
+
 ## Source and host interface
 
 | Code | Evaluation point | Portable artifact |
@@ -367,6 +484,71 @@ has a zero flag and zero payload. Helpers may return `Nat`. Encode it
 explicitly as bits before returning from the entry. For custom encodings
 write a helper or a host function that produces the needed bits.
 The controller has no implicit call to a Lean `Readout` instance.
+
+### Integers and structured data
+
+Both dialects use a fixed sequence of typed lanes per local. The compiler
+checks helper arguments, returns, assignments and joins against the entire
+layout. IR 2 stores only the resulting `Bool` and `Nat` lanes. The ordinary
+checker checks each argument on every edge, including back edges. There
+are no serialized functions, pointers, user-defined tags or field offsets.
+
+| Source type | Lane order |
+| --- | --- |
+| `Int`, `Int8/16/32/64`, `UInt8/16/32/64` | Two naturals, positive and negative parts. At least one is zero. |
+| `Vector T n`, local `Array T` initialized by a literal | The layouts of elements 0 through n−1, in order |
+| Products, nondependent structures with concrete fields | Concatenation in declaration order |
+| `Option T` | A presence bit and the payload |
+| `Sum A B` | A right-arm bit, the A lanes and the B lanes |
+
+Integer literals must fit their annotated type. Unannotated nonnegative
+literals default to `Nat`. Use `widen n` to interpret a natural as an
+`Int`. A signed or fixed-width operand promotes both operands of arithmetic
+to exact `Int`. The operations `+`, `-`, `*`, unary minus, comparisons and
+equality use the mathematical difference of the two lanes. Pure `Nat`
+subtraction still saturates at zero. `narrow UInt8 x` returns `some` for
+0 through 255 and `none` otherwise. For width w the bounds are 0 through
+2^w−1 for unsigned values and −2^(w−1) through 2^(w−1)−1 for signed values.
+Use explicit checks when assigning the result of arithmetic back to a
+fixed-width local.
+
+```lean
+structure Sample where
+  ok : Bool
+  value : Int
+
+control def readSample (x : Sample) (i : Nat) : Bool := do
+  let xs : Array Int := #[x.value, -1]
+  let valid := match xs[i]? with
+    | none => false
+    | some v => v < 0
+  return x.ok && valid
+
+control def probe (i : Nat) : Bool := do
+  let x : Sample := { ok := true, value := -4 }
+  return readSample x i
+
+#run probe (input Nat "i")
+```
+
+Use `Vector T n` in signatures and `#[...]` or `#v[...]` for literals.
+An empty array needs a type. `xs.size` is static and `xs[i]?` returns
+`none` when i is out of range. Construct records in declaration order
+and use `r.field`, `p.1` or `p.2` for projection. Use `.inl x` and
+`.inr y` with a declared `Sum` type. Match both constructors with one
+binder each, as for `some` above. Both expressions are pure and evaluated
+eagerly. Inactive payloads are filled with zero lanes. A statement-level
+`if` can use a measurement to choose which variant to assign.
+
+Runtime input ports remain scalar. Assemble structured values inside
+the entry from those ports. Signed and fixed-width entry arguments also
+accept integer literals. Only all-bit layouts may be public results.
+The interpreter and resumable sessions preserve arbitrary-precision lanes.
+OpenQASM, adaptive QIR, QPY, CUDA-Q and qJIT use the same checked bounds
+for every intermediate, including cross products and sums. An intermediate
+that cannot be proved to fit the selected width prevents that export or
+execution even if the final result fits. Device targets also retain their
+existing control-flow restrictions. There is no automatic host conversion.
 
 ### Reuse wires and expand a finite loop
 
@@ -759,6 +941,57 @@ The [feedback tests](../tests/test_control_feedback.py) compare all nine
 values exactly, including a pause between draws. Keep explicit samples
 for comparisons across different numerical implementations.
 
+## Import adaptive programs
+
+Select the version 2 reader explicitly. The suffix `-ir2` names the target
+control IR. The existing `--from qasm`, `qpy` and `qir` readers still use
+version 1. For example, convert a retry loop and run the imported graph.
+
+```sh
+bin/llvqm export examples/first-hit-v2.llqir --to qasm -o retry.qasm
+bin/llvqm compile retry.qasm --from qasm-ir2 -o retry.llqir
+bin/llvqm run retry.llqir --inputs '{"want":true}' --samples .75,.25
+```
+
+In Python, `llvqm.import_control(data, "qasm")` takes text or bytes.
+Use `"qpy"` for circuit bytes and `"qir"` for LLVM assembly text. For a
+path, use `llvqm.load(path, fmt="qpy-ir2", verify_only=True)`. The readers
+limit input to 16 MiB. Every resulting graph passes the common checker.
+Use `--to llcir` to require the classical subset. Gate-free controllers
+with no quantum resources run without a state vector.
+
+* **OpenQASM 3.0 and 3.1** require the optional `openqasm3[parser]` package.
+  Use top-level declarations, scalar Boolean and unsigned inputs of 1–64
+  bits, `uint[64]` and Boolean locals, statically indexed bit and qubit
+  registers, stores, comparisons, Boolean operations, `if`, `while`,
+  supported gates, measurements, resets and barriers. Use explicit
+  `output bit` declarations in public order. Without them, bit registers
+  except `llvqm_internal` supply the output. Local cells start at zero.
+  The only include is `stdgates.inc`. No user functions or dynamic indexing.
+* **QPY** additionally requires Qiskit. Load one circuit with bound gate
+  angles, top-level typed variables, captured wires, bit and variable
+  stores, if/else and while blocks. The reader follows the capture maps and
+  translates this subset into the same structured input language. Public
+  bits follow circuit order, with `llvqm_internal` reserved for scratch.
+  Custom instructions and open controls are unsupported.
+* **Adaptive QIR 2** uses no LLVM runtime. Read a single no-argument entry,
+  static handles, explicit labels, `i1` and unsigned `i64` values, phi nodes,
+  branches, selects, QIS calls and immediate measurement/result reads.
+  Output uses an array followed by Boolean records. Entry return code 1
+  becomes a failure. QIR omits the original diagnostic string. The writer
+  binds all ports before emission. Unknown calls and instructions fail
+  during reading. Supplied assembly is never executed.
+
+The readers recover register grouping and original input names from
+writer metadata where available. They reconstruct the instructions from
+the actual control flow. Scratch assignments and phi transfers preserve
+simultaneous updates. Block numbers, temporaries, step counts and trace
+addresses can change. Unsigned input widths become entry guards before
+the first effect. Subtraction needs an explicit underflow guard or the
+QIR minimum idiom. Addition and multiplication require a checked 64-bit
+range plan. Unsupported wrapping, narrowing and unproved bounds fail
+during import. The CLI stages output only after validation.
+
 ## Direct export
 
 The [export checker](../LLVQM/Control/Export.lean) reads LLCIR 2 and LLQIR 2.
@@ -810,16 +1043,28 @@ Execution in Lean retains arbitrary precision. Export computes unsigned
 for all remaining natural ports. This choice restricts the input domain.
 The exporter never guesses a width or truncates an input.
 
-The checker propagates intervals starting at zero. It takes maxima at
-joins and for `select`, adds or multiplies upper endpoints, and bounds
-`a - b` by the upper bound of `a`. All writers implement subtraction
-saturating at zero. After repeated increases the analysis widens to
-`2^64 - 1` and rechecks the block. A final pass checks that each edge
-fits the destination bounds. This can reject a safe program when safety
-depends on a branch condition or a relation between variables. An increasing
-counter with no proven limit fails at its operation. A measurement retry
-using only Boolean state needs no iteration bound. The analysis work limit
-only bounds compiler work.
+The checker propagates upper bounds and order facts. A branch on the
+most recent `lt i n` gives `i < n` on the true arm and `n ≤ i` on the false
+arm. In particular, an unsigned 64-bit input can be incremented under a
+strict comparison with `18446744073709551615`. The same increment without
+a guard can overflow and is rejected before code generation.
+
+For a counter starting at zero, `i ≤ n` holds initially. The guard `i < n`
+implies `i + 1 ≤ n` on the back edge. At exit, `n ≤ i` also holds. Each edge
+substitutes its whole argument list at once. Joins keep only common facts
+and take the maximum of the incoming bounds. The certificate checker
+verifies the initial frame and every transfer, including both arms of a
+branch with a shared destination. Both outcomes of a measurement are possible.
+
+The analysis bounds compilation work independently of the trip count.
+It widens increasing bounds to the predecessor of the unsigned maximum
+or the maximum itself. It tracks pairwise inequalities for blocks with
+up to 12 parameters and retains up to 320 facts during increments. A new
+local definition can discard the preceding comparison. Wider blocks still
+use intervals and local guards. If these conservative rules cannot establish
+safety, the diagnostic identifies the instruction or edge and its upper bound.
+All writers use saturating subtraction. A measurement retry with Boolean
+state needs no iteration bound.
 
 ### Consumer requirements
 

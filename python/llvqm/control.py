@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from .core import DRIVER, Error, _check_text, _draw_count, invoke, kernel, lean_source, read_program
+from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program
 
 _MARKER = "llvqm.control/2 "
 
@@ -325,6 +325,9 @@ class ControlSession:
                  bindings=(), max_qubits=20, trace_limit=0, jit=False, profile=False):
         if profile and jit:
             raise Error("execution profiles require the reference interpreter")
+        self._resume = None
+        self._specialization = []
+        self._identity = None
         self._profile = profile
         self._jit = jit
         self._worker = None
@@ -365,7 +368,7 @@ class ControlSession:
                 program = kernel(program)
         elif not isinstance(program, ControlSource):
             program = read_program(program, paths=self._paths, verify_only=True)
-        if self._jit and isinstance(program, ControlSource):
+        if (self._jit or self._resume is not None) and isinstance(program, ControlSource):
             program = program.compile()
         if isinstance(program, ControlSource):
             self._directory = tempfile.TemporaryDirectory()
@@ -378,6 +381,10 @@ class ControlSession:
             program = info["ir"]
             self.close()
         self._legacy = program["format"] == "llvqm.ir/1"
+        self._identity = digest(program)
+        if self._resume is not None:
+            if self._legacy or self._resume[0]["program"] != self._identity:
+                raise Error("checkpoint program mismatch")
         if self._jit:
             if self._legacy:
                 raise Error("live qJIT sessions require version 2")
@@ -413,13 +420,22 @@ class ControlSession:
         try:
             prefix = self._open()
             self._key = self._seed or 0
-            if self._seed is None and self._samples is None and not (self._legacy or self._classical_only):
+            if self._resume is not None:
+                self._key = self._resume[0]["row"]["seed"]
+            elif self._seed is None and self._samples is None and not (self._legacy or self._classical_only):
                 self._key = random.SystemRandom().getrandbits(64)
             self._shot = self._first_shot
             cfg = dict(inputs=self._inputs, bindings=self._bindings, maxQubits=self._max_qubits,
                        traceLimit=self._trace_limit, classicalOnly=self._classical_only,
                        row=self._row(self._shot, self._samples), profile=self._profile)
-            self._exchange(prefix + (self._worker.row(cfg["row"]) if self._worker else _compact(cfg)))
+            self._cfg = deepcopy(cfg)
+            if self._resume is not None:
+                from .checkpoint import chunks
+                saved, raw = self._resume
+                cfg["resume"] = saved["cursor"]
+                self._exchange(prefix + "\n".join([_compact(cfg), *chunks(raw)]))
+            else:
+                self._exchange(prefix + (self._worker.row(cfg["row"]) if self._worker else _compact(cfg)))
             return self
         except BaseException:
             self.close()
@@ -444,7 +460,7 @@ class ControlSession:
                     reply = json.loads(line)
                 except ValueError as exc:
                     raise Error(line.strip()) from exc
-            if snapshot and isinstance(reply, dict) and ("amplitudes" in reply or "error" in reply):
+            if snapshot and isinstance(reply, dict) and reply.keys() & {"amplitudes", "error", "cursor", "words"}:
                 return reply
             if (snapshot or not isinstance(reply, dict)
                     or reply.get("status") not in ("running", "returned", "failed")):
@@ -456,6 +472,51 @@ class ControlSession:
                 child.kill()
             self.close()
             raise
+
+    @classmethod
+    def restore(cls, program, path, *, paths=(), max_qubits=20, trace_limit=0, jit=False):
+        """Create a session that resumes the saved instruction when opened."""
+        if jit:
+            raise Error("qJIT cannot restore portable checkpoints")
+        from .checkpoint import MAX_QUBITS, load
+        data, raw = load(path, _natural(max_qubits, "max_qubits"))
+        session = cls(program, data["inputs"], paths=paths)
+        session._bindings = data["bindings"]
+        session._specialization = data.get("specialization", [])
+        session._samples = data["row"]["samples"]
+        session._first_shot = data["row"]["shot"]
+        session._max_qubits = min(max_qubits, MAX_QUBITS)
+        session._trace_limit = _natural(trace_limit, "trace_limit")
+        session._resume = data, raw
+        return session
+
+    def _specialize_checkpoint(self, transform):
+        """Rebuild the selected graph before checking its saved identity.
+        Bind angles once, retaining the recipe across subsequent saves."""
+        bindings = self._specialization or self._bindings
+        self._program = transform(self._program, bindings)
+        self._specialization = bindings
+        self._bindings = []
+
+    def save_checkpoint(self, path):
+        """Atomically save a running portable shot at its next instruction."""
+        from .checkpoint import save
+        if self._child is None:
+            raise Error("control session is closed")
+        if self._jit or self._legacy or self._profile or self._host is not None:
+            raise Error("checkpoint requires portable IR 2 without qJIT, profiling or host callbacks")
+        if self._status["status"] != "running":
+            raise Error("checkpoint requires a running shot")
+        if isinstance(self._program, (str, Path)) and Path(self._program).resolve() == Path(path).resolve():
+            raise Error("checkpoint must not overwrite the program")
+
+        def get(command):
+            result = self._exchange(command, snapshot=True)
+            if "error" in result:
+                raise Error(result["error"])
+            return result
+
+        save(path, self._identity, self._cfg, get, specialization=self._specialization)
 
     def snapshot(self, offset=0, limit=256):
         """Read amplitudes at the current cursor without consuming a step or draw."""
@@ -492,6 +553,7 @@ class ControlSession:
             raise Error("keep the session's sample mode for the next shot")
         row = self._row(self._shot + 1, samples)
         self._exchange(self._worker.row(row) if self._worker else _compact(row))
+        self._cfg["row"] = row
         self._shot += 1
         return self.advance(0)
 

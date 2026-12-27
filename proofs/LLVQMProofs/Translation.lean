@@ -127,14 +127,14 @@ theorem exit_exact (fmt : Format) (env : Env) (t : Terminator) :
   | _ => rfl
 
 def Good (t : Export.Table) : PC → Prop
-  | .next id vs => Fits vs (t.getD id [])
+  | .next id vs => Export.Matches vs (t.getD id {})
   | _ => True
 
-theorem finish_bound {env : Env} {cs : Export.Bounds} {t : Export.Table}
-    {term : Terminator} {pc : PC} (h : Bounded env cs)
+theorem finish_bound {env : Env} {cs : Export.Scope} {t : Export.Table}
+    {term : Terminator} {pc : PC} (h : Export.Valid env cs)
     (check : Export.closed t term cs [] = true) (ok : finish env term = .ok pc) :
     Good t pc := by
-  have edge : ∀ e ∈ term.edges, go env e = .ok pc → Good t pc := by
+  have edge : ∀ e, Export.Takes env term e → go env e = .ok pc → Good t pc := by
     intro e mem step
     unfold go at step
     cases r : e.args.mapM (read env) with
@@ -144,7 +144,7 @@ theorem finish_bound {env : Env} {cs : Export.Bounds} {t : Export.Table}
       cases step
       exact Export.edge_bound h check mem r
   cases term with
-  | jump e => exact edge e (by simp [Terminator.edges]) ok
+  | jump e => exact edge e (.jump e) ok
   | br c yes no =>
     simp only [finish] at ok
     cases hc : bit env c with
@@ -152,8 +152,8 @@ theorem finish_bound {env : Env} {cs : Export.Bounds} {t : Export.Table}
     | ok val =>
       rw [hc] at ok
       cases val
-      · exact edge no (by simp [Terminator.edges]) ok
-      · exact edge yes (by simp [Terminator.edges]) ok
+      · exact edge no (.zero hc) ok
+      · exact edge yes (.one hc) ok
   | ret bits =>
     simp only [finish] at ok
     cases r : bits.mapM (bit env) <;> rw [r] at ok <;> cases ok
@@ -192,8 +192,8 @@ def Preserves (t : Export.Table) (a b : Result (PC × σ)) : Prop :=
   a = b ∧ ∀ pc s, b = .ok (pc, s) → Good t pc
 
 theorem block_exact (fmt : Format) (q : QuantumStep σ) (s : σ) {env : Env}
-    {cs : Export.Bounds} {t : Export.Table} {term : Terminator} {ops : List Instruction}
-    (h : Bounded env cs) (ok : Export.closed t term cs ops = true) :
+    {cs : Export.Scope} {t : Export.Table} {term : Terminator} {ops : List Instruction}
+    (h : Export.Valid env cs) (ok : Export.closed t term cs ops = true) :
     Preserves t (targetBlock q (exit fmt term) (ops.map (action fmt)) env s)
       (sourceBlock q term ops env s) := by
   induction ops generalizing cs env s with
@@ -209,10 +209,10 @@ theorem block_exact (fmt : Format) (q : QuantumStep σ) (s : σ) {env : Env}
       exact finish_bound h ok r
   | cons i rest ih =>
     rw [Export.closed, Bool.and_eq_true] at ok
-    simp only [List.map_cons, targetBlock, sourceBlock, effect_exact, store_exact fmt h ok.1]
+    simp only [List.map_cons, targetBlock, sourceBlock, effect_exact, store_exact fmt h.bounded ok.1]
     cases e : assign env (event q s i).1 i with
     | error => exact ⟨rfl, fun _ _ h => by contradiction⟩
-    | ok dst => exact ih _ (Export.instruction_bound h e) ok.2
+    | ok dst => exact ih _ (Export.advance_valid h e) ok.2
 
 def dispatch (blocks : List Case) (id : Nat) : Option Case :=
   blocks.find? (·.id == id)
@@ -234,7 +234,7 @@ def target (q : QuantumStep σ) (code : Code) (id : Nat) (vs : List Value) (s : 
 
 theorem dispatch_preserves (fmt : Format) (q : QuantumStep σ) (s : σ)
     {p : Program} {xs : List Nat} {t : Export.Table} {id : Nat} {vs : List Value}
-    (cert : Export.certifies p xs t = true) (h : Fits vs (t.getD id [])) :
+    (cert : Export.certifies p xs t = true) (h : Export.Matches vs (t.getD id {})) :
     Preserves t (target q (compile fmt p) id vs s) (source q p id vs s) := by
   unfold target source
   rw [dispatch_exact]
@@ -243,9 +243,9 @@ theorem dispatch_preserves (fmt : Format) (q : QuantumStep σ) (s : σ)
   | some b =>
     have mem := List.mem_of_find?_eq_some e
     have eq : b.id = id := by simpa using List.find?_some e
-    have inv := Export.block_closed cert mem
-    simp only [Export.invariant, Bool.and_eq_true, eq] at inv
-    exact block_exact fmt q s (Export.frame_bound b.params h) inv.2
+    rw [← eq] at h
+    have inv := Export.block_valid cert mem h
+    exact block_exact fmt q s inv.1 inv.2
 
 abbrev Engine (σ : Type) := Nat → List Value → σ → Result (PC × σ)
 
@@ -283,6 +283,6 @@ theorem compile_sound (fmt : Format) {p : Program} (r : Export.Ready p) (q : Qua
     observe (target q code) k (.next code.entry vs) s =
       observe (source q r.program) k (.next r.program.entry vs) s := by
   exact simulation fmt q s r.valid (pc := .next r.program.entry vs)
-    (Export.weaken domain (Bool.and_eq_true_iff.mp r.valid).1) k
+    (Export.initial_matches r.valid domain) k
 
 end LLVQM.Control.Backend

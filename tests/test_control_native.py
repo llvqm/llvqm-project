@@ -8,12 +8,18 @@ from unittest.mock import patch
 
 import llvqm
 from llvqm import qir
-from test_control_export import MAX, WANT, arithmetic, compute, swap
+from test_control_export import MAX, WANT, arithmetic, compute, count_up, guarded_add, swap
 from test_control_feedback import gate, measure, single
 from test_control_ir import CLI, HIT, PARITY, graph
 
 
 class ControlJIT(unittest.TestCase):
+    def test_guarded_uint64(self):
+        for ir, n, budget in [(guarded_add(), MAX-1, 10), (guarded_add(), MAX, 10),
+                              (count_up(), MAX, 40), (count_up(), 17, 100)]:
+            opts = dict(inputs={"n": str(n)}, max_steps=budget, trace_limit=budget)
+            self.assertEqual(llvqm.run(ir, jit=True, **opts), llvqm.run(ir, **opts))
+
     def test_live_loop(self):
         args = dict(inputs=WANT, samples=[.75, .25], trace_limit=20)
         with llvqm.ControlSession(HIT, jit=True, **args) as native, llvqm.ControlSession(HIT, **args) as ref:

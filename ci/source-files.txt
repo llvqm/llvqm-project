@@ -300,10 +300,12 @@ python/llvqm/archive.py
 python/llvqm/artifacts.py
 python/llvqm/binutils.py
 python/llvqm/build.py
+python/llvqm/checkpoint.py
 python/llvqm/control.py
 python/llvqm/control_debug.py
 python/llvqm/control_device.py
 python/llvqm/control_export.py
+python/llvqm/control_import.py
 python/llvqm/control_jit.py
 python/llvqm/control_opt.py
 python/llvqm/control_qir.py

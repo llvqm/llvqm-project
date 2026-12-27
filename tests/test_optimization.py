@@ -7,7 +7,7 @@ from unittest.mock import patch
 from llvqm import Debugger, load, run
 from llvqm import control_opt, executable, optimization
 from llvqm.control import ControlSession, ControlSource
-from llvqm.core import Error, block, digest, flow, instruction, optimize_level, replay
+from llvqm.core import CONTROL_PASSES, optimize, trace_steps, Error, block, digest, flow, instruction, optimize_level, replay
 from llvqm.debug_info import read_info, sidecar
 from test_control_ir import graph
 from test_driver import EX, LINK, Project
@@ -29,6 +29,87 @@ def path(row):
     """Position may change, operands, targets, callbacks and outcomes must agree."""
     return [{k: v for k, v in event.items() if k not in ("index", "instruction")}
             for event in row["events"] if event["kind"] != "gate" or event["name"] != "x"]
+
+
+class ControlFlow(Project):
+    def test_constant_quantum_branch(self):
+        from test_control_export import compute
+        from test_control_feedback import gate, measure
+        p = graph(compute("sub", "x", 2, 3), compute("eq", "yes", "x", 0),
+                  term=dict(op="jump", edge=dict(target=1, args=[dict(ref="yes")])))
+        p.update(qubits=1, registers=[dict(name="out", width=1)])
+        p["blocks"].extend([
+            dict(id=1, params=[dict(name="flag", type="Bool")], ops=[],
+                 term=dict(op="br", cond=dict(ref="flag"), one=dict(target=2, args=[]),
+                           zero=dict(target=3, args=[]))),
+            dict(id=2, params=[], ops=[gate("x", 0), measure("m")],
+                 term=dict(op="return", bits=[dict(ref="m")])),
+            dict(id=3, params=[], ops=[gate("h", 0), measure("unused")],
+                 term=dict(op="jump", edge=dict(target=3, args=[])))])
+        src = self.root/"feedback.llqir"
+        src.write_text(json.dumps(p))
+        self.cli("opt", src, "--passes", ",".join(CONTROL_PASSES), "--trace", "trace.json", "-o", "o.llqir")
+        after, log = read(self.root/"o.llqir"), read(self.root/"trace.json")
+        self.assertEqual(after, replay(p, log))
+        self.assertEqual([b["id"] for b in after["blocks"]], [7, 1, 2])
+        self.assertEqual(after["blocks"][1]["params"], [])
+        self.assertEqual(control_opt.metrics(after)["gates"], 1)
+        a, b = [run(ir, [.25], max_steps=20) for ir in [p, after]]
+        self.assertEqual((a["bits"], a["draws"]), (b["bits"], b["draws"]))
+        self.assertLess(b["steps"], a["steps"])
+        log[0]["origins"][0][0][1] = 99
+        with self.assertRaisesRegex(Error, "rewrite result mismatch"):
+            replay(p, log)
+
+    def test_invariant_and_live_measurements(self):
+        from test_control_export import compute
+        from llvqm.debug_info import SourceMap
+        p = read(HIT.with_suffix(".llqir"))
+        body = p["blocks"][1]
+        body["ops"][:0] = [compute("not", "inv", "w"), compute("not", "back", "inv")]
+        body["ops"][-1] = compute("eq", "hit", "bit", "back")
+        body["ops"].extend([dict(op="barrier", wires=[0]), dict(op="reset", wire=0)])
+        history = []
+        info = SourceMap.start(p, {(1, 0): {"line": 20}})
+        after, info = info.follow(p, trace_steps(p, CONTROL_PASSES), history)
+        self.assertEqual(info.origins[0, 0][0]["line"], 20)
+        self.assertEqual(after, replay(p, history))
+        self.assertEqual(len(after["blocks"][0]["ops"]), 2)
+        states = []
+        for ir in (p, after):
+            with ControlSession(ir, {"want": True}, samples=[.75, .25, .25, .75]) as s:
+                result = s.advance(60)
+                self.assertEqual((result["bits"], result["draws"]), ([False], 4))
+                states.append((s.snapshot(), result["steps"]))
+        self.assertEqual(states[0][0], states[1][0])
+        self.assertEqual(states[0][1] - states[1][1], 2)
+
+    def test_replan_rewritten_graph(self):
+        from llvqm import export
+        from test_control_export import compute, guarded_add
+        safe = optimize(guarded_add(), CONTROL_PASSES)
+        self.assertIn(b"uint[64]", export(safe, "qasm", input_bits=64))
+        p = graph(compute("add", "sum", "x", 1), compute("eq", "b", "sum", 0),
+                  term=dict(op="return", bits=[dict(ref="b")]))
+        p["inputs"] = p["blocks"][0]["params"] = [dict(name="x", type="Nat")]
+        p["registers"] = [dict(name="out", width=1)]
+        with self.assertRaisesRegex(Error, "block 7, instruction 0.*uint"):
+            export(optimize(p, CONTROL_PASSES), "qasm", input_bits=64)
+
+    def test_swap_fail_and_diverge(self):
+        from test_control_export import arithmetic, compute, swap
+        self.assertEqual(run(optimize(swap(), CONTROL_PASSES))["bits"], [False, True])
+        self.assertEqual(optimize(arithmetic(), CONTROL_PASSES)["blocks"][0]["ops"], [])
+        for term, status in [(dict(op="fail", message="stop"), "failed"),
+                             (dict(op="jump", edge=dict(target=7, args=[])), "running")]:
+            p = graph(compute("add", "unused", 1, 2), term=term)
+            for ir in [p, optimize(p, CONTROL_PASSES)]:
+                result = run(ir, max_steps=10)
+                self.assertEqual(result["status"], status)
+                if status == "failed":
+                    self.assertEqual(result["message"], "stop")
+        with self.assertRaisesRegex(Error, "without host"):
+            optimize({"format": "host"}, CONTROL_PASSES)
 
 
 class Logical(Project):
