@@ -326,6 +326,7 @@ class ControlSession:
         if profile and jit:
             raise Error("execution profiles require the reference interpreter")
         self._resume = None
+        self._specialization = []
         self._identity = None
         self._profile = profile
         self._jit = jit
@@ -481,12 +482,21 @@ class ControlSession:
         data, raw = load(path, _natural(max_qubits, "max_qubits"))
         session = cls(program, data["inputs"], paths=paths)
         session._bindings = data["bindings"]
+        session._specialization = data.get("specialization", [])
         session._samples = data["row"]["samples"]
         session._first_shot = data["row"]["shot"]
         session._max_qubits = min(max_qubits, MAX_QUBITS)
         session._trace_limit = _natural(trace_limit, "trace_limit")
         session._resume = data, raw
         return session
+
+    def _specialize_checkpoint(self, transform):
+        """Rebuild the selected graph before checking its saved identity.
+        Bind angles once, retaining the recipe across subsequent saves."""
+        bindings = self._specialization or self._bindings
+        self._program = transform(self._program, bindings)
+        self._specialization = bindings
+        self._bindings = []
 
     def save_checkpoint(self, path):
         """Atomically save a running portable shot at its next instruction."""
@@ -506,7 +516,7 @@ class ControlSession:
                 raise Error(result["error"])
             return result
 
-        save(path, self._identity, self._cfg, get)
+        save(path, self._identity, self._cfg, get, specialization=self._specialization)
 
     def snapshot(self, offset=0, limit=256):
         """Read amplitudes at the current cursor without consuming a step or draw."""

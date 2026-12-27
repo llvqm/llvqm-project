@@ -27,15 +27,21 @@ def _nat(n):
 
 
 def _validate(data, limit):
-    _keys(data, "format program inputs bindings row cursor encoding state")
+    fields = "format program inputs bindings row cursor encoding state"
+    if "specialization" in data:
+        fields += " specialization"
+    _keys(data, fields)
     if data["format"] != FORMAT or data["encoding"] != ENCODING:
         raise Error("incompatible checkpoint version or numeric encoding")
     if type(data["program"]) is not str or type(data["inputs"]) is not dict:
         raise Error("invalid checkpoint program or inputs")
-    if not isinstance(data["bindings"], list) or any(
-            type(pair) is not list or len(pair) != 2 or not all(type(x) is str for x in pair)
-            for pair in data["bindings"]):
-        raise Error("invalid checkpoint bindings")
+    for pairs in (data["bindings"], data.get("specialization", [])):
+        if not isinstance(pairs, list) or any(
+                type(pair) is not list or len(pair) != 2 or not all(type(x) is str for x in pair)
+                for pair in pairs):
+            raise Error("invalid checkpoint bindings")
+    if data.get("specialization") and data["bindings"]:
+        raise Error("checkpoint bindings cannot be both specialized and live")
     c = data["cursor"]
     _keys(c, "block instruction steps draws qubits frame")
     for k in ("block", "instruction", "steps", "draws"):
@@ -80,7 +86,7 @@ def _validate(data, limit):
     return raw
 
 
-def save(path, program, cfg, get):
+def save(path, program, cfg, get, *, specialization=()):
     """Collect all chunks from one paused session before publishing."""
     from .control import _compact
     c = get("checkpoint")["cursor"]
@@ -95,6 +101,8 @@ def save(path, program, cfg, get):
     data = dict(format=FORMAT, encoding=ENCODING, program=program, inputs=cfg["inputs"],
                 bindings=[list(pair) for pair in cfg["bindings"]], row=cfg["row"], cursor=c,
                 state=None if n is None else base64.b64encode(raw).decode("ascii"))
+    if specialization:
+        data["specialization"] = [list(pair) for pair in specialization]
     _validate(data, cfg["maxQubits"])
     payload = (_compact(dict(data, checksum=digest(data))) + "\n").encode()
     if len(payload) > MAX_BYTES:

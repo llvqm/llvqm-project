@@ -91,6 +91,41 @@ control def loopData (n : Nat) : Bool := do
             self.assertEqual(s.run(), result)
             self.assertEqual(s.restart(samples=[.25])["shot"], 2)
 
+    def test_optimized_cli_keeps_checkpoint_bindings(self):
+        program = single(gate("h", 0), gate("h", 0), gate("rx", 0, angles=["theta"]),
+                         measure("m"), bits=["m"])
+        program["params"] = ["theta"]
+        src = self.path.with_suffix(".llqir")
+        src.write_text(json.dumps(program))
+
+        def cli(*args):
+            p = subprocess.run([CLI, "run", src, "--json", *args], capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+        for option, other in (("-O0", "-O2"), ("-O2", "-O0")):
+            with self.subTest(option=option):
+                start = [option, "--bind", "theta=pi/2", "--samples", ".25"]
+                restore = [option, "--restore-checkpoint", self.path]
+                save = ["--save-checkpoint", self.path]
+                expected = cli(*start)
+                cli(*start, "--max-steps", "0", *save)
+                self.assertEqual(cli(*restore, "--max-steps", "1", *save)["steps"], 1)
+                self.assertEqual(cli(*restore), expected)
+                data = json.loads(self.path.read_text())
+                self.assertEqual(data["specialization"], [["theta", "pi/2"]])
+                self.assertEqual(data["bindings"], [])
+                conflict = subprocess.run([CLI, "run", src, *restore, "--bind", "theta=pi"],
+                                          capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(conflict.returncode, 0)
+                self.assertIn("checkpoint already supplies", conflict.stderr)
+
+                # Cancelling the pair of H gates changes the graph and the cursor.
+                wrong = subprocess.run([CLI, "run", src, other, "--restore-checkpoint", self.path],
+                                       capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(wrong.returncode, 0)
+                self.assertIn("checkpoint program mismatch", wrong.stderr)
+
     def test_two_cli_processes(self):
         def cli(*args):
             return subprocess.run([CLI, "run", *args, "--json"], capture_output=True, text=True, timeout=45)
@@ -156,7 +191,7 @@ control def loopData (n : Nat) : Bool := do
                 with llvqm.ControlSession.restore(HIT, self.path):
                     self.fail("accepted malformed frame")
         for key, val in [("format", "llvqm.checkpoint/2"), ("encoding", "other"), ("state", ""),
-                         ("state", "A"*43 + "="), ("unexpected", 1)]:
+                         ("state", "A"*43 + "="), ("unexpected", 1), ("specialization", [["theta"]])]:
             data = json.loads(saved)
             del data["checksum"]
             data[key] = val

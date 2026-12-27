@@ -382,6 +382,9 @@ fails and leaves the destination unchanged. To continue in slices, supply
 both checkpoint flags and a budget for the next slice. Use the same
 checked program and optimization options. Inputs, angle bindings and
 draws come from the checkpoint. Restore rejects conflicting options.
+If the save used both `-O2` and `--bind theta=pi/2`, restore with `-O2`
+alone. The CLI reapplies the saved angle before optimization and verifies
+the resulting graph against the saved digest.
 
 ```python
 from llvqm import ControlSession
@@ -408,8 +411,10 @@ with host callbacks do not support checkpoints.
 ### Checkpoint format
 
 `llvqm.checkpoint/1` is a closed JSON object. The file contains the SHA-256
-digest of the checked program, `inputs`, ordered `bindings`, and a `row`
-with shot index, seed and optional explicit samples. The cursor contains
+digest of the checked program, `inputs`, ordered runtime `bindings`, and a `row`
+with shot index, seed and optional explicit samples. When the optimizer has
+already bound the angles, the optional `specialization` list holds those
+bindings and runtime `bindings` is empty. The cursor contains
 the block, instruction index, step and draw counts, qubit count and current
 frame. Frame values use JSON Booleans and canonical decimal strings.
 All structured lanes survive. A classical cursor has null qubits and state.

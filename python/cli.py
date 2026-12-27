@@ -841,7 +841,7 @@ def _results(results, args):
     return ("\n".join(rows) + "\n").encode()
 
 
-def _control_run(a, ir, parser, *, transform=None):
+def _control_run(a, ir, parser, *, transform=None, checkpoint_info=None):
     from llvqm import ControlSession
     from llvqm.artifacts import strict_json
 
@@ -863,15 +863,17 @@ def _control_run(a, ir, parser, *, transform=None):
     capacity = 20 if a.max_qubits is None else a.max_qubits
     if a.save_checkpoint or a.restore_checkpoint:
         from llvqm.checkpoint import MAX_QUBITS
-        from llvqm.control import ControlSource
         capacity = min(capacity, MAX_QUBITS)
-        if isinstance(ir, ControlSource):
-            ir = ir.compile()
     if a.restore_checkpoint:
         live = ControlSession.restore(ir, a.restore_checkpoint, max_qubits=capacity, trace_limit=a.trace_limit)
     else:
         live = ControlSession(ir, inputs, samples=a.samples, seed=a.seed, bindings=() if transform else a.bind,
                               max_qubits=capacity, trace_limit=a.trace_limit, jit=a.jit)
+    if (a.restore_checkpoint or a.save_checkpoint) and (a.level is not None or a.optimization.requested):
+        def specialize(program, bindings):
+            a.bind = bindings
+            return _optimize_tool(a, program, checkpoint_info)[0]
+        live._specialize_checkpoint(specialize)
     try:
         with live as session:
             result = session.advance(0)
@@ -1248,7 +1250,7 @@ def _run_tool(a, p, source):
     if isinstance(ir, ControlSource):
         if a.warnings:
             p.error("circuit warnings require version 1")
-        if a.command == "run":
+        if a.command == "run" and not (a.save_checkpoint or a.restore_checkpoint):
             def transform(details, program):
                 info = SourceMap.start(program, ir.locations(details)) if track else None
                 return _optimize_tool(a, program, info)[0]
@@ -1288,12 +1290,15 @@ def _run_tool(a, p, source):
             info = saved_map(a.input, ir)
         else:
             info = SourceMap.start(ir, locations)
+    if a.command == "run" and (a.save_checkpoint or a.restore_checkpoint):
+        if ir["format"] != "llvqm.ir/2":
+            p.error("checkpoints require portable IR version 2")
+        # A restore supplies the optimizer's bindings before validation.
+        return _control_run(a, ir, p, checkpoint_info=info)
     ir, info = _optimize_tool(a, ir, info)
     if a.command == "run":
         if ir["format"] == "llvqm.ir/2":
             return _control_run(a, ir, p)
-        if a.save_checkpoint or a.restore_checkpoint:
-            p.error("checkpoints require portable IR version 2")
         if a.jit and source in ("llc", "llcir"):
             p.error("LLC 1 has no quantum JIT options")
         if a.inputs is not None:
