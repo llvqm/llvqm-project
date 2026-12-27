@@ -1,0 +1,58 @@
+{
+  "schema": "llvqm.reference/1",
+  "version": "0.1.3",
+  "commit": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+  "head": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+  "archive": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+  "source": "7fb9e2764214dc946d9cf901618bc1673106628058405c57d6627216a8301f9b",
+  "profiles": {
+    "forte": "e41ffa0cfc714d5688fcaa08a049d5242c434e4d1ca3ac6381fc34907c8f142c",
+    "h2": "83185380b97134c601a453ac11de8be96ce22f830bb9b9f95e10e0b60ee36247",
+    "kingston": "a9a1500fd6053e406e8c08274741afc11436928e87fae52a7f2f98def02dcb25"
+  },
+  "tests": {
+    "integration": 15,
+    "interop": 104,
+    "native": 133,
+    "python": 433
+  },
+  "audit": "98a319c16ed64e133797aedc083ab63e42d4b46ade347196a5733b0b491bb79c",
+  "examples": {
+    "bell": "6050056115fb9ad9e00c9b0983a180b867ad1d72a29e9c004e8ef9d98d95747c",
+    "order": "73438ab70bf3417aca5ca5731d07bf89aec72219d597c4c0b5b7d96279901bdf"
+  },
+  "ci": {
+    "push": {
+      "head": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+      "run": 52100231822,
+      "jobs": {
+        "all": "success",
+        "native": "success",
+        "core": "success",
+        "interop": "success",
+        "python": "success",
+        "proofs": "success"
+      },
+      "all_job": 161099199431,
+      "archive": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+      "source": "7fb9e2764214dc946d9cf901618bc1673106628058405c57d6627216a8301f9b",
+      "audit": "98a319c16ed64e133797aedc083ab63e42d4b46ade347196a5733b0b491bb79c"
+    },
+    "pull_request": {
+      "head": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+      "run": 52100265127,
+      "jobs": {
+        "all": "success",
+        "native": "success",
+        "core": "success",
+        "interop": "success",
+        "python": "success",
+        "proofs": "success"
+      },
+      "all_job": 161099303395,
+      "archive": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+      "source": "7fb9e2764214dc946d9cf901618bc1673106628058405c57d6627216a8301f9b",
+      "audit": "98a319c16ed64e133797aedc083ab63e42d4b46ade347196a5733b0b491bb79c"
+    }
+  }
+}
