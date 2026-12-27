@@ -974,6 +974,9 @@ def read_program(path, entry=None, fmt=None, paths=(), *, locations=None, family
             if info := read_info(path, expected=ir):
                 locations.update({(p["block"], p["instruction"]): p for p in info["locations"]})
         return ir
+    if fmt in ("qasm-ir2", "qir-ir2", "qpy-ir2"):
+        from .control_import import import_control
+        return import_control(data, fmt.removesuffix("-ir2"), filename=str(path))
     if fmt in ("ll", "qir"):
         from .qir import parse
         return kernel(parse(data.decode(), locations=locations, filename=str(path)))

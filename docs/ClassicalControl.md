@@ -867,6 +867,57 @@ The [feedback tests](../tests/test_control_feedback.py) compare all nine
 values exactly, including a pause between draws. Keep explicit samples
 for comparisons across different numerical implementations.
 
+## Import adaptive programs
+
+Select the version 2 reader explicitly. The suffix `-ir2` names the target
+control IR. The existing `--from qasm`, `qpy` and `qir` readers still use
+version 1. For example, convert a retry loop and run the imported graph.
+
+```sh
+bin/llvqm export examples/first-hit-v2.llqir --to qasm -o retry.qasm
+bin/llvqm compile retry.qasm --from qasm-ir2 -o retry.llqir
+bin/llvqm run retry.llqir --inputs '{"want":true}' --samples .75,.25
+```
+
+In Python, `llvqm.import_control(data, "qasm")` takes text or bytes.
+Use `"qpy"` for circuit bytes and `"qir"` for LLVM assembly text. For a
+path, use `llvqm.load(path, fmt="qpy-ir2", verify_only=True)`. The readers
+limit input to 16 MiB. Every resulting graph passes the common checker.
+Use `--to llcir` to require the classical subset. Gate-free controllers
+with no quantum resources run without a state vector.
+
+* **OpenQASM 3.0 and 3.1** require the optional `openqasm3[parser]` package.
+  Use top-level declarations, scalar Boolean and unsigned inputs of 1–64
+  bits, `uint[64]` and Boolean locals, statically indexed bit and qubit
+  registers, stores, comparisons, Boolean operations, `if`, `while`,
+  supported gates, measurements, resets and barriers. Use explicit
+  `output bit` declarations in public order. Without them, bit registers
+  except `llvqm_internal` supply the output. Local cells start at zero.
+  The only include is `stdgates.inc`. No user functions or dynamic indexing.
+* **QPY** additionally requires Qiskit. Load one circuit with bound gate
+  angles, top-level typed variables, captured wires, bit and variable
+  stores, if/else and while blocks. The reader follows the capture maps and
+  translates this subset into the same structured input language. Public
+  bits follow circuit order, with `llvqm_internal` reserved for scratch.
+  Custom instructions and open controls are unsupported.
+* **Adaptive QIR 2** uses no LLVM runtime. Read a single no-argument entry,
+  static handles, explicit labels, `i1` and unsigned `i64` values, phi nodes,
+  branches, selects, QIS calls and immediate measurement/result reads.
+  Output uses an array followed by Boolean records. Entry return code 1
+  becomes a failure. QIR omits the original diagnostic string. The writer
+  binds all ports before emission. Unknown calls and instructions fail
+  during reading. Supplied assembly is never executed.
+
+The readers recover register grouping and original input names from
+writer metadata where available. They reconstruct the instructions from
+the actual control flow. Scratch assignments and phi transfers preserve
+simultaneous updates. Block numbers, temporaries, step counts and trace
+addresses can change. Unsigned input widths become entry guards before
+the first effect. Subtraction needs an explicit underflow guard or the
+QIR minimum idiom. Addition and multiplication require a checked 64-bit
+range plan. Unsupported wrapping, narrowing and unproved bounds fail
+during import. The CLI stages output only after validation.
+
 ## Direct export
 
 The [export checker](../LLVQM/Control/Export.lean) reads LLCIR 2 and LLQIR 2.

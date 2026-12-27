@@ -1056,7 +1056,7 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
     p = argparse.ArgumentParser(prog="llvqm", allow_abbrev=False, description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm " + __version__)
     commands = p.add_subparsers(dest="command", required=True)
-    inputs = {name: ("llc", "llcir") for name in tools if name != "check-isa"}
+    inputs = {name: ("llc", "llcir", "qasm-ir2", "qir-ir2", "qpy-ir2") for name in tools if name != "check-isa"}
     for name in tools:
         sub = commands.add_parser(name, allow_abbrev=False)
         formats = FORMATS + inputs.get(name, ()) + (("oq",) if name in inputs else ())

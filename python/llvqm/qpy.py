@@ -42,23 +42,23 @@ def _check_header(data):
         raise Error("QPY circuit width limit exceeded")
 
 
-def decode(data, private, public):
+def decode(data, private, public, *, control=False):
     try:
         _check_header(data)
     except (struct.error, OverflowError, EOFError) as exc:
         raise Error(f"invalid QPY file: {exc}") from exc
     if sys.platform == "linux":
-        return _isolated(data, private, public)
-    return _decode(data, private, public)
+        return _isolated(data, private, public, control)
+    return _decode(data, private, public, control)
 
 
-def _isolated(data, private, public):
+def _isolated(data, private, public, control=False):
     """Keep Qiskit's eager and lazy nested allocations inside the same worker."""
     root = str(Path(__file__).resolve().parents[1])
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
                MKL_NUM_THREADS="1", RAYON_NUM_THREADS="1")
     env["PYTHONPATH"] = os.pathsep.join([root, *filter(None, sys.path)])
-    proc = subprocess.run([sys.executable, "-P", "-m", "llvqm.qpy", private, public],
+    proc = subprocess.run([sys.executable, "-P", "-m", "llvqm.qpy", private, public, str(int(control))],
                           env=env, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode:
         raise Error("QPY reader exceeded its memory limit or stopped unexpectedly")
@@ -85,25 +85,25 @@ def _worker():
     if sys.platform == "linux":
         _limit_memory()
     try:
-        text, registers = _decode(sys.stdin.buffer.read(), *sys.argv[1:])
+        text, registers = _decode(sys.stdin.buffer.read(), *sys.argv[1:3], sys.argv[3:] == ["1"])
         result = dict(text=text, registers=registers)
     except (Error, ValueError, TypeError, IndexError, KeyError, RecursionError) as exc:
         result = dict(error=str(exc))
     json.dump(result, sys.stdout, allow_nan=False)
 
 
-def _decode(data, private, public):
+def _decode(data, private, public, control=False):
     from qiskit import qpy
     from qiskit.exceptions import QiskitError
     try:
         circuits = qpy.load(io.BytesIO(data))
         # Qiskit also materializes nested instructions lazily while iterating.
-        return _convert(circuits, private, public)
+        return _convert(circuits, private, public, control)
     except (QiskitError, struct.error, OverflowError, EOFError) as exc:
         raise Error(f"invalid QPY file: {exc}") from exc
 
 
-def _convert(circuits, private, public):
+def _convert(circuits, private, public, control=False):
     from qiskit.circuit.classical import expr
     from qiskit.circuit import Clbit, ControlledGate
     from qiskit.circuit.library import get_standard_gate_name_mapping
@@ -127,6 +127,49 @@ def _convert(circuits, private, public):
         if region:
             lines.append(f"bit[{len(region)}] {name};")
         bits.update({b: f"{name}[{i}]" for i,b in enumerate(region)})
+    variables = {}
+    if control:
+        from qiskit.circuit.classical import types
+        if registers is None:
+            registers = [dict(name=r.name, width=len(r)) for r in circuit.cregs if r.name != private]
+            if sum(r["width"] for r in registers) != len(outputs):
+                raise Error("expected registered QPY outputs")
+        aliases = (circuit.metadata or {}).get("llvqm_inputs", {})
+        for port, group in [(True, circuit.iter_input_vars()), (False, circuit.iter_declared_vars())]:
+            for v in group:
+                ty = v.type
+                if isinstance(ty, types.Bool):
+                    name = "bool"
+                elif isinstance(ty, types.Uint) and 1 <= ty.width <= 64:
+                    name = f"uint[{ty.width}]"
+                else:
+                    raise Error(f"unsupported QPY type {ty}")
+                key = f"var_{len(variables)}"
+                variables[v.var] = key
+                init = "input " if port else ""
+                comment = " // " + json.dumps(aliases.get(v.name, v.name)) if port else ""
+                lines.append(f"{init}{name} {key};{comment}")
+
+    def expression(x, cs):
+        if isinstance(x, expr.Var):
+            return cs[x.var] if isinstance(x.var, Clbit) else variables[x.var]
+        if isinstance(x, expr.Value) and type(x.value) in (bool, int):
+            if isinstance(x.type, types.Bool) and x.value in (0, 1):
+                return str(bool(x.value)).lower()
+            if isinstance(x.type, types.Uint) and 0 <= x.value < 2**min(64, x.type.width):
+                return str(int(x.value))
+            raise Error("invalid QPY literal")
+        if isinstance(x, expr.Unary) and x.op.name == "LOGIC_NOT":
+            return f"!({expression(x.operand, cs)})"
+        if isinstance(x, expr.Cast) and isinstance(x.type, types.Uint) and x.type.width == 64:
+            return f"uint[64]({expression(x.operand, cs)})"
+        if isinstance(x, expr.Binary):
+            name = {"EQUAL": "==", "NOT_EQUAL": "!=", "LESS": "<", "LOGIC_AND": "&&",
+                    "LOGIC_OR": "||", "ADD": "+", "MUL": "*", "SUB": "-"}.get(x.op.name)
+            if name and (not isinstance(x.type, types.Uint) or x.type.width == 64):
+                return f"({expression(x.left, cs)} {name} {expression(x.right, cs)})"
+        raise Error(f"unsupported QPY expression {type(x).__name__}")
+
     standard = get_standard_gate_name_mapping()
 
     def number(val):
@@ -139,7 +182,27 @@ def _convert(circuits, private, public):
             op = row.operation
             q = [qs[b] for b in row.qubits]
             c = [cs[b] for b in row.clbits]
-            if op.name == "if_else":
+            if control and op.name in ("if_else", "while_loop"):
+                cond = op.condition
+                if isinstance(cond, tuple):
+                    bit, val = cond
+                    if not isinstance(bit, Clbit) or val not in (0, 1):
+                        raise Error("expected a single-bit condition")
+                    test = cs[bit] if val else "!" + cs[bit]
+                else:
+                    test = expression(cond, cs)
+                keyword = "while" if op.name == "while_loop" else "if"
+                lines.append(f"{keyword} ({test}) {{")
+                for i, body in enumerate(op.blocks):
+                    if i:
+                        lines.append("} else {")
+                    visit(body, dict(zip(body.qubits, q, strict=True)), dict(zip(body.clbits, c, strict=True)))
+                lines.append("}")
+            elif control and op.name == "store":
+                if not isinstance(op.lvalue, expr.Var):
+                    raise Error("unsupported QPY store destination")
+                lines.append(f"{expression(op.lvalue, cs)} = {expression(op.rvalue, cs)};")
+            elif op.name == "if_else":
                 if not isinstance(op.condition, tuple):
                     raise Error("unsupported QPY condition expression")
                 bit, value = op.condition
