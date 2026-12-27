@@ -27,6 +27,7 @@ CHECKER = BUILD / "bin/llvqm-checker"
 CHECKED = frozenset(("check", "checkClassical", "structure", "native", "pipeline", "projectivePipeline",
                      "route", "targetIR", "place", "opt", "group-wires", "kingston", "bind", "reducePeriods", "lower"))
 CANCELLATIONS = ("x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t")
+CONTROL_PASSES = ("control-const", "control-dead", "control-hoist")
 FOLD_PASSES = ("fold-phase", "fold-rotations", "fold-nested")
 PASSES = (*FOLD_PASSES[:2], *CANCELLATIONS, "merge-rz", "fold-nested")
 _DAGGERS = {"s": "sdg", "sdg": "s", "t": "tdg", "tdg": "t"}
@@ -634,6 +635,10 @@ def default_passes(ir, *, omit=()):
 
 def optimize(ir, passes=None):
     passes = None if passes is None else list(passes)
+    if passes and any(p in CONTROL_PASSES for p in passes):
+        for _, ir, _ in _run_stages(ir, passes, None):
+            pass
+        return ir
     if ir["format"] != "llvqm.ir/1":
         from .control_opt import gate_kernel, restore
         return restore(ir, gate_kernel(ir, "opt", passes=passes))
@@ -642,7 +647,7 @@ def optimize(ir, passes=None):
 
 def _stages(pipeline):
     # Mirror Checked.optimize. Adjacent cancellations share one stack.
-    for single, names in groupby(pipeline, lambda name: name in (*FOLD_PASSES, "merge-rz")):
+    for single, names in groupby(pipeline, lambda name: name in (*FOLD_PASSES, *CONTROL_PASSES, "merge-rz")):
         if single:
             for name in names:
                 yield [name]
@@ -654,17 +659,21 @@ def _run_stages(ir, pipeline, timings):
     def run(source, stage):
         if timings is not None:
             start = perf_counter_ns()
-        result = optimize(source, stage)
+        if stage[0] in CONTROL_PASSES:
+            from .control_opt import rewrite
+            result = rewrite(source, stage[0])
+        else:
+            result = optimize(source, stage), None
         if timings is not None:
             timings.append(dict(passes=list(stage), elapsedNs=perf_counter_ns()-start))
         return result
 
     pending = []
     for stage in _stages(default_passes(ir) if pipeline is None else pipeline):
-        ir = run(ir, stage)
-        yield stage, ir
+        ir, origins = run(ir, stage)
+        yield stage, ir, origins
         if stage != ["merge-rz"]:
-            pending = [] if stage[0] in FOLD_PASSES else stage
+            pending = [] if stage[0] in (*FOLD_PASSES, *CONTROL_PASSES) else stage
             continue
         # Each newly exposed pair triggers a productive retry of the group.
         while pending and any(
@@ -672,17 +681,30 @@ def _run_stages(ir, pipeline, timings):
             inverse_rule(a["name"], a["wires"], b["name"], b["wires"]) in pending
             for block in ir["blocks"] for a, b in zip(block["ops"], block["ops"][1:])
         ):
-            ir = run(ir, pending)
-            yield pending, ir
-            ir = run(ir, stage)
-            yield stage, ir
+            ir, _ = run(ir, pending)
+            yield pending, ir, None
+            ir, _ = run(ir, stage)
+            yield stage, ir, None
         pending = []
 
 
 def trace_steps(ir, pipeline, *, timings=None):
     """Yield each kernel result together with its reproducible rewrite record."""
-    for stage, result in _run_stages(ir, pipeline, timings):
+    for stage, result, origins in _run_stages(ir, pipeline, timings):
         changes = []
+        if origins is not None:
+            updated = {b["id"]: b for b in result["blocks"]}
+            for block in ir["blocks"]:
+                new = updated.get(block["id"])
+                if new != block:
+                    changes.append(dict(block=block["id"], start=0, original=block["ops"],
+                                        replacement=new["ops"] if new else [],
+                                        terminator=new["term"] if new else None,
+                                        params=new["params"] if new else None))
+            yield result, {"pass": stage[0], "before": digest(ir), "after": digest(result),
+                           "changes": changes, "origins": origins}
+            ir = result
+            continue
         for index, (before, after) in enumerate(zip(ir["blocks"], result["blocks"], strict=True)):
             a, b = before["ops"], after["ops"]
             if a == b:
@@ -952,6 +974,9 @@ def read_program(path, entry=None, fmt=None, paths=(), *, locations=None, family
             if info := read_info(path, expected=ir):
                 locations.update({(p["block"], p["instruction"]): p for p in info["locations"]})
         return ir
+    if fmt in ("qasm-ir2", "qir-ir2", "qpy-ir2"):
+        from .control_import import import_control
+        return import_control(data, fmt.removesuffix("-ir2"), filename=str(path))
     if fmt in ("ll", "qir"):
         from .qir import parse
         return kernel(parse(data.decode(), locations=locations, filename=str(path)))

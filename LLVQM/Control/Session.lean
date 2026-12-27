@@ -18,6 +18,7 @@ private structure Config where
   classicalOnly : Bool
   row : Draws
   profile : Option Bool := none
+  resume : Option SavedCursor := none
   deriving FromJson
 
 private def decode {α} [FromJson α] (line : String) : IO α :=
@@ -77,6 +78,19 @@ def serveShots (build : IR.Bindings → Nat → Result Plan) (marker := "") : IO
       | none => seeded row.seed.toUInt64 row.shot
     IO.ofExcept (plan.start inputs sample row.shot cfg.traceLimit (some 16777216))
   let mut r ← startRow cfg.row
+  let portable := marker.isEmpty && !plan.legacy && !profiling
+  if let some cursor := cfg.resume then
+    unless portable && cursor.qubits == plan.qubits && cursor.qubits.getD 0 ≤ 20 do
+      throw (IO.userError "checkpoint requires portable IR 2 with at most 20 qubits")
+    if let some samples := cfg.row.samples then
+      if cursor.draws > samples.size then throw (IO.userError "checkpoint draw exceeds sample row")
+    let n := (plan.qubits.map fun q => 2^q).getD 0
+    let mut words := Array.emptyWithCapacity n
+    for i in [:n:4096] do
+      let chunk : Array (Nat × Nat) ← decode (← input.getLine)
+      unless chunk.size == min 4096 (n-i) do throw (IO.userError "invalid checkpoint chunk size")
+      words := words ++ chunk
+    r ← IO.ofExcept (r.restore cursor words)
   let mut counts := Counts.start plan.entry
   let observe (s : Shot) (p : Counts) :=
     send (if profiling then s.json.setObjVal! "profile" p.json else s.json)
@@ -85,7 +99,18 @@ def serveShots (build : IR.Bindings → Nat → Result Plan) (marker := "") : IO
     let line ← input.getLine
     if line.isEmpty then break
     let cmd := line.trimAscii.toString
-    if let ["snapshot", offset, limit] := cmd.splitOn " " then
+    if portable && cmd == "checkpoint" then
+      match r.checkpoint with
+      | .ok cursor => send (Json.mkObj [("cursor", Lean.toJson cursor)])
+      | .error msg => send (Json.mkObj [("error", .str msg)])
+    else if let ["words", offset] := cmd.splitOn " " then
+      unless portable do throw (IO.userError "checkpoint requires portable IR 2")
+      let some state := r.state? | throw (IO.userError "no quantum state")
+      let some i := offset.toNat? | throw (IO.userError "expected a checkpoint offset")
+      let chunk := (state.amplitudes.extract i (min state.amplitudes.size (i+4096))).map
+        fun z => (z.re.toBits.toNat, z.im.toBits.toNat)
+      send (Json.mkObj [("words", Lean.toJson chunk)])
+    else if let ["snapshot", offset, limit] := cmd.splitOn " " then
       let some i := offset.toNat? | throw (IO.userError "expected an offset")
       let some n := limit.toNat? | throw (IO.userError "expected an amplitude limit")
       match r.snapshot i n with

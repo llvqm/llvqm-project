@@ -215,6 +215,95 @@ def Shot.steps (r : Shot) : Nat :=
   | .running s | .failed _ s => s.steps
   | .returned _ n => n
 
+/-- A portable cursor names the next action. Its environment contains the
+    block parameters and exactly the results preceding that action. -/
+structure SavedCursor where
+  block : Nat
+  instruction : Nat
+  steps : Nat
+  draws : Nat
+  qubits : Option Nat
+  frame : Json
+  deriving Lean.FromJson, Lean.ToJson
+
+def Shot.checkpoint (r : Shot) : Result SavedCursor := do
+  let .running s := r.status | throw "checkpoint requires a running shot"
+  if r.legacy then throw "checkpoint requires version 2"
+  let mut fields := []
+  for (key, v) in s.frame.values do
+    let x ← match v with
+      | .bool b => pure (Json.bool b)
+      | .nat n => do
+        if n.log2 > 332192 then throw "checkpoint natural exceeds 100000 digits"
+        let digits := toString n
+        if digits.length > 100000 then throw "checkpoint natural exceeds 100000 digits"
+        pure (Json.str digits)
+    fields := (key, x) :: fields
+  return ⟨s.block, s.instruction, s.steps, r.draws, s.program.qubits, Json.mkObj fields⟩
+
+/-- Reconstruct types from the checked plan. No instruction, gate or
+    measurement runs during this scan. -/
+private def SavedCursor.machine (c : SavedCursor) (start : Machine) : Result Machine := do
+  let p := start.program
+  let some block := p.block? c.block | throw "unknown checkpoint block"
+  if c.instruction > block.ops.length || c.steps < c.instruction || c.draws > c.steps ||
+      (c.block != p.entry && c.steps == c.instruction) then throw "invalid checkpoint cursor"
+  let mut types : LocalTypes.Locals := {}
+  for x in block.params do types := types.insert x.name x.type
+  let mut consumed := 0
+  for act in block.ops.take c.instruction do
+    match act with
+    | .compute out op args =>
+      types ← LocalTypes.checkInstruction types (.compute out op args)
+    | .measure out _ =>
+      types := types.insert out .bool
+      consumed := consumed + 1
+    | .reset .. => consumed := consumed + 1
+    | .call .. => throw "cannot checkpoint host callbacks"
+    | _ => pure ()
+  unless consumed ≤ c.draws && c.draws - consumed ≤ c.steps - c.instruction do
+    throw "inconsistent checkpoint draw count"
+  let mut env : Frame := {}
+  for (key, raw) in (← c.frame.getObj?).toList do
+    let some t := types[key]? | throw s!"unexpected checkpoint local '{key}'"
+    let v ← match t, raw with
+      | .bool, .bool b => pure (Value.bool b)
+      | .nat, .str digits => do
+        if digits.utf8ByteSize > 100000 then throw "checkpoint natural exceeds 100000 digits"
+        let some n := digits.toNat? | throw "invalid checkpoint natural"
+        unless toString n == digits do throw "noncanonical checkpoint natural"
+        pure (Value.nat n)
+      | _, _ => throw s!"checkpoint type mismatch for '{key}'"
+    env ← env.bind key v start.limit
+    types := types.erase key
+  unless types.isEmpty do throw "missing checkpoint locals"
+  return ⟨p, start.limit, env, block.ops.drop c.instruction, block.term,
+          c.block, c.instruction, c.steps⟩
+
+def Shot.restore (initial : Shot) (c : SavedCursor) (words : Array (Nat × Nat)) :
+    Result Shot := do
+  let .running start := initial.status | throw "expected a fresh shot"
+  unless !initial.legacy && start.steps == 0 && start.program.qubits == c.qubits do
+    throw "incompatible checkpoint program"
+  let s ← c.machine start
+  let vector ← match c.qubits with
+    | none => do
+      unless words.isEmpty && c.draws == 0 do throw "unexpected classical checkpoint state"
+      pure none
+    | some n => do
+      unless n ≤ 20 && words.size == 2^n do throw "checkpoint state dimension mismatch"
+      let mut amps := Array.emptyWithCapacity words.size
+      let mut norm := 0.0
+      for (a, b) in words do
+        unless a < 2^64 && b < 2^64 do throw "invalid checkpoint float encoding"
+        let z : StateVector.Amplitude := ⟨Float.ofBits a.toUInt64, Float.ofBits b.toUInt64⟩
+        norm := norm + z.normSq
+        amps := amps.push z
+      unless norm.isFinite && (norm - 1.0).abs < 1.0e-7 do throw "invalid checkpoint state norm"
+      pure (some ({amplitudes := amps, draws := c.draws} : StateVector.State))
+  let limit := if initial.traceLimit == 0 then 0 else c.steps + initial.traceLimit
+  return {initial with status := .running s, vector, traceLimit := limit}
+
 -- Preserve the exact binary64 value in debug records.
 private def number (x : Float) : Json :=
   (Json.parse (Number.render x)).toOption.getD .null

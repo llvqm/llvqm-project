@@ -12,7 +12,7 @@ from llvqm.debug_info import SourceMap, publish, saved_map, sidecar
 from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, record_request_error
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
-from llvqm.core import (EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
+from llvqm.core import (CONTROL_PASSES, EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
                         compile_objects, kernel, optimize_level, run_samples, run_shots)
 
 
@@ -34,9 +34,10 @@ def _export_phase(text):
 
 def _passes(text):
     names = text.split(",") if text else []
+    available = (*PASSES, *CONTROL_PASSES)
     for name in names:
-        if name not in PASSES:
-            raise argparse.ArgumentTypeError(f"unknown pass {name!r}, choose from {', '.join(PASSES)}")
+        if name not in available:
+            raise argparse.ArgumentTypeError(f"unknown pass {name!r}, choose from {', '.join(available)}")
     return names
 
 
@@ -169,7 +170,8 @@ def _optimization(parser, *, debug=False, allow_pipeline=True):
     ), strict=True):
         parser.add_argument(f"-O{level}", action="store_const", const=level, dest="level", help=description)
     if allow_pipeline:
-        parser.add_argument("--passes", type=_passes, help="ordered list of passes from " + ", ".join(PASSES))
+        parser.add_argument("--passes", type=_passes, help="ordered list of passes from " +
+                            ", ".join((*PASSES, *CONTROL_PASSES)))
     if debug:
         return
     parser.add_argument("-fopt-info", action="store_true", help="explain applied logical optimizations")
@@ -839,7 +841,7 @@ def _results(results, args):
     return ("\n".join(rows) + "\n").encode()
 
 
-def _control_run(a, ir, parser, *, transform=None):
+def _control_run(a, ir, parser, *, transform=None, checkpoint_info=None):
     from llvqm import ControlSession
     from llvqm.artifacts import strict_json
 
@@ -858,14 +860,31 @@ def _control_run(a, ir, parser, *, transform=None):
         parser.error("--inputs requires a JSON object")
     if transform:
         ir = ir.optimized(transform)
+    capacity = 20 if a.max_qubits is None else a.max_qubits
+    if a.save_checkpoint or a.restore_checkpoint:
+        from llvqm.checkpoint import MAX_QUBITS
+        capacity = min(capacity, MAX_QUBITS)
+    if a.restore_checkpoint:
+        live = ControlSession.restore(ir, a.restore_checkpoint, max_qubits=capacity, trace_limit=a.trace_limit)
+    else:
+        live = ControlSession(ir, inputs, samples=a.samples, seed=a.seed, bindings=() if transform else a.bind,
+                              max_qubits=capacity, trace_limit=a.trace_limit, jit=a.jit)
+    if (a.restore_checkpoint or a.save_checkpoint) and (a.level is not None or a.optimization.requested):
+        def specialize(program, bindings):
+            a.bind = bindings
+            return _optimize_tool(a, program, checkpoint_info)[0]
+        live._specialize_checkpoint(specialize)
     try:
-        with ControlSession(ir, inputs, samples=a.samples, seed=a.seed, bindings=() if transform else a.bind,
-                            max_qubits=20 if a.max_qubits is None else a.max_qubits,
-                            trace_limit=a.trace_limit, jit=a.jit) as session:
+        with live as session:
             result = session.advance(0)
             if "draws" not in result and (a.shots is not None or a.counts or a.samples is not None
                                           or a.seed is not None or a.max_qubits is not None):
                 parser.error("classical IR takes --inputs and no quantum execution options")
+            if a.save_checkpoint:
+                result = session.advance(a.max_steps)
+                session.save_checkpoint(a.save_checkpoint)
+                print(json.dumps(result))
+                return 0
             if a.session:
                 for line in sys.stdin:
                     try:
@@ -1054,7 +1073,7 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
     p = argparse.ArgumentParser(prog="llvqm", allow_abbrev=False, description="Compile, check and execute Lean quantum circuits.")
     p.add_argument("--version", action="version", version="llvqm " + __version__)
     commands = p.add_subparsers(dest="command", required=True)
-    inputs = {name: ("llc", "llcir") for name in tools if name != "check-isa"}
+    inputs = {name: ("llc", "llcir", "qasm-ir2", "qir-ir2", "qpy-ir2") for name in tools if name != "check-isa"}
     for name in tools:
         sub = commands.add_parser(name, allow_abbrev=False)
         formats = FORMATS + inputs.get(name, ()) + (("oq",) if name in inputs else ())
@@ -1103,6 +1122,8 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             sub.add_argument("--inputs", help="version 2 classical inputs as a JSON object")
             sub.add_argument("--trace-limit", type=_natural, default=0,
                              help="include the first N events of each shot in JSON")
+            sub.add_argument("--save-checkpoint", type=Path, help="save a live shot after --max-steps")
+            sub.add_argument("--restore-checkpoint", type=Path, help="continue a saved interpreter shot")
             control = sub.add_mutually_exclusive_group()
             control.add_argument("--max-steps", type=_natural, help="limit each shot to N steps")
             control.add_argument("--session", action="store_true",
@@ -1169,6 +1190,19 @@ def _optimize_tool(a, ir, info):
 def _run_tool(a, p, source):
     diagnostic_input(a.input)
     if a.command == "run":
+        if a.save_checkpoint or a.restore_checkpoint:
+            if a.jit or a.shots is not None or a.counts or a.session or a.samples_file:
+                p.error("checkpoints require one interpreter shot without --jit or --session")
+            if a.restore_checkpoint and (a.inputs is not None or a.seed is not None or
+                                         a.samples is not None or a.bind):
+                p.error("checkpoint already supplies inputs, bindings and draws")
+            if a.save_checkpoint:
+                if a.max_steps is None or a.output:
+                    p.error("--save-checkpoint requires --max-steps and reports the cursor on stdout")
+                if a.input != "-" and Path(a.input).resolve() == a.save_checkpoint.resolve():
+                    p.error("checkpoint must not overwrite the program")
+            if a.restore_checkpoint and a.output and a.restore_checkpoint.resolve() == Path(a.output).resolve():
+                p.error("output must not overwrite a checkpoint")
         if a.samples_file and a.shots is not None:
             p.error("--samples-file cannot be combined with --shots")
         if a.shots is not None and a.shots < 1:
@@ -1216,7 +1250,7 @@ def _run_tool(a, p, source):
     if isinstance(ir, ControlSource):
         if a.warnings:
             p.error("circuit warnings require version 1")
-        if a.command == "run":
+        if a.command == "run" and not (a.save_checkpoint or a.restore_checkpoint):
             def transform(details, program):
                 info = SourceMap.start(program, ir.locations(details)) if track else None
                 return _optimize_tool(a, program, info)[0]
@@ -1256,6 +1290,11 @@ def _run_tool(a, p, source):
             info = saved_map(a.input, ir)
         else:
             info = SourceMap.start(ir, locations)
+    if a.command == "run" and (a.save_checkpoint or a.restore_checkpoint):
+        if ir["format"] != "llvqm.ir/2":
+            p.error("checkpoints require portable IR version 2")
+        # A restore supplies the optimizer's bindings before validation.
+        return _control_run(a, ir, p, checkpoint_info=info)
     ir, info = _optimize_tool(a, ir, info)
     if a.command == "run":
         if ir["format"] == "llvqm.ir/2":

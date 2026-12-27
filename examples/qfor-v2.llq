@@ -1,0 +1,21 @@
+llq 2
+
+-- Measure a pair's parity using an ancilla allocated by the caller.
+control def parityOf (left right anc : Qubit) : Bool := do
+  reset anc
+  qfor static data in [left, right] do
+    cx data anc
+  let bit ← measure anc
+  return bit
+
+control def readPairs (one : Bool) : Bool × Bool := do
+  let d0 ← qubit
+  let d1 ← qubit
+  let d2 ← qubit
+  let a ← qubit
+  if one then gate .x d0
+  let s ← parityOf d0 d1 a
+  let t ← parityOf d1 d2 a
+  return (s, t)
+
+#run readPairs (input Bool "one")

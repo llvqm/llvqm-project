@@ -10,6 +10,23 @@ open Lean Elab Command
 syntax (name := controlDef) "control " "def " ident ("(" ident+ " : " term ")")*
   " : " term " := " term : command
 
+-- Keep both words available as identifiers in ordinary Lean code.
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qforStatic := leading_parser
+  atomic (nonReservedSymbol "qfor " (includeIdent := true) >> nonReservedSymbol "static ") >>
+    (Parser.ident <|> "_") >> " in " >> withForbidden "do" termParser >> " do " >> doSeq
+
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qwhileLoop := leading_parser
+  atomic (nonReservedSymbol "qwhile " (includeIdent := true) >>
+    withForbidden "using" termParser >> " using ") >>
+    "[" >> sepBy Parser.ident ", " >> "]" >> " do " >> doSeq
+
+open Lean.Parser Lean.Parser.Term in
+@[doElem_parser high] def qrepeatLoop := leading_parser
+  atomic (nonReservedSymbol "qrepeat " (includeIdent := true) >> " using ") >>
+    "[" >> sepBy Parser.ident ", " >> "]" >> optional " do " >> doSeq
+
 private structure Scope where
   functions : List Name
   locals : NameSet := {}
@@ -46,17 +63,120 @@ private def named (e : Syntax) : CommandElabM String := do
   unless e.isIdent do throwErrorAt e "expected a name"
   return e.getId.toString
 
-private def layout (ty : Syntax) : CommandElabM Term :=
-  `(LLVQM.Control.Source.Layout.shape $(⟨ty⟩):term)
+private def shapeTerm : Shape → CommandElabM Term
+  | .integer k => `(LLVQM.Control.Source.Shape.integer $(quote k))
+  | .scalar .nat => `(LLVQM.Control.Source.Shape.scalar .nat)
+  | .scalar .bool => `(LLVQM.Control.Source.Shape.scalar .bool)
+  | .unit => `(LLVQM.Control.Source.Shape.unit)
+  | .pair a b => do `(LLVQM.Control.Source.Shape.pair $(← shapeTerm a) $(← shapeTerm b))
+  | .optional a => do `(LLVQM.Control.Source.Shape.optional $(← shapeTerm a))
+  | .sum a b => do `(LLVQM.Control.Source.Shape.sum $(← shapeTerm a) $(← shapeTerm b))
+  | .field k a b => do `(LLVQM.Control.Source.Shape.field $(quote k) $(← shapeTerm a) $(← shapeTerm b))
+  | .array n a => do `(LLVQM.Control.Source.Shape.array $(quote n) $(← shapeTerm a))
+  | .vector n => `(LLVQM.Control.Source.Shape.vector $(quote n))
 
-private def annotation (s : Syntax) : CommandElabM Term := do
+private def dataShape (ty : Syntax) (value : Syntax := .missing) : CommandElabM Shape := do
+  let (fn,args) := application ty
+  let array := fn == `Array && args.size == 1
+  if array && (unparen value)[0].getAtomVal != "#[" then
+    throwErrorAt ty "expected an array literal here, use Vector T n for a fixed layout"
+  let t : Term := ⟨if array then args[0]! else ty⟩
+  let shape ← liftTermElabM <| do Inspect.dataType (← Term.elabType t)
+  let n := (unparen value)[1].getSepArgs.size
+  let shape := if !array then shape else if shape == .scalar .bool then Shape.vector n else .array n shape
+  if shape.width > 100000 then throwErrorAt ty "data layout exceeds 100000 lanes"
+  return shape
+
+private def layout (ty : Syntax) (value : Syntax := .missing) : CommandElabM Term := do
+  let shape ← dataShape ty value
+  match shape with
+  | .scalar _ => `(LLVQM.Control.Source.Layout.shape $(⟨ty⟩):term)
+  | _ => shapeTerm shape
+
+private def annotation (s value : Syntax) : CommandElabM Term := do
   if s.getNumArgs == 0 then `(none)
-  else `(some $(← layout s[0][1]))
+  else `(some $(← layout s[0][1] value))
+
+private def digits? (e : Syntax) : Option String := do
+  if let some n := e.isNatLit? then return toString n
+  if e[0].getAtomVal == "-" then return "-" ++ toString (← e[1].isNatLit?)
+  none
+
+private def pattern (p : Syntax) : CommandElabM (Name × Name) := do
+  let app := p.isOfKind ``Parser.Term.app
+  let head := if app then p[0] else p
+  let name := if head.isOfKind ``Parser.Term.dotIdent then head[1].getId else head.getId
+  if name == `none && !app then return (name,`_)
+  unless app && p[1].getNumArgs == 1 && (p[1][0].isIdent || p[1][0][0].getAtomVal == "_") do
+    throwErrorAt p "expected a constructor with one pattern variable"
+  return (name, if p[1][0].isIdent then p[1][0].getId else `_)
+
+private abbrev ReadExpr := Scope → Syntax → CommandElabM Term
+
+private def recordExpr (expression : ReadExpr) (s : Scope) (e : Syntax) : CommandElabM Term := do
+  unless e[1].getNumArgs == 0 && e[3][0].getNumArgs == 0 && e[4].getNumArgs == 0 do
+    throwErrorAt e "use explicit field assignments in declaration order"
+  let mut v ← `(.unit)
+  for f in e[2][0].getSepArgs.reverse do
+    let k ← named f[0][0]
+    unless f[0][1].getNumArgs == 0 && f[1][2][0].getAtomVal == ":=" do
+      throwErrorAt f "expected field := value"
+    v ← `(.field $(quote k) $(← expression s f[1][2][2]) $v)
+  return v
+
+private def matchExpr (expression : ReadExpr) (s : Scope) (e : Syntax) : CommandElabM Term := do
+  let alts := e[5][0].getArgs
+  unless alts.size == 2 && e[3].getNumArgs == 1 && e[3][0][0].getNumArgs == 0 &&
+      e[1].getNumArgs == 0 && e[2].getNumArgs == 0 do
+    throwErrorAt e "expected a two-arm match on one Sum or Option"
+  let subject ← expression s e[3][0][1]
+  let arms : Array (Name × String × Term) ← alts.mapM fun arm => do
+    unless arm[1].getNumArgs == 1 && arm[1][0].getNumArgs == 1 do
+      throwErrorAt arm "expected a single pattern"
+    let (k,x) ← pattern arm[1][0][0]
+    let rhs ← expression {s with locals := s.locals.insert x} arm[3]
+    pure (k,x.toString,rhs)
+  let first : Nat := if arms[0]!.1 == `inl || arms[0]!.1 == `none then 0 else 1
+  let (kl,l,a) := arms[first]!
+  let (kr,r,b) := arms[1-first]!
+  let opt := kl == `none && kr == `some
+  unless opt || (kl == `inl && kr == `inr) do
+    throwErrorAt e "expected both inl/inr or none/some patterns"
+  return ← `(.cases $subject $(quote opt) $(quote l) $a $(quote r) $b)
+
+private def dataExpr (expression : ReadExpr) (s : Scope) (e : Syntax) : CommandElabM (Option Term) := do
+  if let some ds := digits? e then return some (← `(.numeral $(quote ds)))
+  if e[0].getAtomVal == "-" && e.getNumArgs == 2 then
+    return some (← `(.prim .sub [.convert "Int" (.numeral "0"), $(← expression s e[1])]))
+  if let first :: rest := e.getId.components then
+    if s.locals.contains first then
+      let mut v : Term ← `(.localVar $(quote first.toString))
+      for k in rest do v ← `(.project $v $(quote k.toString))
+      return some v
+  if e.isOfKind ``Parser.Term.proj then
+    let key := if e[2].isIdent then e[2].getId.toString else e[2][0].getAtomVal
+    return some (← `(.project $(← expression s e[0]) $(quote key)))
+  if e.isOfKind ``Parser.Term.typeAscription && e[3].getNumArgs == 1 then
+    let ty ← layout e[3][0] e[1]
+    return some (← `(.typed $ty $(← expression s e[1])))
+  if e[0].getAtomVal == "#[" then
+    let items ← e[1].getSepArgs.mapM (expression s)
+    return some (← `(.array [$items,*]))
+  if e[2].getAtomVal == "[" && e[6].getAtomVal == "?" then
+    return some (← `(.index $(← expression s e[0]) $(← expression s e[3])))
+  if e.isOfKind ``Parser.Term.structInst then return some (← recordExpr expression s e)
+  if e.isOfKind ``Parser.Term.«match» then return some (← matchExpr expression s e)
+  if e.isOfKind ``Parser.Term.app && e[0].isOfKind ``Parser.Term.dotIdent then
+    let tag := e[0][1].getId
+    unless (tag == `inl || tag == `inr) && e[1].getNumArgs == 1 do
+      throwErrorAt e "expected .inl or .inr with one value"
+    return some (← `(.inject $(quote (tag == `inr)) $(← expression s e[1][0])))
+  return none
 
 private partial def expression (s : Scope) (raw : Syntax) : CommandElabM Term := do
   let e := unparen raw
   let t : Term := ⟨e⟩
-  if e.isIdent && s.locals.contains e.getId then return ← `(.localVar $(quote e.getId.toString))
+  if let some x ← dataExpr expression s e then return x
   if e.isIdent && e.getId == `none then return ← `(.absent)
   if e.isOfKind ``Parser.Term.tuple then
     if e[1].getNumArgs == 0 then return ← `(.unit)
@@ -87,6 +207,11 @@ private partial def expression (s : Scope) (raw : Syntax) : CommandElabM Term :=
         return ← `(.prim .not [$test])
       return test
   let (name, args) := application e
+  if name == `widen && args.size == 1 then return ← `(.convert "Int" $(← expression s args[0]!))
+  if name == `narrow && args.size == 2 then
+    let k ← named args[0]!
+    unless (intLimits k).isSome do throwErrorAt args[0]! "expected a fixed-width integer type"
+    return ← `(.convert $(quote k) $(← expression s args[1]!))
   if name == `some && args.size == 1 then return ← `(.present $(← expression s args[0]!))
   if name == `select && args.size == 3 then
     let xs ← args.mapM (expression s)
@@ -100,6 +225,23 @@ private partial def expression (s : Scope) (raw : Syntax) : CommandElabM Term :=
 private def listItems (e : Syntax) : CommandElabM (Array Syntax) := do
   unless e[0].getAtomVal == "[" do throwErrorAt e "expected a static list"
   return e[1].getSepArgs
+
+private def staticDomain (e : Syntax) : CommandElabM Term := do
+  let bound (x : Syntax) : CommandElabM Nat := do
+    let some n := x.isNatLit?
+      | throwErrorAt x "qfor static requires a literal bound, use while for runtime bounds"
+    return n
+  match e with
+  | `([ : $stop ]) => `(.range 0 $(quote (← bound stop)))
+  | `([ $start : $stop ]) =>
+    let lo ← bound start
+    let hi ← bound stop
+    if hi < lo then throwErrorAt e "qfor static upper bound must be at least the lower bound"
+    `(.range $(quote lo) $(quote hi))
+  | `([$xs,*]) =>
+    let names ← xs.getElems.mapM (fun x => named x)
+    `(.wires $(quote names.toList))
+  | _ => throwErrorAt e "qfor static expects [:stop], [start:stop] or a list of wires"
 
 private def checkHost (s : Scope) (f : Syntax) : CommandElabM Ident := do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
@@ -141,7 +283,8 @@ private def action (s : Scope) (name : String) (mutFlag : Bool) (ty : Term)
 
 private def effect (s : Scope) (e : Syntax) : CommandElabM Term := do
   let (fn, args) := application e
-  if (← s.helper fn).isSome then return ← action s "_" false (← `(some .unit)) e
+  if (← s.helper fn).isSome then
+    return ← action s "_" false (← `(some (LLVQM.Control.Source.Layout.shape Unit))) e
   if fn == `fail && args.size == 1 then
     let some msg := args[0]!.isStrLit? | throwErrorAt e "expected a literal diagnostic"
     return ← `(.fail $(quote msg))
@@ -200,7 +343,7 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
           pure (decl[0][0], decl[2], decl[4])
         else throwErrorAt st "expected a simple local binding"
       let name ← named id
-      let ann ← annotation ty
+      let ann ← annotation ty val
       if arrow then
         if (application val).1 == `qubit && ty.getNumArgs > 0 then
           throwErrorAt ty "use an unannotated static qubit binding"
@@ -215,11 +358,27 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
       result ← `(.assign $(quote (← named d[0][0])) $(← expression s d[4]))
     else if kind == ``Parser.Term.doIf then
       let yes ← statements s st[3]
+      -- Collect callback metadata in the same order as the resulting body.
+      let alts ← st[4].getArgs.mapM fun arm => statements s arm[3]
       let mut no ← if st[5].getNumArgs == 0 then pure #[] else statements s st[5][1]
-      for arm in st[4].getArgs.reverse do
-        let alt ← statements s arm[3]
+      for arm in st[4].getArgs.reverse, alt in alts.reverse do
         no := #[← located arm (← `(.branch $(← condition s arm[1]) [$alt,*] [$no,*]))]
       result ← `(.branch $(← condition s st[1]) [$yes,*] [$no,*])
+    else if kind == ``qforStatic then
+      let id := st[2]
+      let binder := if id.isIdent then id.getId.toString else "_"
+      let domain ← staticDomain st[4]
+      let scope := if id.isIdent then {s with locals := s.locals.insert id.getId} else s
+      let inner ← statements scope st[6]
+      result ← `(.staticFor $(quote binder) $domain [$inner,*])
+    else if kind == ``Parser.Term.doFor then
+      throwErrorAt st "use 'qfor static' for finite expansion or 'while' for runtime iteration"
+    else if kind == ``qwhileLoop || kind == ``qrepeatLoop then
+      let test := kind == ``qwhileLoop
+      let wires ← st[if test then 4 else 3].getSepArgs.mapM named
+      let cond ← if test then `(some $(← expression s st[1])) else `(none)
+      let inner ← statements s st[if test then 7 else 6]
+      result ← `(.loop $cond [$inner,*] (some $(quote wires.toList)))
     else if kind == ``Parser.Term.doWhile || kind == ``Parser.Term.doRepeat then
       let test := kind == ``Parser.Term.doWhile
       let i := if test then 2 else 1
@@ -227,7 +386,7 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
         throwErrorAt st "unsupported loop clause"
       let inner ← statements s st[if test then 5 else 3]
       let cond ← if test then `(some $(← condition s st[1])) else `(none)
-      result ← `(.loop $cond [$inner,*])
+      result ← `(.loop $cond [$inner,*] none)
     else if kind == ``Parser.Term.doBreak then result ← `(.exitLoop)
     else if kind == ``Parser.Term.doContinue then result ← `(.next)
     else if kind == ``Parser.Term.doReturn then
@@ -244,6 +403,16 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
     body := body.push (← located st result)
   return body
 
+private def isWireType (ty : Term) : CommandElabM Bool := do
+  let id := unparen ty
+  unless id.isIdent do return false
+  -- A bare Qubit also works without opening LLVQM. Respect a shadowing
+  -- declaration and recognize abbreviations of LLVQM.Qubit.
+  if id.getId == `Qubit && (← resolveGlobalName id.getId).isEmpty then return true
+  liftTermElabM do
+    let type ← Term.elabType ty
+    return (← Lean.Meta.whnf type).isConstOf ``LLVQM.Qubit
+
 private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspecting : Bool)
     (hosts : Option (IO.Ref (Array Json))) :
     CommandElabM Term := do
@@ -251,9 +420,16 @@ private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspect
   let mut locals : NameSet := {}
   for group in cmd[3].getArgs do
     let ty : Term := ⟨group[3]⟩
+    let isWire ← isWireType ty
+    let shape ← if isWire then pure Shape.unit else dataShape ty
     for id in group[1].getArgs do
       let n ← named id
-      params := params.push (← `(LLVQM.Control.Param.mk $(quote n) (LLVQM.Control.Source.Scalar.ty $ty)))
+      let param ← if isWire then `(LLVQM.Control.Source.Formal.wire $(quote n))
+        else if !(shape matches .scalar _) then
+          `(LLVQM.Control.Source.Formal.data $(quote n) $(← shapeTerm shape))
+        else `(LLVQM.Control.Source.Formal.scalar
+          (LLVQM.Control.Param.mk $(quote n) (LLVQM.Control.Source.Scalar.ty $ty)))
+      params := params.push param
       locals := locals.insert id.getId
   let ret ← layout cmd[5]
   let doTerm := cmd[7]
@@ -262,6 +438,7 @@ private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspect
   `(LLVQM.Control.Source.Fn.mk $(quote name.toString) [$params,*] $ret [$body,*])
 
 private def argument (arg : Syntax) : CommandElabM Term := do
+  if let some ds := digits? (unparen arg) then return ← `(.number $(quote ds))
   let (fn, args) := application arg
   if fn == `input then
     unless args.size == 2 do throwErrorAt arg "expected input TYPE \"name\""
@@ -332,7 +509,8 @@ private def processFile (input : Parser.InputContext) (classical asModule : Bool
         withRef cmd do LLC.checkedCommand (← `(def $id := $value)) true
         unless (← get).messages.hasErrors do
           Inspect.validate cmd classical name
-          if let some records := hosts then Inspect.record cmd name (← records.get)
+          unless (← get).messages.hasErrors do
+            if let some records := hosts then Inspect.record cmd name (← records.get)
       else
         defs := defs.push (← capture cmd value)
     else if let `(#run $value:term) := cmd then

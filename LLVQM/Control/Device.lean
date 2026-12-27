@@ -356,7 +356,7 @@ def request (text : String) : Result String := do
   let schedule : Flow := {qubits := p.qubits, registers := p.registers, coefficients := p.coefficients,
                           params := p.params, blocks := s.blocks}
   let _ ← schedule.validate
-  let ranges := p.blocks.map fun b => (b.id, table.getD b.id [])
+  let ranges := p.blocks.map fun b => (b.id, (table.getD b.id {}).caps)
   return (Json.mkObj [("blocks", toJson s.blocks), ("labels", toJson s.labels),
                       ("sites", toJson s.sites), ("ranges", toJson ranges)]).compress
 

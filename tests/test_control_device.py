@@ -193,6 +193,13 @@ class Kingston(Project):
 
 
 class Native(Project):
+    def test_static_wire_pairs_on_h2(self):
+        file = self.root/"pairs.bc"
+        self.cli("-march=h2", EX/"qfor-v2.llq", "--inputs", '{"one":true}', "-o", file)
+        native = h2.read(file.read_bytes())
+        schedule = flow(native["qubits"], native["blocks"], native["width"])
+        self.assertEqual(llvqm.run(schedule, [.25, .75, .25, .75])["bits"], [True, False])
+
     def test_feedback_on_h2_and_forte(self):
         build = llvqm.build(DEVICE/"feedback.llq", targets=["h2", "forte"], budget=1, output_dir=self.root,
                             samples=[.25, .9], jit=True, report=self.root/"view.html")

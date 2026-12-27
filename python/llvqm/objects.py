@@ -124,6 +124,10 @@ def _symbols(index):
                 or not isinstance(f.get("calls"), list) or not all(map(text, f["calls"]))
                 or not isinstance(f.get("hosts"), list)):
             raise Error("invalid .oq control definition")
+        if "expandedCalls" in f:
+            calls = f["expandedCalls"]
+            if not isinstance(calls, list) or not all(map(text, calls)) or not set(calls).issubset(f["calls"]):
+                raise Error("invalid .oq expanded control calls")
         for h in f["hosts"]:
             if not (fields(h, "name", "type", "label") and module(h.get("module")) and located(h)):
                 raise Error("invalid .oq host reference")

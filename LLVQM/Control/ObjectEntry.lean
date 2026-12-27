@@ -61,6 +61,19 @@ private def param (e : Lean.Expr) : Option Param := do
   let_expr Scalar.ty _ inst := ty | failure
   return ⟨← string name, ← scalar inst⟩
 
+private def formal (e : Lean.Expr) : Option Formal := do
+  match_expr (meta := false) e with
+  | Formal.scalar p => return .scalar (← param p)
+  | Formal.data n ty => return .data (← string n) (← Inspect.concreteShape ty)
+  | Formal.wire n => return .wire (← string n)
+  | _ => failure
+
+private def domain (e : Lean.Expr) : Option StaticDomain := do
+  match_expr (meta := false) e with
+  | StaticDomain.range lo hi => return .range (← natural lo) (← natural hi)
+  | StaticDomain.wires ns => return .wires (← many ns string)
+  | _ => failure
+
 private partial def shape (inst : Lean.Expr) : Option Shape := do
   match_expr (meta := false) inst with
   | instLayoutOfScalar _ s => return .scalar (← scalar s)
@@ -71,6 +84,7 @@ private partial def shape (inst : Lean.Expr) : Option Shape := do
   | _ => failure
 
 private def layout (e : Lean.Expr) : Option Shape := do
+  if let some t := Inspect.concreteShape e then return t
   let_expr Layout.shape _ inst := e | failure
   shape inst
 
@@ -94,6 +108,17 @@ private def signature (e : Lean.Expr) : Option Callback := do
 private partial def expression (e : Lean.Expr) : Option Source.Expr := do
   match_expr (meta := false) e with
   | literal _ inst x => return .lit (← value inst x)
+  | Source.Expr.numeral s => return .numeral (← string s)
+  | Source.Expr.typed ty x => return .typed (← layout ty) (← expression x)
+  | Source.Expr.array xs => return .array (← many xs expression)
+  | Source.Expr.field k a b => return .field (← string k) (← expression a) (← expression b)
+  | Source.Expr.project v k => return .project (← expression v) (← string k)
+  | Source.Expr.index a i => return .index (← expression a) (← expression i)
+  | Source.Expr.convert k x => return .convert (← string k) (← expression x)
+  | Source.Expr.inject b x => return .inject (← flag b) (← expression x)
+  | Source.Expr.cases x opt l a r b =>
+    return .cases (← expression x) (← flag opt) (← string l) (← expression a)
+      (← string r) (← expression b)
   | Source.Expr.localVar n => return .localVar (← string n)
   | Source.Expr.prim op xs =>
     let some (.str ns name) := op.constName? | failure
@@ -119,7 +144,9 @@ private partial def statement (e : Lean.Expr) : Option Stmt := do
     return .call (← optional n string) (← flag writable) (← optional ty layout)
       (← string callee) (← many args expression)
   | Stmt.branch c yes no => return .branch (← expression c) (← many yes statement) (← many no statement)
-  | Stmt.loop c body => return .loop (← optional c expression) (← many body statement)
+  | Stmt.loop c body qs =>
+    return .loop (← optional c expression) (← many body statement) (← optional qs (many · string))
+  | Stmt.staticFor n d body => return .staticFor (← string n) (← domain d) (← many body statement)
   | Stmt.exitLoop => return .exitLoop
   | Stmt.next => return .next
   | Stmt.ret x => return .ret (← expression x)
@@ -130,6 +157,7 @@ private partial def statement (e : Lean.Expr) : Option Stmt := do
 
 private def argument (e : Lean.Expr) : Option Argument := do
   match_expr (meta := false) e with
+  | Argument.number d => return .number (← string d)
   | Argument.port p => return .port (← param p)
   | constant _ inst x => return .constant (← value inst x)
   | _ => failure
@@ -147,7 +175,7 @@ private def definition (decls : Decls) (name : Name) : Option Fn := do
   let_expr Fn.mk n args ty stmts := (← body decls name) | failure
   let n ← string n
   _root_.guard (n == name.getPrefix.toString)
-  return ⟨n, ← many args param, ← layout ty, ← many stmts statement⟩
+  return ⟨n, ← many args formal, ← layout ty, ← many stmts statement⟩
 
 private abbrev Selection := List Fn × Entry × String
 
@@ -176,6 +204,7 @@ private partial def unparen (e : Syntax) : Syntax :=
 private def simpleArg (raw : Syntax) : Option Argument := do
   let e := unparen raw
   if let some n := e.isNatLit? then return .constant (.nat n)
+  if e[0].getAtomVal == "-" then return .number ("-" ++ toString (← e[1].isNatLit?))
   if e.isIdent && e.getId == `true then return .constant (.bool true)
   if e.isIdent && e.getId == `false then return .constant (.bool false)
   _root_.guard (e.isOfKind ``Parser.Term.app && e[0].isIdent && e[0].getId == `input)

@@ -47,7 +47,65 @@ def swap():
     return ir
 
 
+def count_up():
+    """The body swaps the two operands before incrementing the index."""
+    n, i, limit = dict(ref="n"), dict(ref="i"), dict(ref="limit")
+    p = graph(term=dict(op="jump", edge=dict(target=1, args=[dict(nat="0"), n])))
+    p["inputs"] = p["blocks"][0]["params"] = [dict(name="n", type="Nat")]
+    p["registers"] = [dict(name="out", width=1)]
+    ps = [dict(name=x, type="Nat") for x in ("i", "limit")]
+    p["blocks"].extend([
+        dict(id=1, params=ps, ops=[compute("lt", "more", "i", "limit")],
+             term=dict(op="br", cond=dict(ref="more"), one=dict(target=2, args=[limit, i]),
+                       zero=dict(target=3, args=[i, limit]))),
+        dict(id=2, params=ps, ops=[compute("add", "next", "limit", 1)],
+             term=dict(op="jump", edge=dict(target=1, args=[dict(ref="next"), i]))),
+        dict(id=3, params=ps, ops=[compute("eq", "equal", "i", "limit")],
+             term=dict(op="return", bits=[dict(ref="equal")]))])
+    return p
+
+
+def guarded_add():
+    n = dict(ref="n")
+    p = graph(compute("lt", "safe", "n", MAX), term=dict(
+        op="br", cond=dict(ref="safe"), one=dict(target=1, args=[n]),
+        zero=dict(target=2, args=[])))
+    p["inputs"] = p["blocks"][0]["params"] = [dict(name="n", type="Nat")]
+    p["registers"] = [dict(name="out", width=1)]
+    p["blocks"].extend([
+        dict(id=1, params=[dict(name="x", type="Nat")],
+             ops=[compute("add", "next", "x", 1), compute("eq", "last", "next", MAX)],
+             term=dict(op="return", bits=[dict(ref="last")])),
+        dict(id=2, params=[], ops=[], term=dict(op="return", bits=[dict(bool=False)]))])
+    return p
+
+
 class ControlExport(unittest.TestCase):
+    def test_guarded_increment_and_induction(self):
+        for ir in [guarded_add(), count_up()]:
+            for fmt in ("qasm", "qpy", "qir", "cudaq"):
+                req = dict(program=ir, inputs={"n": str(MAX)} if fmt == "qir" else {},
+                           inputBits=64, bindings=[], target=fmt)
+                self.assertEqual(check(req, "--plan2")["format"], fmt)
+            self.assertIn(b"uint[64]", llvqm.export(ir, "qasm", input_bits=64))
+            self.assertIn(b"uint64_t", llvqm.export(ir, "cudaq", input_bits=64))
+            self.assertIn(b"icmp ult i64", llvqm.export(ir, "qir", inputs={"n": str(MAX)}))
+        for n in (0, 3, 16):
+            self.assertEqual(llvqm.run(count_up(), inputs={"n": str(n)})["bits"], [True])
+        ir = guarded_add()
+        term = ir["blocks"][0]["term"]
+        term["zero"] = term["one"]
+        ir["blocks"].pop()
+        with self.assertRaisesRegex(llvqm.Error, "block 1, instruction 0.*next.*uint"):
+            llvqm.export(ir, "qasm", input_bits=64)
+        # The false arm of MAX-1 < n gives n ≤ MAX-1.
+        ir = guarded_add()
+        b = ir["blocks"][0]
+        b["ops"] = [compute("lt", "safe", MAX-1, "n")]
+        t = b["term"]
+        t["one"], t["zero"] = t["zero"], t["one"]
+        self.assertTrue(llvqm.export(ir, "qasm", input_bits=64))
+
     def test_only_certified_plans_reach_the_writers(self):
         req = dict(program=arithmetic(), inputs={}, inputBits=None, bindings=[])
         for fmt, sub, select, xor in [("qasm", "guardSub", "choose", "different"),
@@ -213,6 +271,8 @@ class Interop(unittest.TestCase):
         parity = json.loads(PARITY.read_text())
         for ir, opts, ports in [(hit, {}, {"port0": "want"}), (hit, dict(inputs=WANT), {}),
                                 (parity, dict(input_bits=12), {"port0": "n"}),
+                                (guarded_add(), dict(input_bits=64), {"port0": "n"}),
+                                (count_up(), dict(input_bits=64), {"port0": "n"}),
                                 (arithmetic(), {}, {}), (swap(), {}, {})]:
             qc, = qpy.load(io.BytesIO(llvqm.export(ir, "qpy", **opts)))
             self.assertEqual(qc.metadata["llvqm_registers"], ir["registers"])
@@ -290,6 +350,95 @@ class Interop(unittest.TestCase):
             self.assertEqual(list(measurements), [])
             output = next(r for r in qc.cregs if r.name == "llvqm_out")
             self.assertEqual([state[b] for b in output], expected["bits"])
+
+
+class ImportControl(unittest.TestCase):
+    def test_dynamic_roundtrips(self):
+        same = swap()
+        same["blocks"][1]["term"]["one"]["target"] = 1
+        same["registers"] = [dict(name="right", width=1), dict(name="left", width=1)]
+        hit = json.loads(HIT.read_text())
+        hit["blocks"][1]["ops"].append(dict(op="reset", wire=0))
+        for fmt in ("qasm", "qpy", "qir"):
+            for p, inputs, row in [(hit, WANT, [.75, .25, .25, .75]), (swap(), {}, []),
+                                   (same, {}, []), (arithmetic(), {}, []),
+                                   (count_up(), {"n": "7"}, []), (guarded_add(), {"n": str(MAX)}, []),
+                                   (json.loads(PARITY.read_text()), {"n": "5"}, [])]:
+                with self.subTest(fmt=fmt, inputs=inputs, bits=p["registers"]):
+                    opts = dict(inputs=inputs) if fmt == "qir" else dict(input_bits=64)
+                    q = llvqm.import_control(llvqm.export(p, fmt, **opts), fmt)
+                    self.assertEqual(q["registers"], p["registers"])
+                    expected = llvqm.run(p, row, inputs=inputs)
+                    actual = llvqm.run(q, row, inputs={} if fmt == "qir" else inputs, max_steps=2000)
+                    for field in ("bits", "status", "draws"):
+                        self.assertEqual(actual.get(field), expected.get(field))
+
+    def test_external_qasm_and_cli(self):
+        src = """OPENQASM 3.0;
+input uint[8] n;
+output bit a;
+output bit b;
+bool again = true;
+while (again) {
+  a = bit(n < uint[64](7));
+  again = false;
+}
+b = !a;
+"""
+        q = llvqm.import_control(src, "qasm")
+        self.assertEqual([r["name"] for r in q["registers"]], ["a", "b"])
+        self.assertEqual(llvqm.run(q, inputs={"n": "6"})["bits"], [True, False])
+        self.assertEqual(llvqm.run(q, inputs={"n": "256"})["status"], "failed")
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"out.llcir"
+            cmd = [CLI, "compile", "-", "--from", "qasm-ir2", "-o", path]
+            ok = subprocess.run(cmd, input=src, text=True, capture_output=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(json.loads(path.read_text()), q)
+            saved = path.read_bytes()
+            bad = subprocess.run(cmd, input=src.replace("!a", "n - 2"), text=True, capture_output=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("line", bad.stderr)
+            self.assertEqual(path.read_bytes(), saved)
+        for rhs in ["uint[64](n) - uint[64](7)", "uint[64](18446744073709551615) + uint[64](1)"]:
+            with self.assertRaisesRegex(llvqm.Error, "underflow|cannot prove"):
+                llvqm.import_control(src.replace("n < uint[64](7)", f"{rhs} < uint[64](9)"), "qasm")
+
+    def test_external_qpy(self):
+        from qiskit import QuantumCircuit, qpy
+        c = QuantumCircuit(1, 1)
+        again = c.add_var("again", True)
+        with c.while_loop(again):
+            c.x(0)
+            c.measure(0, 0)
+            c.store(again, False)
+        f = io.BytesIO()
+        qpy.dump(c, f)
+        p = llvqm.import_control(f.getvalue(), "qpy")
+        self.assertEqual(llvqm.run(p, [.4], max_steps=100)["bits"], [True])
+        with self.assertRaisesRegex(llvqm.Error, "QPY"):
+            llvqm.import_control(f.getvalue()[:10], "qpy")
+
+    def test_external_phi_and_failure(self):
+        src = """define i64 @main() #0 {
+start:
+  br label %test
+test:
+  %again = phi i1 [ true, %start ], [ false, %test ]
+  br i1 %again, label %test, label %stop
+stop:
+  ret i64 1
+}
+attributes #0 = { "entry_point" "qir_profiles"="adaptive_profile" "required_num_qubits"="0" "required_num_results"="0" }
+!0 = !{i32 1, !"qir_major_version", i32 2}
+"""
+        q = llvqm.import_control(src, "qir")
+        self.assertEqual(llvqm.run(q, max_steps=20)["status"], "failed")
+        for bad in [src.replace("%start", "%unknown"), src.replace("%again = phi", "%again = load"),
+                    src.replace("ret i64 1", "call void @unsupported()\n  ret i64 0"),
+                    src.replace("ret i64 1", "%z = sub i64 0, 1\n  ret i64 1")]:
+            with self.assertRaisesRegex(llvqm.Error, "block .*line"):
+                llvqm.import_control(bad, "qir")
 
 
 class Native(unittest.TestCase):

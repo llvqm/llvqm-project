@@ -7,6 +7,65 @@ namespace LLVQM.Control.Source
 open Exact Backend
 variable {σ : Type}
 
+/-- All slices and simultaneous transfers use the same lane count. -/
+theorem Shape.width_eq_types (s : Shape) : s.types.length = s.width := by
+  induction s <;> simp_all [types, width, Nat.add_assoc, Nat.add_comm]
+
+def TypedRow (s : Shape) (vs : List Value) : Prop := vs.map Value.type = s.types
+
+theorem row_split {a b : Shape} {xs ys : List Value} (x : TypedRow a xs) (y : TypedRow b ys) :
+    TypedRow (.pair a b) (xs ++ ys) ∧
+    (xs ++ ys).take a.width = xs ∧ (xs ++ ys).drop a.width = ys := by
+  have len : xs.length = a.width := by simpa [Shape.width_eq_types] using congrArg List.length x
+  simp [TypedRow, Shape.types, show xs.map Value.type = a.types from x,
+    show ys.map Value.type = b.types from y, ← len]
+
+theorem variant_typed {a b : Shape} {xs ys : List Value} (x : TypedRow a xs) (y : TypedRow b ys)
+    (tag : Bool) : TypedRow (.sum a b) (.bool tag :: (xs ++ ys)) := by
+  exact congrArg (List.cons Ty.bool) (row_split x y).1
+
+theorem select_row {s : Shape} {xs ys : List Value} (x : TypedRow s xs) (y : TypedRow s ys)
+    (tag : Bool) :
+    ((xs.zip ys).map fun p => if tag then p.1 else p.2) = (if tag then xs else ys) ∧
+      TypedRow s (if tag then xs else ys) := by
+  have len : xs.length = ys.length := by
+    simpa using congrArg List.length (Eq.trans x (Eq.symm y))
+  constructor
+  · clear x y
+    induction xs generalizing ys with
+    | nil => cases ys <;> simp_all
+    | cons a xs ih =>
+      cases ys with
+      | nil => simp at len
+      | cons b ys =>
+        simp at len
+        specialize ih len
+        cases tag <;> simp_all
+  · cases tag <;> assumption
+
+theorem signed_lanes (l r : Nat) :
+    intLanes ((l : Int) - r) = (l - r, r - l) ∧
+    (((l - r : Nat) : Int) - (r - l : Nat)) = (l : Int) - r := by
+  simp [intLanes]
+  omega
+
+theorem signed_ops (p n q m : Nat) :
+    let a := (p : Int) - n
+    let b := (q : Int) - m
+    ((↑(p+q : Nat) : Int) - ↑(n+m : Nat) = a+b) ∧
+    ((↑(p+m : Nat) : Int) - ↑(n+q : Nat) = a-b) ∧
+    (p+m < n+q ↔ a < b) ∧ (p+m = n+q ↔ a = b) ∧
+    ((↑(p*q+n*m : Nat) : Int) - ↑(p*m+n*q : Nat) = a*b) := by
+  dsimp
+  refine ⟨by omega, by omega, by omega, by omega, ?_⟩
+  simp only [Int.sub_mul, Int.mul_sub]
+  omega
+
+theorem checked_narrow {k : String} {hi lo : Nat} (h : intLimits k = some (hi,lo)) (z : Int) :
+    fitsInteger k (intLanes z).1 (intLanes z).2 = true ↔ -(lo : Int) ≤ z ∧ z ≤ hi := by
+  simp [fitsInteger, intLanes, h]
+  omega
+
 namespace Projection
 
 def Agree (l : Projection) (a b : Env) : Prop := ∀ x, l.live.contains x → a x = b x
@@ -328,3 +387,67 @@ theorem lower_sound {classical : Bool} {functions : List Fn} {entry : Entry}
   exact keptRun
 
 end LLVQM.Control.Source
+
+/-! Local conditions for graph rewrites. They concern observations in the
+    old frame and are independent of the number of visits to a block. -/
+namespace LLVQM.Control.Exact.Rewrite
+
+def literal : Value → Operand
+  | .bool b => .bool b
+  | .nat n => .nat n
+
+def replace (known : String → Option Value) : Operand → Operand
+  | .ref x => ((known x).map literal).getD (.ref x)
+  | x => x
+
+def Sound (known env : Env) : Prop :=
+  ∀ x v, known x = some v → env x = some v
+
+theorem join {a b env : Env} (h : Sound a env ∨ Sound b env) :
+    Sound (fun x => if a x = b x then a x else none) env := by
+  intro x v hv
+  change (if a x = b x then a x else none) = some v at hv
+  split at hv
+  · rcases h with ha | hb
+    · exact ha x v hv
+    · apply hb x v
+      exact Eq.trans (Eq.symm (by assumption)) hv
+  · contradiction
+
+theorem substitute {known env : Env} (h : Sound known env) (args : List Operand) :
+    (args.map (replace known)).mapM (read env) = args.mapM (read env) := by
+  have one (x : Operand) : read env (replace known x) = read env x := by
+    cases x with
+    | ref x =>
+      cases eq : known x with
+      | none => simp [replace, eq]
+      | some v =>
+        have yes := h x v eq
+        cases v <;> simp [read, replace, eq, yes, literal]
+    | _ => rfl
+  induction args with
+  | nil => rfl
+  | cons x xs ih => simp [List.mapM_cons, one, ih]
+
+theorem constant_branch (p : Program) (env : Env) (c : Operand) (b : Bool) (yes no : Edge)
+    (h : bit env c = .ok b) :
+    next p ⟨env, [], .br c yes no⟩ = next p ⟨env, [], .jump (if b then yes else no)⟩ := by
+  simp [next, h, bind, Except.bind]
+
+theorem dead {env dst : Env} {name : String} {op : Prim} {args : List Operand}
+    (h : assign env false (.compute name op args) = .ok dst)
+    (x : String) (live : x ≠ name) : dst x = env x := by
+  simp only [assign, bind, Except.bind, pure, Except.pure] at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  cases h
+  simp [live]
+
+theorem invariant {pre loop : Env} {initial carried : List Operand} {op : Prim}
+    {vs : List Value} {v : Value} (init : initial.mapM (read pre) = .ok vs)
+    (stable : carried.mapM (read loop) = initial.mapM (read pre))
+    (eval : op.eval vs = .ok v) (name : String) :
+    assign loop false (.compute name op carried) = .ok (Function.update loop name (some v)) := by
+  simp [assign, stable, init, eval, bind, Except.bind, pure, Except.pure]
+
+end LLVQM.Control.Exact.Rewrite
