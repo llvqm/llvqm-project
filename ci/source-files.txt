@@ -90,6 +90,7 @@ ci/check_ux.py
 ci/host_image.py
 ci/host_sdk.sh
 ci/host_trials.py
+ci/linker_bundle.py
 ci/linux/NOTICE.md
 ci/linux/README.md
 ci/linux/libuv/LICENSE
@@ -98,6 +99,7 @@ ci/linux/libuv/inet-license.txt
 ci/linux/libuv/tree-license.txt
 ci/linux/mimalloc/LICENSE
 ci/linux_bundle.py
+ci/macos/README.md
 ci/package.py
 ci/source-files.txt
 docs/ABI.md
@@ -124,6 +126,7 @@ docs/Phase.md
 docs/ProfileCost.md
 docs/QJIT.md
 docs/Reports.md
+docs/RustLinker.md
 docs/UX.md
 docs/Verification.md
 docs/cudaq/nvidia.json
@@ -190,6 +193,14 @@ lakefile.toml
 lean-toolchain
 native/control.c
 native/qlink.c
+native/qlink/Cargo.lock
+native/qlink/Cargo.toml
+native/qlink/rust-toolchain.toml
+native/qlink/src/execute.rs
+native/qlink/src/image.rs
+native/qlink/src/lto.rs
+native/qlink/src/main.rs
+native/qlink/src/plan.rs
 native/runtime.c
 profiles/README.md
 profiles/forte.json
@@ -334,6 +345,7 @@ python/llvqm/report.py
 python/llvqm/response.py
 python/llvqm/result.py
 python/llvqm/routing.py
+python/llvqm/rust_link.py
 python/llvqm/search.py
 python/llvqm/source.py
 python/llvqm/standalone.py
@@ -411,6 +423,7 @@ tests/test_release.py
 tests/test_report.py
 tests/test_reproducible.py
 tests/test_routing.py
+tests/test_rust_link.py
 tests/test_search.py
 tests/test_stages.py
 tests/test_standalone.py

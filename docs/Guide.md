@@ -174,7 +174,10 @@ Version 2 links the static runtime with `leanc`. It accepts source, object
 and library inputs, including Lean callbacks, or one checked data file.
 See [native host linking](HostLink.md#link-a-version-2-program) for the
 session protocol and the macOS options `-arch`, `-mmacosx-version-min` and
-`--lean-sdk`. The examples below use version 1.
+`--lean-sdk`. A source build can also select the
+[experimental Rust linker](RustLinker.md#use-the-rust-linker) with
+`--linker=rust` for either version, including host LTO and macOS
+cross-CPU links. The examples below use version 1.
 
 For version 1 use a matching set of `clang`, `llvm-link` and `opt`, plus the system C
 headers and linker. Set `LLVM_BIN` to their LLVM directory if necessary.

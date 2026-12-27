@@ -91,7 +91,7 @@ def relink_inputs(work, inputs):
     return json.loads(cli(work,"qlink","--check-abi",*OBJECTS))["profile"]
 
 
-def check_negative(scratch, inputs, sdks):
+def check_negative(scratch, inputs, sdks, *, linker="python"):
     """Check dependency drift, SDK version and a wrong-CPU library before publishing."""
     results = {}
     work = scratch/"mismatch"
@@ -103,7 +103,7 @@ def check_negative(scratch, inputs, sdks):
         (Path(src)/"Decision.lean").write_text(changed)
         cli(src, "llvqm", "-g", "-c", "Decision.lean")
         shutil.copyfile(Path(src)/"Decision.oq", work/"Decision.oq")
-    results["transitive"] = cli(work,"qlink",*OBJECTS,"-o","previous",
+    results["transitive"] = cli(work,"qlink","--linker",linker,*OBJECTS,"-o","previous",
                                 reject=("Feedback", "Decision", "ABI import mismatch", "rebuild"))
     require(app.read_bytes() == b"keep", "dependency failure replaced output")
     (work/"Decision.oq").write_bytes(inputs["Decision.oq"])
@@ -117,7 +117,7 @@ def check_negative(scratch, inputs, sdks):
             version = (ROOT/"lean-toolchain").read_text().strip().split(":v")[-1]
             test.write_text(header.read_text().replace(f'"{version}"','"0.0.0"'))
             cpu = target.split("-")[1]
-            args = [*OBJECTS, "-arch", cpu, "--lean-sdk", wrong, "-o", "previous"]
+            args = ["--linker", linker, *OBJECTS, "-arch", cpu, "--lean-sdk", wrong, "-o", "previous"]
             results[target+"-version"] = cli(work,"qlink",*args,reject=(cpu,"expected Lean "+version,"Install"))
             require(app.read_bytes()==b"keep", "version failure replaced output")
             shutil.copyfile(header,test)
@@ -175,12 +175,12 @@ def stages(work, inputs, flags):
     return exact, sha(json.dumps(logical, sort_keys=True, ensure_ascii=False).encode())
 
 
-def link(work, output, inputs, target, sdk, flags, variant):
+def link(work, output, inputs, target, sdk, flags, variant, *, linker="python"):
     output.mkdir()
     args = OBJECTS if variant=="objects" else ARCHIVE
     saved = {name:(work/name).stat() for name in (OBJECTS if variant=="objects"
                                                   else ["Main.oq","lib/libFeedback.aq"])}
-    options = ["-O1","-g","-save-temps","-flto" if flags[1]=="1" else "-fno-lto",
+    options = ["--linker",linker,"-O1","-g","-save-temps","-flto" if flags[1]=="1" else "-fno-lto",
                "-fhost-lto" if flags[3]=="1" else "-fno-host-lto"]
     if target in MAC:
         options.extend(["-arch",target.split("-")[1],"-mmacosx-version-min="+MINIMUM,"--lean-sdk",sdk])
@@ -222,9 +222,9 @@ def pack(out, key, app):
         shutil.copyfileobj(source,dest)
 
 
-def portable_link(work, app, target, sdk):
+def portable_link(work, app, target, sdk, *, linker="python"):
     """Use the same archive, selecting only the feedback loop without hosts."""
-    options = ["-v", "-O1", "-fhost-lto", *ARCHIVE, "--entry", ENTRY, "-o", app]
+    options = ["-v", "--linker", linker, "-O1", "-fhost-lto", *ARCHIVE, "--entry", ENTRY, "-o", app]
     if target in MAC:
         options.extend(["-arch",target.split("-")[1],"-mmacosx-version-min="+MINIMUM,"--lean-sdk",sdk])
     start = perf_counter()
@@ -259,7 +259,7 @@ def route(package, scratch, common, target, sdk, info):
                     directory = None
                     src = scratch/("all objects" if variant=="objects" else "common")
                     files = common
-                row, exact = link(src,case/variant,files,target,sdk,flags,variant)
+                row, exact = link(src,case/variant,files,target,sdk,flags,variant,linker=info["linker"])
                 row["directory"] = directory
                 programs[key] = row
                 app = case/variant/"app"
@@ -274,13 +274,13 @@ def route(package, scratch, common, target, sdk, info):
                       f"{row['executable']['bytes']} bytes",flush=True)
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         app = Path(tmp).resolve()/"app"
-        portable = portable_link(scratch/"common", app, target, sdk)
+        portable = portable_link(scratch/"common", app, target, sdk, linker=info["linker"])
         pack(package, "portable", app)
     write(package/"build.json", dict(info, target=target, tools=tools, runtime=runtime, portable=portable,
                                     programs=programs, comparisons=comparisons))
 
 
-def build(output, cross_sdk):
+def build(output, cross_sdk, *, linker="python"):
     developer = machine()
     sdk = Path(command(ROOT,"lean","--print-prefix")).resolve()
     sdks = {developer:sdk}
@@ -293,9 +293,9 @@ def build(output, cross_sdk):
         scratch = Path(tmp).resolve()
         common, profile, _ = compile_fixture(scratch/"common")
         require(relink_inputs(scratch/"all objects",common) == profile, "relocated ABI differs")
-        info = dict(identity=identity(), developer=developer, system=platform.platform(),
+        info = dict(identity=identity(), developer=developer, system=platform.platform(), linker=linker,
                     profile=profile, commonInputs=hashes(common),
-                    negative=check_negative(scratch,common,sdks))
+                    negative=check_negative(scratch,common,sdks,linker=linker))
         for target, sdk in sdks.items():
             route(output/(developer+"-to-"+target),scratch,common,target,sdk,info)
         require(info["identity"] == identity(), "source changed during the build")

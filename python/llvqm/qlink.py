@@ -4,7 +4,7 @@ from itertools import islice
 from pathlib import Path
 import tempfile
 
-from . import executable, logical_link, machine, optimization, qir, standalone
+from . import executable, logical_link, machine, optimization, qir, rust_link, standalone
 from . import host_lto as host_lto_module
 from .abi import Session
 from .control import ControlSource
@@ -208,12 +208,17 @@ def _host_commands(work, count, stages, executable, tool, target=None, *, host_l
         yield [*cc, "-O2", linked, "-lm", "-o", work/"program"], None
 
 
-def _host(circuits, work, stages, *, index=None, keep=None, target=None, host_lto=False):
+def _host_sources(circuits, index):
     sources = {"host.c": _driver(circuits)}
     if index:
         sources["host.c"] += executable.declaration(index)
     for i, ir in enumerate(circuits):
         sources[f"part{i}.qir"] = qir.render_part(ir, i, len(circuits))
+    return sources
+
+
+def _host(circuits, work, stages, *, index=None, keep=None, target=None, host_lto=False):
+    sources = _host_sources(circuits, index)
     try:
         commands = _host_commands(work, len(circuits), stages, bool(index), qir.llvm, target,
                                   host_lto=host_lto)
@@ -249,7 +254,7 @@ def _host(circuits, work, stages, *, index=None, keep=None, target=None, host_lt
 
 def _build(circuits, output, temps=None, files=None, *, maps=None, level=0, arch=None, tune="generic",
            debug=False, target=None, entry=None, control=None, options=optimization.Options(),
-           lto=False, host_lto=False, inputs=None, cost=None, root=None):
+           lto=False, host_lto=False, inputs=None, cost=None, root=None, helper=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp).resolve()
@@ -265,7 +270,9 @@ def _build(circuits, output, temps=None, files=None, *, maps=None, level=0, arch
                                      lto=lto, host_lto=host_lto)
             if control:
                 standalone.build(work, program, details, ir, limit, bindings, target, index, files,
-                                 host_lto=host_lto)
+                                 host_lto=host_lto, helper=helper)
+            elif helper:
+                rust_link.build_qir(helper, work, _host_sources(circuits, index), index, files)
             else:
                 _host(circuits, work, HOST_STAGES if temps else (), index=index, keep=files, target=target,
                       host_lto=host_lto)
@@ -494,7 +501,7 @@ def check_link_output(files, output):
 def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings=(), max_qubits=20,
          allow_legacy=False, dependencies=None, level=0, temps=None, warnings=None, debug=False,
          arch=None, tune="generic", target=None, options=optimization.Options(), lto=False, host_lto=False,
-         device_inputs=None, cost=None):
+         device_inputs=None, cost=None, linker="python"):
     from .deps import staged_dependencies
     files = [Path(p) for p in inputs]
     output = Path(output)
@@ -513,6 +520,7 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
         raise Error(f"output is a directory: {sidecar(output)}")
     if not arch and target is None:
         target = executable.Target.select()
+    helper = rust_link.select(linker, None if arch else target)
     track = debug or arch or options.reporting or options.requested or bool(temps) or bool(stages)
     if target and target.sdk and output.resolve().is_relative_to(target.sdk.resolve()):
         raise Error(f"refusing to overwrite target SDK: {output}")
@@ -556,4 +564,4 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
     with staged_dependencies(dependencies, [output]):
         _build(circuits, output, temps, keep, maps=maps, level=level, arch=arch, tune=tune, debug=debug,
                entry=name, target=target, control=control, options=options, lto=lto, host_lto=host_lto,
-               inputs=device_inputs, cost=cost, root=root)
+               inputs=device_inputs, cost=cost, root=root, helper=helper)

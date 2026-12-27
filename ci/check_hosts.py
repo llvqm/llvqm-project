@@ -285,12 +285,16 @@ def validate_route(doc, *, require_isolation=True):
 def reconcile(paths, output):
     table, traces, logical, common = {}, {}, {}, {}
     source = None
+    linker = None
     for path in paths:
         doc = read(path)
         dev, target = validate_route(doc)
         route = f"{dev}-to-{target}"
         require(route not in table, f"duplicate route {route}")
         build = doc["build"]
+        selected = build.get("linker", "python")
+        require(selected in ("python", "rust") and linker in (None, selected), "mixed or unknown host linkers")
+        linker = selected
         source = source or build["identity"]
         require(source == build["identity"], "mixed source revisions")
         if dev in MAC:
@@ -320,7 +324,7 @@ def reconcile(paths, output):
                 intermediateCount=len(rows[0]["intermediates"]), image=rows[0]["executable"]["image"],
                 index=rows[0]["executable"]["index"], comparison=build["comparisons"][flags])
     require(set(table) == {f"{a}-to-{b}" for a,b in ROUTES}, "missing host routes")
-    result = dict(identity=source, routes=table, traces=traces, logical=logical,
+    result = dict(identity=source, linker=linker, routes=table, traces=traces, logical=logical,
                   cleanBuilds=2*len(FLAGS)*len(ROUTES), reuseLinks=(len(FLAGS)+1)*len(ROUTES))
     write(output,result)
     print("5 routes, 20 pairs, 40 clean builds, 25 host relinks and 5 portable relinks passed.")
@@ -332,6 +336,7 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     b = sub.add_parser("build", help="build all target combinations on this developer machine")
     b.add_argument("--cross-sdk", type=Path, help="other Mac architecture's Lean SDK")
+    b.add_argument("--linker", choices=("python", "rust"), default="python", help="host linker for every route")
     b.add_argument("--output", type=Path, required=True, help="new directory for transfer packages")
     r = sub.add_parser("run", help="run one trusted transfer package on its native target")
     r.add_argument("source", type=Path)
@@ -343,7 +348,7 @@ def main():
     args = parser.parse_args()
     if args.action == "build":
         from host_trials import build
-        build(args.output, args.cross_sdk)
+        build(args.output, args.cross_sdk, linker=args.linker)
     elif args.action == "run":
         run_package(args.source, args.output, not args.local_smoke)
     else:
