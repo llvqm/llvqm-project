@@ -50,6 +50,7 @@ private structure Dependencies where
   planned : NameMap Nat := {}
   required : Array Nat := #[]
   libraries : NameMap System.FilePath := {}
+  fetchMembers : Bool := false
   requests : Array (List String × String) := #[]
 
 private def moduleParts (name : Name) : List String :=
@@ -60,6 +61,20 @@ private def libraryIndex (path? : Option String) : IO (NameMap System.FilePath) 
   let rows : Array (List String × System.FilePath) ←
     IO.ofExcept (Json.parse (← IO.FS.readFile path) >>= fromJson?)
   return rows.foldl (fun m (parts, file) => m.insert (parts.foldl Name.str .anonymous) file) {}
+
+/-- A streaming scan first reads one JSON string. The remaining lines
+    acknowledge members checked and extracted by the archive reader. -/
+private def scanInput (fetchMembers : Bool) : IO String := do
+  let input ← IO.getStdin
+  if fetchMembers then IO.ofExcept (Json.parse (← input.getLine) >>= fromJson?)
+  else input.readToEnd
+
+private def fetchMember (mod : Name) (path : String) : IO Unit := do
+  let output ← IO.getStdout
+  output.putStrLn ("llvqm.member/1 " ++ (toJson (moduleParts mod, path)).compress)
+  output.flush
+  unless (← (← IO.getStdin).getLine).trimAscii == "ok".toSlice do
+    throw (IO.userError s!"archive reader did not provide {path}")
 
 /-- Inspect just this module's declarations. Never evaluate a manifest. -/
 private def readManifest (info : ModuleData) (mod : Name) (chain : String)
@@ -143,11 +158,14 @@ private partial def visit (opts : ObjectOptions) (stdlib : System.FilePath) (mod
     return
   let member? := (← get).libraries.find? mod
   let (file, isObject) ← resolveImport opts mod path member?
-  -- The driver materializes only reachable members, then repeats the header
-  -- walk before any elaboration. Explicit inputs retain their usual priority.
+  -- Resolve explicit inputs first. Resume this same header walk only
+  -- after the reader has verified the selected archive member.
   if member? == some file && !(← file.pathExists) then
-    modify fun d => { d with seen := d.seen.insert mod, requests := d.requests.push (moduleParts mod, path) }
-    return
+    if (← get).fetchMembers then
+      fetchMember mod path
+    else
+      modify fun d => { d with seen := d.seen.insert mod, requests := d.requests.push (moduleParts mod, path) }
+      return
   if isObject || !file.toString.startsWith (stdlib.toString ++ "/") then
     let sdk := (← IO.appPath).parent.get!.parent.get! / "lib" / "lean"
     let isSDK := !isObject && mod.getRoot == `LLVQM && file == modToFilePath sdk mod "olean"
@@ -221,14 +239,14 @@ private def inspectionPlan (sources : Sources) : IO Json := do
 /-- Parse only headers. Explicit sources shadow stale objects on the search path.
     Read other modules without elaborating the input or running initializers. -/
 private def makeDeps (sources : Sources) (opts : ObjectOptions)
-    (libraries : NameMap System.FilePath) : IO Json := do
+    (libraries : NameMap System.FilePath) (fetchMembers := false) : IO Json := do
   let planned ← sourceIndices sources
   let sysroot ← findSysroot
   initSearchPath sysroot
   let stdlib ← getLibDir sysroot
   let scan (file : String) (imports : Array Import) : IO Json := do
     let (_, deps) ← (imports.forM fun imp =>
-      visit opts stdlib imp.module file {}).run { planned, libraries }
+      visit opts stdlib imp.module file {}).run { planned, libraries, fetchMembers }
     return Json.mkObj [("required", toJson deps.required), ("modules", .arr deps.modules),
                        ("requests", toJson deps.requests)]
   let rows ← sources.mapM fun (_, (file, source)) => do
@@ -241,7 +259,8 @@ private def makeDeps (sources : Sources) (opts : ObjectOptions)
   return .arr (rows.push objects)
 
 private def preflight (source file : String) (opts : ObjectOptions)
-    (libraries : NameMap System.FilePath := {}) : IO (ModuleSetup × Json × String.Pos.Raw) := do
+    (libraries : NameMap System.FilePath := {}) (fetchMembers := false) :
+    IO (ModuleSetup × Json × String.Pos.Raw) := do
   let sysroot ← findSysroot
   initSearchPath sysroot
   let (initial, endPos) ← sourceHeader source file
@@ -258,7 +277,7 @@ private def preflight (source file : String) (opts : ObjectOptions)
   let active := opts.output?.map (fun n => ({} : NameSet).insert n) |>.getD {}
   let stdlib ← getLibDir sysroot
   let (_, deps) ← (imports.forM fun imp =>
-    visit resolved stdlib imp.module file active).run { libraries }
+    visit resolved stdlib imp.module file active).run { libraries, fetchMembers }
   let setup : ModuleSetup := { name := opts.output?.getD `_stdin, importArts := deps.objects
                                imports? := if opts.inputs.isEmpty then none else some imports }
   return (setup, Json.mkObj [
@@ -389,13 +408,14 @@ def main (args : List String) : IO UInt32 := do
     | ["--control-session"] =>
       controlSession
       return 0
-    | ["--make-deps", opts] | ["--make-deps", opts, _]
-    | ["--link-deps", opts] | ["--link-deps", opts, _] =>
-      let doc ← IO.ofExcept (Json.parse (← (← IO.getStdin).readToEnd))
+    | ["--make-deps", opts] | ["--make-deps", opts, _] | ["--make-deps", opts, _, "--fetch-members"]
+    | ["--link-deps", opts] | ["--link-deps", opts, _] | ["--link-deps", opts, _, "--fetch-members"] =>
+      let fetch := args[3]? == some "--fetch-members"
+      let doc ← IO.ofExcept (Json.parse (← scanInput fetch))
       let options : ObjectOptions ← if args.head? == some "--make-deps" then do
           pure {roots := ← IO.ofExcept (Json.parse opts >>= fromJson?)}
         else IO.ofExcept (Json.parse opts >>= fromJson?)
-      let deps ← makeDeps (← IO.ofExcept (fromJson? doc)) options (← libraryIndex args[2]?)
+      let deps ← makeDeps (← IO.ofExcept (fromJson? doc)) options (← libraryIndex args[2]?) fetch
       IO.println deps.compress
       return 0
     | ["--source-deps"] =>
@@ -427,9 +447,10 @@ def main (args : List String) : IO UInt32 := do
         ("imports", toJson (importNames info.imports))]).compress
       return 0
     | ["--check-imports", file, options] | ["--abi-imports", file, options]
-    | ["--abi-imports", file, options, _] =>
+    | ["--abi-imports", file, options, _] | ["--abi-imports", file, options, _, "--fetch-members"] =>
+      let fetch := args[4]? == some "--fetch-members"
       let opts ← IO.ofExcept (Json.parse options >>= fromJson? (α := ObjectOptions))
-      let (setup, graph, _) ← preflight (← (← IO.getStdin).readToEnd) file opts (← libraryIndex args[3]?)
+      let (setup, graph, _) ← preflight (← scanInput fetch) file opts (← libraryIndex args[3]?) fetch
       if args.head? == some "--check-imports" then IO.println (toJson setup).compress
       else IO.println (Json.mkObj [("setup", toJson setup), ("graph", graph)]).compress
       return 0

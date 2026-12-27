@@ -40,6 +40,11 @@ original objects unchanged.
 
 The loader checks the index, verifies each requested member's complete
 digest and compares link identities across providers.
+During a header scan Lean requests a missing member only after resolving
+the import against explicit inputs and search paths. The archive reader
+checks and extracts it, then the same traversal continues through its
+imports. Each scan visits a shared dependency once. No initializer runs
+during this exchange. `-v` shows the individual imports and their providers.
 The normal ABI checks apply to the resulting imports. A consumer pins the
 identity of each imported object independently of its archive location.
 The ABI report names the provider as `libpair.aq!objects/Prepare.oq`.

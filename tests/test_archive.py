@@ -52,6 +52,28 @@ class Project(unittest.TestCase):
 
 
 class Archives(Project):
+    def test_transitive_members_in_one_header_walk(self):
+        self.command(QAR, "rcs", self.pair, self.build/"Bell.oq")
+        flags = ["-Llib", "-lpair"]
+        self.command(CLI, "-c", "Main.llq", *flags)
+        for tool, args, scan in [(LINK, ["--check-abi", "Main.oq"], "--abi-imports"),
+                                 (CLI, ["-M", "Main.llq"], "--make-deps")]:
+            with self.subTest(scan=scan):
+                result = subprocess.run([tool, "-v", *args, *flags], cwd=self.root,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.count(f" {scan} "), 1, result.stderr)
+                self.assertEqual(result.stderr.count(" import Bell from "), 1)
+                self.assertEqual(result.stderr.count(" import Prepare from "), 1)
+                self.assertNotIn(" import Read from ", result.stderr)
+                self.assertNotIn("llvqm.member", result.stdout + result.stderr)
+                if tool == LINK:
+                    objects = json.loads(result.stdout)["objects"]
+                    self.assertEqual({tuple(o["manifest"]["module"]) for o in objects},
+                                     {("Main",), ("Bell",), ("Prepare",)})
+                else:
+                    self.assertEqual(result.stdout, "Main.oq: Main.llq lib/libpair.aq\n")
+
     def test_index_and_update(self):
         self.assertEqual(self.command(QAR, "t", self.pair), "Prepare.oq\nRead.oq\n")
         with zipfile.ZipFile(self.pair) as z:

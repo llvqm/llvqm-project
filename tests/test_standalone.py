@@ -164,6 +164,20 @@ end Answers
         self.assertEqual(self.isolated("legacy", *args, "--session", stdin="1\n100\n").stdout.splitlines(),
                          lines)
 
+    def test_portable_runner_binds_angles_and_checks_capacity_before_link(self):
+        from test_control_feedback import gate, measure, single
+        src = self.root/"rotation.llqir"
+        graph = single(gate("ry", 0, angles=["theta"]), measure("b"), bits=["b"])
+        graph["params"] = ["theta"]
+        src.write_text(json.dumps(graph))
+        args = [src, "--bind", "theta=pi", "-o", "app"]
+        self.cli(*args, "--max-qubits", "1", tool=LINK)
+        self.assertEqual(self.isolated("app", "--samples", ".75").stdout, "1\n")
+        previous = (self.root/"app").stat().st_ino
+        p = self.cli("-v", *args, "--max-qubits", "0", tool=LINK, error="capacity exceeded")
+        self.assertNotIn("qlink embed", p.stderr)
+        self.assertEqual((self.root/"app").stat().st_ino, previous)
+
     def test_private_callback_and_static_argument_in_library(self):
         n = (1 << 100) + 3
         (self.root/"Helper.llc").write_text("""llc 2

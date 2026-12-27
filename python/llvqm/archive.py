@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import zipfile
 import zlib
@@ -256,25 +257,54 @@ class LibraryPaths:
                 data = candidate
         dest.write_bytes(data)
 
-    def resolve(self, command, text, env):
-        """Lean walks the real headers. Never import an entire library to discover its dependencies."""
-        while True:
+    def _scan(self, command, text, env):
+        """Feed verified members to one Lean header traversal, including transitive imports."""
+        from .driver import report
+        args = [*command, self.index, "--fetch-members"]
+        report(*args)
+        prefix = "llvqm.member/1 "
+        output = []
+        # Keep diagnostics out of the request stream. A long import chain
+        # can exceed the capacity of a second, unread pipe on failure.
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as errors, subprocess.Popen(
+                args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+                env=env, text=True, encoding="utf-8") as child:
             try:
-                plan = json.loads(invoke([*command, self.index], text, env))
-            except Error as exc:
-                message = str(exc)
-                for key, file in self.files.items():
-                    if file in message:
-                        origins = ", ".join(f"{a.path}!{_member(key)}" for a in self.providers[key])
-                        message = message.replace(file, origins)
-                raise Error(message) from exc
-            graphs = plan if isinstance(plan, list) else [plan["graph"]]
-            requests = {tuple(key): chain for graph in graphs for key, chain in graph["requests"]}
-            if not requests:
-                break
-            for key, chain in requests.items():
-                self._select(key, chain)
+                child.stdin.write(json.dumps(text, ensure_ascii=False) + "\n")
+                child.stdin.flush()
+                for line in child.stdout:
+                    if not line.startswith(prefix):
+                        output.append(line)
+                        continue
+                    key, chain = json.loads(line[len(prefix):])
+                    if tuple(key) not in self.providers:
+                        raise Error(f"unexpected library request: {chain}")
+                    self._select(tuple(key), chain)
+                    child.stdin.write("ok\n")
+                    child.stdin.flush()
+            except BaseException:
+                # An integrity failure must not leave Lean waiting for a reply.
+                child.kill()
+                raise
+            if child.wait():
+                errors.seek(0)
+                raise Error(errors.read().strip() or "archive header scan failed")
+        return json.loads("".join(output))
+
+    def resolve(self, command, text, env):
+        try:
+            plan = self._scan(command, text, env)
+        except Error as exc:
+            message = str(exc)
+            for key, file in self.files.items():
+                if file in message:
+                    origins = ", ".join(f"{a.path}!{_member(key)}" for a in self.providers[key])
+                    message = message.replace(file, origins)
+            raise Error(message) from exc
+        graphs = plan if isinstance(plan, list) else [plan["graph"]]
         for graph in graphs:
+            if graph["requests"]:
+                raise Error("incomplete archive header scan")
             for row in graph["modules"]:
                 key = tuple(row["module"])
                 if row["file"] == self.files.get(key):
