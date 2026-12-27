@@ -64,6 +64,7 @@ private def param (e : Lean.Expr) : Option Param := do
 private def formal (e : Lean.Expr) : Option Formal := do
   match_expr (meta := false) e with
   | Formal.scalar p => return .scalar (← param p)
+  | Formal.data n ty => return .data (← string n) (← Inspect.concreteShape ty)
   | Formal.wire n => return .wire (← string n)
   | _ => failure
 
@@ -83,6 +84,7 @@ private partial def shape (inst : Lean.Expr) : Option Shape := do
   | _ => failure
 
 private def layout (e : Lean.Expr) : Option Shape := do
+  if let some t := Inspect.concreteShape e then return t
   let_expr Layout.shape _ inst := e | failure
   shape inst
 
@@ -106,6 +108,17 @@ private def signature (e : Lean.Expr) : Option Callback := do
 private partial def expression (e : Lean.Expr) : Option Source.Expr := do
   match_expr (meta := false) e with
   | literal _ inst x => return .lit (← value inst x)
+  | Source.Expr.numeral s => return .numeral (← string s)
+  | Source.Expr.typed ty x => return .typed (← layout ty) (← expression x)
+  | Source.Expr.array xs => return .array (← many xs expression)
+  | Source.Expr.field k a b => return .field (← string k) (← expression a) (← expression b)
+  | Source.Expr.project v k => return .project (← expression v) (← string k)
+  | Source.Expr.index a i => return .index (← expression a) (← expression i)
+  | Source.Expr.convert k x => return .convert (← string k) (← expression x)
+  | Source.Expr.inject b x => return .inject (← flag b) (← expression x)
+  | Source.Expr.cases x opt l a r b =>
+    return .cases (← expression x) (← flag opt) (← string l) (← expression a)
+      (← string r) (← expression b)
   | Source.Expr.localVar n => return .localVar (← string n)
   | Source.Expr.prim op xs =>
     let some (.str ns name) := op.constName? | failure
@@ -144,6 +157,7 @@ private partial def statement (e : Lean.Expr) : Option Stmt := do
 
 private def argument (e : Lean.Expr) : Option Argument := do
   match_expr (meta := false) e with
+  | Argument.number d => return .number (← string d)
   | Argument.port p => return .port (← param p)
   | constant _ inst x => return .constant (← value inst x)
   | _ => failure
@@ -190,6 +204,7 @@ private partial def unparen (e : Syntax) : Syntax :=
 private def simpleArg (raw : Syntax) : Option Argument := do
   let e := unparen raw
   if let some n := e.isNatLit? then return .constant (.nat n)
+  if e[0].getAtomVal == "-" then return .number ("-" ++ toString (← e[1].isNatLit?))
   if e.isIdent && e.getId == `true then return .constant (.bool true)
   if e.isIdent && e.getId == `false then return .constant (.bool false)
   _root_.guard (e.isOfKind ``Parser.Term.app && e[0].isIdent && e[0].getId == `input)

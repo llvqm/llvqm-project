@@ -7,6 +7,65 @@ namespace LLVQM.Control.Source
 open Exact Backend
 variable {σ : Type}
 
+/-- All slices and simultaneous transfers use the same lane count. -/
+theorem Shape.width_eq_types (s : Shape) : s.types.length = s.width := by
+  induction s <;> simp_all [types, width, Nat.add_assoc, Nat.add_comm]
+
+def TypedRow (s : Shape) (vs : List Value) : Prop := vs.map Value.type = s.types
+
+theorem row_split {a b : Shape} {xs ys : List Value} (x : TypedRow a xs) (y : TypedRow b ys) :
+    TypedRow (.pair a b) (xs ++ ys) ∧
+    (xs ++ ys).take a.width = xs ∧ (xs ++ ys).drop a.width = ys := by
+  have len : xs.length = a.width := by simpa [Shape.width_eq_types] using congrArg List.length x
+  simp [TypedRow, Shape.types, show xs.map Value.type = a.types from x,
+    show ys.map Value.type = b.types from y, ← len]
+
+theorem variant_typed {a b : Shape} {xs ys : List Value} (x : TypedRow a xs) (y : TypedRow b ys)
+    (tag : Bool) : TypedRow (.sum a b) (.bool tag :: (xs ++ ys)) := by
+  exact congrArg (List.cons Ty.bool) (row_split x y).1
+
+theorem select_row {s : Shape} {xs ys : List Value} (x : TypedRow s xs) (y : TypedRow s ys)
+    (tag : Bool) :
+    ((xs.zip ys).map fun p => if tag then p.1 else p.2) = (if tag then xs else ys) ∧
+      TypedRow s (if tag then xs else ys) := by
+  have len : xs.length = ys.length := by
+    simpa using congrArg List.length (Eq.trans x (Eq.symm y))
+  constructor
+  · clear x y
+    induction xs generalizing ys with
+    | nil => cases ys <;> simp_all
+    | cons a xs ih =>
+      cases ys with
+      | nil => simp at len
+      | cons b ys =>
+        simp at len
+        specialize ih len
+        cases tag <;> simp_all
+  · cases tag <;> assumption
+
+theorem signed_lanes (l r : Nat) :
+    intLanes ((l : Int) - r) = (l - r, r - l) ∧
+    (((l - r : Nat) : Int) - (r - l : Nat)) = (l : Int) - r := by
+  simp [intLanes]
+  omega
+
+theorem signed_ops (p n q m : Nat) :
+    let a := (p : Int) - n
+    let b := (q : Int) - m
+    ((↑(p+q : Nat) : Int) - ↑(n+m : Nat) = a+b) ∧
+    ((↑(p+m : Nat) : Int) - ↑(n+q : Nat) = a-b) ∧
+    (p+m < n+q ↔ a < b) ∧ (p+m = n+q ↔ a = b) ∧
+    ((↑(p*q+n*m : Nat) : Int) - ↑(p*m+n*q : Nat) = a*b) := by
+  dsimp
+  refine ⟨by omega, by omega, by omega, by omega, ?_⟩
+  simp only [Int.sub_mul, Int.mul_sub]
+  omega
+
+theorem checked_narrow {k : String} {hi lo : Nat} (h : intLimits k = some (hi,lo)) (z : Int) :
+    fitsInteger k (intLanes z).1 (intLanes z).2 = true ↔ -(lo : Int) ≤ z ∧ z ≤ hi := by
+  simp [fitsInteger, intLanes, h]
+  omega
+
 namespace Projection
 
 def Agree (l : Projection) (a b : Env) : Prop := ∀ x, l.live.contains x → a x = b x

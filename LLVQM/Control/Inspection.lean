@@ -45,9 +45,70 @@ private def param (e : Lean.Expr) : MetaM Param := do
   let_expr Scalar.ty α _ := ty | throwError "expected a scalar parameter"
   return ⟨← string name, ← scalar α⟩
 
+/-- Resolve fixed data layouts without evaluating constructors or projections.
+    Recursive, dependent and open-ended layouts cannot be scalarized. -/
+def dataType (α : Lean.Expr) (fuel : Nat := 32) : MetaM Shape := do
+  let fuel+1 := fuel | throwError "recursive or deeply nested control type"
+  let α ← whnf α
+  if α.isConstOf ``Bool then return .scalar .bool
+  if α.isConstOf ``Nat then return .scalar .nat
+  if let some k := α.constName? then
+    if k == ``Int || (intLimits k.toString).isSome then return .integer k.toString
+  match_expr α with
+  | PUnit => return .unit
+  | Prod a b => return .pair (← dataType a fuel) (← dataType b fuel)
+  | Option a => return .optional (← dataType a fuel)
+  | Sum a b => return .sum (← dataType a fuel) (← dataType b fuel)
+  | Vector t n =>
+    let some size ← getNatValue? (← whnf n) | throwError "expected a static vector size"
+    if size > 100000 then throwError "vector exceeds size limit"
+    let item ← dataType t fuel
+    if item == .scalar .bool then return .vector size
+    return .array size item
+  | _ =>
+    let some name := α.constName? | throwError "unsupported control layout {α}"
+    let env ← getEnv
+    unless isStructure env name do throwError "unsupported control type {α}"
+    let mut result := Shape.unit
+    for field in (getStructureFields env name).reverse do
+      let some proj := getProjFnForField? env name field | throwError "unknown field {field}"
+      let type := (← getConstInfo proj).type
+      unless type.isForall && !type.bindingBody!.hasLooseBVars do
+        throwError "expected a nondependent structure field {field}"
+      result := .field field.toString (← dataType type.bindingBody! fuel) result
+    return result
+termination_by fuel
+
+/-- Read only explicit layout constructors in compiled objects. -/
+partial def concreteShape (e : Lean.Expr) : Option Shape := do
+  let size (n : Lean.Expr) : Option Nat := do
+    if let some k := n.rawNatLit? then return k
+    let_expr OfNat.ofNat _ k inst := n | failure
+    let_expr instOfNatNat j := inst | failure
+    unless j == k do failure
+    k.rawNatLit?
+  let text (q : Lean.Expr) := match q with | .lit (.strVal s) => some s | _ => none
+  match_expr (meta := false) e with
+  | Shape.integer k => return .integer (← text k)
+  | Shape.unit => return .unit
+  | Shape.scalar ty =>
+    if ty.isConstOf ``Ty.bool then return .scalar .bool
+    if ty.isConstOf ``Ty.nat then return .scalar .nat
+    failure
+  | Shape.pair a b => return .pair (← concreteShape a) (← concreteShape b)
+  | Shape.optional a => return .optional (← concreteShape a)
+  | Shape.field k a b => return .field (← text k) (← concreteShape a) (← concreteShape b)
+  | Shape.sum a b => return .sum (← concreteShape a) (← concreteShape b)
+  | Shape.array n a => return .array (← size n) (← concreteShape a)
+  | Shape.vector n => return .vector (← size n)
+  | _ => failure
+
 private def formal (e : Lean.Expr) : MetaM Formal := do
   match_expr e with
   | Formal.scalar p => return .scalar (← param p)
+  | Formal.data n ty => do
+    let some t := concreteShape ty | throwError "expected a data shape"
+    return .data (← string n) t
   | Formal.wire n => return .wire (← string n)
   | _ => throwError "expected a control formal"
 
@@ -73,6 +134,7 @@ private partial def shape (α : Lean.Expr) : MetaM Shape := do
   | _ => return .scalar (← scalar α)
 
 private def layout (e : Lean.Expr) : MetaM Shape := do
+  if let some t := concreteShape e then return t
   let_expr Layout.shape α _ := e | throwError "expected a control layout"
   shape α
 
@@ -85,6 +147,17 @@ private def signature (e : Lean.Expr) : MetaM Callback := do
 private partial def expression (e : Lean.Expr) : MetaM Source.Expr := do
   match_expr e with
   | literal α _ _ => return .lit (← witness α)
+  | Source.Expr.numeral s => return .numeral (← string s)
+  | Source.Expr.typed ty x => return .typed (← layout ty) (← expression x)
+  | Source.Expr.array xs => return .array (← many xs expression)
+  | Source.Expr.field k a b => return .field (← string k) (← expression a) (← expression b)
+  | Source.Expr.project v k => return .project (← expression v) (← string k)
+  | Source.Expr.index a i => return .index (← expression a) (← expression i)
+  | Source.Expr.convert k x => return .convert (← string k) (← expression x)
+  | Source.Expr.inject b x => return .inject (← flag b) (← expression x)
+  | Source.Expr.cases x opt l a r b =>
+    return .cases (← expression x) (← flag opt) (← string l) (← expression a)
+      (← string r) (← expression b)
   | Source.Expr.localVar n => return .localVar (← string n)
   | Source.Expr.prim op xs =>
     let some (.str _ opName) := op.constName? | throwError "expected a primitive operation"
@@ -131,6 +204,7 @@ private def definition (name : Name) : MetaM Fn := do
 
 private def argument (e : Lean.Expr) : MetaM Argument := do
   match_expr e with
+  | Argument.number d => return .number (← string d)
   | Argument.port p => return .port (← param p)
   | constant α _ _ => return .constant (← witness α)
   | _ => throwError "expected a control argument"
@@ -193,6 +267,7 @@ def record (ref : Syntax) (name : Name) (hosts : Array Json) : CommandElabM Unit
   let f ← liftTermElabM (definition name)
   let types := f.args.map fun
     | .scalar p => toString p.type
+    | .data _ t => t.describe
     | .wire _ => "Qubit"
   let ty := String.intercalate " → " (types ++ [f.result.describe])
   let calls := dependencies f.body

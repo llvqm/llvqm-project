@@ -368,6 +368,71 @@ explicitly as bits before returning from the entry. For custom encodings
 write a helper or a host function that produces the needed bits.
 The controller has no implicit call to a Lean `Readout` instance.
 
+### Integers and structured data
+
+Both dialects use a fixed sequence of typed lanes per local. The compiler
+checks helper arguments, returns, assignments and joins against the entire
+layout. IR 2 stores only the resulting `Bool` and `Nat` lanes. The ordinary
+checker checks each argument on every edge, including back edges. There
+are no serialized functions, pointers, user-defined tags or field offsets.
+
+| Source type | Lane order |
+| --- | --- |
+| `Int`, `Int8/16/32/64`, `UInt8/16/32/64` | Two naturals, positive and negative parts. At least one is zero. |
+| `Vector T n`, local `Array T` initialized by a literal | The layouts of elements 0 through n−1, in order |
+| Products, nondependent structures with concrete fields | Concatenation in declaration order |
+| `Option T` | A presence bit and the payload |
+| `Sum A B` | A right-arm bit, the A lanes and the B lanes |
+
+Integer literals must fit their annotated type. Unannotated nonnegative
+literals default to `Nat`. Use `widen n` to interpret a natural as an
+`Int`. A signed or fixed-width operand promotes both operands of arithmetic
+to exact `Int`. The operations `+`, `-`, `*`, unary minus, comparisons and
+equality use the mathematical difference of the two lanes. Pure `Nat`
+subtraction still saturates at zero. `narrow UInt8 x` returns `some` for
+0 through 255 and `none` otherwise. For width w the bounds are 0 through
+2^w−1 for unsigned values and −2^(w−1) through 2^(w−1)−1 for signed values.
+Use explicit checks when assigning the result of arithmetic back to a
+fixed-width local.
+
+```lean
+structure Sample where
+  ok : Bool
+  value : Int
+
+control def readSample (x : Sample) (i : Nat) : Bool := do
+  let xs : Array Int := #[x.value, -1]
+  let valid := match xs[i]? with
+    | none => false
+    | some v => v < 0
+  return x.ok && valid
+
+control def probe (i : Nat) : Bool := do
+  let x : Sample := { ok := true, value := -4 }
+  return readSample x i
+
+#run probe (input Nat "i")
+```
+
+Use `Vector T n` in signatures and `#[...]` or `#v[...]` for literals.
+An empty array needs a type. `xs.size` is static and `xs[i]?` returns
+`none` when i is out of range. Construct records in declaration order
+and use `r.field`, `p.1` or `p.2` for projection. Use `.inl x` and
+`.inr y` with a declared `Sum` type. Match both constructors with one
+binder each, as for `some` above. Both expressions are pure and evaluated
+eagerly. Inactive payloads are filled with zero lanes. A statement-level
+`if` can use a measurement to choose which variant to assign.
+
+Runtime input ports remain scalar. Assemble structured values inside
+the entry from those ports. Signed and fixed-width entry arguments also
+accept integer literals. Only all-bit layouts may be public results.
+The interpreter and resumable sessions preserve arbitrary-precision lanes.
+OpenQASM, adaptive QIR, QPY, CUDA-Q and qJIT use the same checked bounds
+for every intermediate, including cross products and sums. An intermediate
+that cannot be proved to fit the selected width prevents that export or
+execution even if the final result fits. Device targets also retain their
+existing control-flow restrictions. There is no automatic host conversion.
+
 ### Reuse wires and expand a finite loop
 
 In [qfor-v2.llq](../examples/qfor-v2.llq), two calls measure adjacent
