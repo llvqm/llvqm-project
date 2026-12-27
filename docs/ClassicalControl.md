@@ -178,7 +178,8 @@ A `failed` observation gives the failing position, inclusive step count and
 message, then exits with code 1. Only `returned` has public bits. Use a file
 for the program in session mode because stdin supplies step counts.
 End-of-input with work pending exits with code 3. Cancellation and closing
-the process release the live state. There is no checkpoint file.
+the process release the live state. For longer pauses use a
+[checkpoint](#continue-a-shot-in-another-process).
 
 ### Python
 
@@ -361,6 +362,74 @@ Lean code and specializes branches before the first step. A version 1
 `.llcir` contains just an evaluated result. An explicit `--session` or
 `--max-steps` run can step through its single return. Neither flag pauses
 Lean elaboration or recovers a loop from an already computed constant.
+
+## Continue a shot in another process
+
+Save a live version 2 interpreter shot at the next instruction boundary.
+This example stops on the back edge after the first measurement. The
+second invocation consumes the next draw and returns the same answer
+as the uninterrupted run.
+
+```sh
+bin/llvqm run examples/first-hit-v2.llqir --inputs '{"want":true}' \
+  --samples .75,.25 --max-steps 6 --save-checkpoint shot.json
+bin/llvqm run examples/first-hit-v2.llqir --restore-checkpoint shot.json --json
+```
+
+A successful save prints a running cursor on stdout. Use `--max-steps 0`
+to save the initial state. If the shot has already terminated the save
+fails and leaves the destination unchanged. To continue in slices, supply
+both checkpoint flags and a budget for the next slice. Use the same
+checked program and optimization options. Inputs, angle bindings and
+draws come from the checkpoint. Restore rejects conflicting options.
+
+```python
+from llvqm import ControlSession
+
+program = "examples/first-hit-v2.llqir"
+with ControlSession(program, {"want": True}, seed=0) as live:
+    live.advance(3)
+    live.save_checkpoint("shot.json")
+
+with ControlSession.restore(program, "shot.json", trace_limit=12) as live:
+    assert live.advance(0)["draws"] == 1
+    assert live.run()["steps"] == 12
+```
+
+`ClassicalSession` provides the same methods. The Lean interpreter rebuilds
+the pending instruction list from the checked block. It derives the types of
+all preceding definitions without running them. It installs the frame and
+state vector directly. Future events keep absolute step and draw indices.
+The trace budget applies to the new suffix. Earlier events, profile counters
+and executable continuations are excluded. A `snapshot()` amplitude window
+cannot be used for restore. Version 1, qJIT, profiled sessions and programs
+with host callbacks do not support checkpoints.
+
+### Checkpoint format
+
+`llvqm.checkpoint/1` is a closed JSON object. The file contains the SHA-256
+digest of the checked program, `inputs`, ordered `bindings`, and a `row`
+with shot index, seed and optional explicit samples. The cursor contains
+the block, instruction index, step and draw counts, qubit count and current
+frame. Frame values use JSON Booleans and canonical decimal strings.
+All structured lanes survive. A classical cursor has null qubits and state.
+The replay row must contain only samples in [0,1). The next measurement or
+reset uses the saved draw count in that row or in the seeded stream.
+
+A quantum `state` is canonical base64 of all 2^n amplitudes in increasing
+basis order. Encoding `complex128-le-wire0-lsb` stores real then imaginary
+IEEE binary64 words in little endian, with wire 0 the least significant
+bit. The transfer preserves every bit. Later floating-point operations
+assume compatible math libraries and rounding. Restore requires finite
+amplitudes and squared norm within 1e−7 of one.
+
+The reader caps files at 64 MiB, quantum shots at 20 qubits or the lower
+configured limit, counters at unsigned 64 bits, local naturals at 100000
+decimal digits each and frames at the live 16777216-bit budget. A checksum
+covers the other fields using the same canonical JSON digest as the program.
+It detects accidental changes and provides no authentication or proof of
+reachability. Save validates the payload and replaces the destination
+atomically from a temporary file in the same directory.
 
 ## Source and host interface
 

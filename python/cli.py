@@ -860,14 +860,29 @@ def _control_run(a, ir, parser, *, transform=None):
         parser.error("--inputs requires a JSON object")
     if transform:
         ir = ir.optimized(transform)
+    capacity = 20 if a.max_qubits is None else a.max_qubits
+    if a.save_checkpoint or a.restore_checkpoint:
+        from llvqm.checkpoint import MAX_QUBITS
+        from llvqm.control import ControlSource
+        capacity = min(capacity, MAX_QUBITS)
+        if isinstance(ir, ControlSource):
+            ir = ir.compile()
+    if a.restore_checkpoint:
+        live = ControlSession.restore(ir, a.restore_checkpoint, max_qubits=capacity, trace_limit=a.trace_limit)
+    else:
+        live = ControlSession(ir, inputs, samples=a.samples, seed=a.seed, bindings=() if transform else a.bind,
+                              max_qubits=capacity, trace_limit=a.trace_limit, jit=a.jit)
     try:
-        with ControlSession(ir, inputs, samples=a.samples, seed=a.seed, bindings=() if transform else a.bind,
-                            max_qubits=20 if a.max_qubits is None else a.max_qubits,
-                            trace_limit=a.trace_limit, jit=a.jit) as session:
+        with live as session:
             result = session.advance(0)
             if "draws" not in result and (a.shots is not None or a.counts or a.samples is not None
                                           or a.seed is not None or a.max_qubits is not None):
                 parser.error("classical IR takes --inputs and no quantum execution options")
+            if a.save_checkpoint:
+                result = session.advance(a.max_steps)
+                session.save_checkpoint(a.save_checkpoint)
+                print(json.dumps(result))
+                return 0
             if a.session:
                 for line in sys.stdin:
                     try:
@@ -1105,6 +1120,8 @@ Device checks use offline profiles. See docs/Build.md for dependencies and exit 
             sub.add_argument("--inputs", help="version 2 classical inputs as a JSON object")
             sub.add_argument("--trace-limit", type=_natural, default=0,
                              help="include the first N events of each shot in JSON")
+            sub.add_argument("--save-checkpoint", type=Path, help="save a live shot after --max-steps")
+            sub.add_argument("--restore-checkpoint", type=Path, help="continue a saved interpreter shot")
             control = sub.add_mutually_exclusive_group()
             control.add_argument("--max-steps", type=_natural, help="limit each shot to N steps")
             control.add_argument("--session", action="store_true",
@@ -1171,6 +1188,19 @@ def _optimize_tool(a, ir, info):
 def _run_tool(a, p, source):
     diagnostic_input(a.input)
     if a.command == "run":
+        if a.save_checkpoint or a.restore_checkpoint:
+            if a.jit or a.shots is not None or a.counts or a.session or a.samples_file:
+                p.error("checkpoints require one interpreter shot without --jit or --session")
+            if a.restore_checkpoint and (a.inputs is not None or a.seed is not None or
+                                         a.samples is not None or a.bind):
+                p.error("checkpoint already supplies inputs, bindings and draws")
+            if a.save_checkpoint:
+                if a.max_steps is None or a.output:
+                    p.error("--save-checkpoint requires --max-steps and reports the cursor on stdout")
+                if a.input != "-" and Path(a.input).resolve() == a.save_checkpoint.resolve():
+                    p.error("checkpoint must not overwrite the program")
+            if a.restore_checkpoint and a.output and a.restore_checkpoint.resolve() == Path(a.output).resolve():
+                p.error("output must not overwrite a checkpoint")
         if a.samples_file and a.shots is not None:
             p.error("--samples-file cannot be combined with --shots")
         if a.shots is not None and a.shots < 1:
@@ -1262,6 +1292,8 @@ def _run_tool(a, p, source):
     if a.command == "run":
         if ir["format"] == "llvqm.ir/2":
             return _control_run(a, ir, p)
+        if a.save_checkpoint or a.restore_checkpoint:
+            p.error("checkpoints require portable IR version 2")
         if a.jit and source in ("llc", "llcir"):
             p.error("LLC 1 has no quantum JIT options")
         if a.inputs is not None:
