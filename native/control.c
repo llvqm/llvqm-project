@@ -10,21 +10,13 @@ static double *samples;
 static bool replay;
 static jmp_buf invalid_draw;
 
-/* Match LLVQM.Control.seeded, including UInt64 wraparound. */
-static uint64_t mix64(uint64_t x) {
-    x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
-    x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);
-    return x ^ (x >> 31);
-}
-
 static double next_draw(void) {
     if (replay) {
         if (draws >= available || !(samples[draws] >= 0 && samples[draws] < 1))
             longjmp(invalid_draw, 1);
         return samples[draws];
     }
-    uint64_t word = mix64(key + (draws + 1) * UINT64_C(0x9e3779b97f4a7c15));
-    return (double)(word >> 11) / 9007199254740992.0;
+    return seeded_draw(key, draws);
 }
 
 /* Only the prefix requested by the caller crosses the pipe. Static event

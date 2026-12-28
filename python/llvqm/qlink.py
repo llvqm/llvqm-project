@@ -8,7 +8,7 @@ from . import executable, logical_link, machine, optimization, qir, rust_link, s
 from . import host_lto as host_lto_module
 from .abi import Session
 from .control import ControlSource
-from .debug_info import SourceMap, publish, saved_map, sidecar
+from .debug_info import SourceMap, check_companion, publish, saved_map, sidecar
 from .driver import report, snapshots
 from .core import (ROOT, Error, compile_link_objects, conflicts, export, kernel, load,
                    object_inputs, optimize_level)
@@ -518,6 +518,8 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
         check_link_output(protected, output)
     if debug and sidecar(output).is_dir():
         raise Error(f"output is a directory: {sidecar(output)}")
+    if debug:
+        check_companion(output)
     if not arch and target is None:
         target = executable.Target.select()
     helper = rust_link.select(linker, None if arch else target)

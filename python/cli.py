@@ -8,7 +8,7 @@ import tempfile
 from llvqm import __version__, run, export, replay
 from llvqm import machine, optimization, profile_cost
 from llvqm.archive import library_paths, qar
-from llvqm.debug_info import SourceMap, publish, saved_map, sidecar
+from llvqm.debug_info import SourceMap, check_companion, publish, saved_map, sidecar
 from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, record_request_error
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
@@ -294,6 +294,9 @@ def _emit_ir(a, parser, deps):
     if deps:
         deps.check_outputs(names, debug=a.debug_info)
     if debug_outputs is not None:
+        # Check the entire batch before publishing any of its outputs.
+        for path in names:
+            check_companion(path)
         outputs.extend((sidecar(path), data) for path, data in zip(names, debug_outputs, strict=True))
     parent = outputs[0][0].parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -445,7 +448,10 @@ def driver_command(argv, *, link_only=False):
             break
         if arg[:3] in ("-MF", "-MT", "-MQ") and len(arg)>3 and arg[3] != "=":
             flags[i] = arg[:3]+"="+arg[3:]
-    a = p.parse_intermixed_args(flags)
+    # argparse's second pass would re-interpret leading '-' after '--'.
+    end = flags.index("--") if "--" in flags else len(flags)
+    a = p.parse_intermixed_args(flags[:end])
+    a.inputs.extend(map(Path, flags[end + 1:]))
     _configure_optimization(a, p, driver=True)
     a.mtune = a.mtune or a.march
     if a.march == "generic":
@@ -1169,6 +1175,7 @@ def _check_tool_debug(a, p):
         protected.add(a.trace.resolve())
     if conflicts(path, protected) or conflicts(dest, protected):
         p.error("-g output conflicts with input or trace")
+    check_companion(path)
 
 
 def _optimize_tool(a, ir, info):
@@ -1358,7 +1365,7 @@ def _run_tool(a, p, source):
                 graph = json.loads(data)
             debug_data = info.encode(graph, data, fmt, a.level)
         path = Path(a.output)
-        if debug or (a.command in ("compile", "opt", "export") and sidecar(path).is_file()):
+        if debug or (a.command in ("compile", "opt", "export", "replay") and sidecar(path).is_file()):
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp)/"output"
                 staged.write_bytes(data)

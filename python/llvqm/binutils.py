@@ -8,7 +8,7 @@ import tempfile
 
 from . import archive, executable, objects
 from .core import Error, load, same_file
-from .debug_info import _previous_map, publish, sidecar
+from .debug_info import check_companion, publish, sidecar
 from .diagnostics import diagnostic_input
 from .metrics import static_size
 from .source import bit_value
@@ -188,9 +188,7 @@ def _strip(path, output):
         raise Error(f"keep the {path.suffix} suffix on the output copy")
     if kind == "executable" and output.suffix.lower() in (".llq", ".llc", ".lean", ".olean", ".oq", ".aq", *_IR):
         raise Error("expected an executable output name")
-    companion = sidecar(output)
-    if companion.is_symlink() or companion.exists() and not _previous_map(output, companion):
-        raise Error(f"unrelated debug file at destination: {companion}")
+    check_companion(output)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:

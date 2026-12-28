@@ -202,7 +202,10 @@ without any source, objects, LLVQM, Python, Lean or LLVM tools.
 
 Each invocation starts with one shot and prints the public bits in register
 order. Use `--shots N` for one line per shot. A fixed `--seed N` repeats
-the sequence on the same C runtime. To replay a measurement path across
+the sequence for a given executable. Version 1 executables now use one
+SplitMix64 stream per invocation. Earlier releases used the platform's C
+random number generator and can give different results for the same seed.
+To replay a measurement path across
 backends, use `--samples X,Y,...` with values in [0,1) for a single shot
 without a seed. The Bell and rotation examples above give `11` and `1`
 on their supplied samples. Use `--json` for the `bits`, `measurements`
@@ -390,8 +393,12 @@ build knows which objects to make first.
 | `-MT TARGET`, `-MQ TARGET` | Override the left side of a single rule. Repeat to set several targets. `-MT` accepts Make syntax verbatim and `-MQ` quotes a literal name. |
 | `-MP` | Add empty rules for secondary prerequisites so that removing an import and its file together does not leave Make with a missing rule. |
 
-The driver quotes default filenames for Make and replaces depfiles only
-after successful generation. Temporary objects used by `-S` or a direct
+Use `--` before an input whose name starts with a dash. All remaining
+arguments are filenames. The driver quotes default filenames for Make
+and replaces depfiles only after successful generation. Use filenames
+without `=`, `;` or `|` when generating Make rules. The driver rejects
+these characters in literal names because Make can interpret them as
+part of the rule syntax. Temporary objects used by `-S` or a direct
 link appear as their original sources. For instance,
 `llvqm -MD Bell.llq Prepare.llq -o app` writes
 `app: Bell.llq Prepare.llq` to `app.d`.

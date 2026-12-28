@@ -71,6 +71,11 @@ class Dependencies(Project):
         self.command(CLI, "-M", "Bell.llq", "Bell.llq", error="duplicate input module")
 
     def test_make_targets(self):
+        for char in "=;|":
+            name = "test" + char + "file.llq"
+            (self.root/name).write_text("llq 1\n")
+            self.command(CLI, "-M", name, "-MF", "test.d", error="invalid Make path")
+            self.assertFalse((self.root/"test.d").exists())
         self.assertEqual(self.command(CLI, "-M", "Prepare.llq", "-MT", "$(out)/P.oq", "-MQ", "x #$"),
                          "$(out)/P.oq x\\ \\#$$: Prepare.llq\n")
         self.command(CLI, "-M", "Prepare.llq", "-MF", "Prepare.llq", error="overwrite")
@@ -88,6 +93,11 @@ class Dependencies(Project):
                          "my\\ \\#$$\\ file.oq: my\\ \\#$$\\ file.llq\n")
         if shutil.which("make"):
             self.command("make", "-f", "special.d", "my #$ file.oq")
+
+    def test_literal_inputs_after_double_dash(self):
+        shutil.copyfile(ROOT/"examples/first-hit-v2.llqir", self.root/"-in.llqir")
+        self.command(CLI, "-S", "--stage", "checked", "-o", "out.llqir", "--", "-in.llqir")
+        self.assertTrue((self.root/"out.llqir").is_file())
 
     def test_nested_and_external(self):
         (self.root/"Lib").mkdir()

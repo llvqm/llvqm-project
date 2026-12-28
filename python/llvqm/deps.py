@@ -15,7 +15,7 @@ def staged_dependencies(dependencies, outputs):
 def quote(path, *, target=False):
     """Quote one literal Make word. Backslashes before whitespace also need quoting."""
     text = str(path)
-    if not text or any(c in text for c in "\r\n\0"):
+    if not text or any(c in text for c in "\r\n\0=;|"):
         raise Error(f"invalid Make path: {text!r}")
     result = []
     slashes = 0

@@ -1583,6 +1583,13 @@ class Native(unittest.TestCase):
             self.assertEqual(draws, run("--shots", "20", "--seed", "42"))
             self.assertEqual(len(draws.splitlines()), 20)
             self.assertEqual(set(draws.splitlines()), {"00", "11"})
+            self.assertEqual({run("--seed", str(i)) for i in range(1, 17)}, {"00\n", "11\n"})
+            self.assertNotEqual(run("--seed", "0", "--shots", "20"),
+                                run("--seed", "1", "--shots", "20"))
+            with open(os.devnull, "rb") as readonly:
+                failed = subprocess.run([app, "--shots", "2"], stdout=readonly, stderr=subprocess.PIPE)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn(b"standard output", failed.stderr)
             run("--shots", "0", error="positive")
             run("--samples", ".25", error="not enough samples")
             run("--samples", "nan,.25", error="[0,1)")

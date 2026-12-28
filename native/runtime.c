@@ -24,6 +24,20 @@ static bool terminal;
 static size_t *wire_masks, *projections;
 static const char *boolean(bool x) {return x ? "true" : "false";}
 
+#if defined(LLVQM_CONTROL) || defined(LLVQM_AOT)
+/* SplitMix64 as in LLVQM.Control.seeded, including UInt64 wraparound. */
+static uint64_t mix64(uint64_t x) {
+    x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return x ^ (x >> 31);
+}
+
+static double seeded_draw(uint64_t key, uint64_t index) {
+    uint64_t word = mix64(key + (index + 1) * UINT64_C(0x9e3779b97f4a7c15));
+    return (double)(word >> 11) / 9007199254740992.0;
+}
+#endif
+
 #ifdef LLVQM_OBSERVE
 /* Local diagnostic sessions only. Entry probes follow the actual ORC edges. */
 static size_t observations;
