@@ -350,8 +350,8 @@ control def compare (a b : Nat) (invert : Bool) : Bool := do
         self.cli("-c", "-I.", "Hit.llq")
         src.unlink()
         output = self.root/"keep"
-        output.write_text("previous")
-        sidecar(output).write_text("keep this too")
+        self.cli("-g", EX/"first-hit-v2.llqir", "-o", output)
+        previous = output.read_bytes(), sidecar(output).read_bytes()
         p = self.cli("-g", "Hit.oq", "-I.", "-o", "keep", error="missing generated C")
         for text in ("firstHit", "decideHit", "Decide", "llvqm -c"):
             self.assertIn(text, p.stderr)
@@ -364,7 +364,7 @@ control def compare (a b : Nat) (invert : Bool) : Bool := do
             self.cli(*args, error="missing target Lean SDK")
             self.cli(*args, "--lean-sdk", "absent", error=f"missing {other} Lean headers")
             self.cli("-arch", other, "-c", EX/"parity-v2.llc", error="only to executable links")
-        self.assertEqual((output.read_text(), sidecar(output).read_text()), ("previous", "keep this too"))
+        self.assertEqual((output.read_bytes(), sidecar(output).read_bytes()), previous)
 
     def test_read_index_without_execution_and_after_strip(self):
         self.cli("-g", EX/"levels.llq", "--entry", "levels", "-o", "app")

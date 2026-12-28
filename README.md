@@ -479,7 +479,11 @@ To switch coefficient models and dependent arguments while the host is running, 
 With the dependencies above installed, run the full suite or select `core`, `proofs`, `python`, `interop` or `native`. Only the separate project in `proofs/` depends on mathlib. The combined run also tests all three device formats against a fresh Lean proof audit.
 
 For full native coverage, install [CMake 3.21 or later and Ninja](docs/BuildSystems.md),
-GNU GCC, an archiver and the [LTO tools](docs/HostLTO.md). On Ubuntu 24.04
+GNU GCC, an archiver, the [LTO tools](docs/HostLTO.md) and the
+[pinned Rust toolchain](native/qlink/rust-toolchain.toml) with Cargo.
+The native suite builds and tests the Rust linker. The combined suite
+checks the tests discovered in `tests/*.py` against the suites selected
+by `ci/check.sh`. On Ubuntu 24.04
 with LLVM 18 the additional packages are `cmake ninja-build gcc binutils lld-18`.
 On macOS, set `LLVQM_GCC` to the GNU compiler's path for the
 [four-task comparison](docs/GCC.md). The macOS `gcc` command may invoke Apple Clang.

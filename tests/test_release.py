@@ -22,6 +22,27 @@ from test_report import check_artifact, model
 FILES = ["kingston.qasm", "forte.json", "h2.bc"]
 
 
+class SuiteCoverage(unittest.TestCase):
+    def test_every_test_is_in_check_sh(self):
+        # Only the combined job has all the adapters needed for discovery.
+        from test_package import suite_runs
+
+        def ids(tests):
+            for test in tests:
+                if isinstance(test, unittest.TestSuite):
+                    yield from ids(test)
+                else:
+                    yield test.id()
+
+        loader = unittest.TestLoader()
+        discovered = set(ids(loader.discover(str(ROOT/"tests"), pattern="*.py")))
+        names = [name for run in suite_runs("all") for name in run[3:]]
+        selected = set(ids(loader.loadTestsFromNames(names)))
+        self.assertFalse(loader.errors, loader.errors)
+        self.assertFalse(discovered - selected,
+                         "missing from ci/check.sh\n" + "\n".join(sorted(discovered - selected)))
+
+
 class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

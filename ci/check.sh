@@ -39,7 +39,9 @@ esac
 case "$suite" in
   all|native)
     lake build LLVQM:static
-    "$LLVQM_PYTHON" -m unittest -v test_objects.Native test_archive.Native test_deps.Native test_driver.Native test_levels.Native test_standalone test_optimization.Native test_machine.Native test_logical_link.Native test_host_lto.Native test_binutils.Native test_build_systems.Native test_host_image.Native test_host_matrix.Native test_gcc.Native test_control_device.Native test_profile_cost.Devices test_stages.Native test_warnings.Native test_debug_info.Native test_flow.Native test_control_export.Native test_control_native test_host_aot test_qjit.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files test_search.H2 test_build.Native test_debug.NativeSteps test_debug.NativeComparison test_debug.NativeReduction test_report.Native
+    (cd native/qlink && export CARGO_TARGET_DIR="$PWD/target" &&
+      cargo build --locked && cargo test --locked && test -x target/debug/llvqm-link)
+    "$LLVQM_PYTHON" -m unittest -v test_objects.Native test_archive.Native test_deps.Native test_driver.Native test_levels.Native test_standalone test_optimization.Native test_machine.Native test_logical_link.Native test_host_lto.Native test_rust_link test_binutils.Native test_build_systems.Native test_host_image.Native test_host_matrix.Native test_gcc.Native test_control_device.Native test_profile_cost.Devices test_stages.Native test_warnings.Native test_debug_info.Native test_flow.Native test_control_export.Native test_control_native test_host_aot test_qjit.Native test_targets.Backend test_ux.Native test_profiles.H2 test_h2 test_h2_files.Files test_search.H2 test_build.Native test_debug.NativeSteps test_debug.NativeComparison test_debug.NativeReduction test_report.Native
     lake env lean --run tests/Native.lean
     lake env lean --run examples/Linked.lean
     ;;

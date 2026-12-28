@@ -140,8 +140,8 @@ class RustDriver(Project):
 
     def test_failures_preserve_public_outputs(self):
         args = ["--linker=rust", "-v", "-g", "-MD", "-save-temps", PORTABLE, "-o", "app"]
-        for name in ("app", "app.debug.json", "app.d"):
-            (self.root/name).write_text("old")
+        self.cli("--linker=rust", "-g", PORTABLE, "-o", "app")
+        (self.root/"app.d").write_text("old")
         (self.root/"app.temps").mkdir()
         (self.root/"app.temps/previous").write_text("old")
         leanc = self.root/"leanc"

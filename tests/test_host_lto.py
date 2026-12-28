@@ -97,15 +97,14 @@ class Native(Project):
     def test_missing_linker_preserves_previous_outputs(self):
         self.env["LLVQM_LTO_LINKER"] = str(self.root/"missing-linker")
         app = self.root/"keep"
-        app.write_bytes(b"previous binary")
-        sidecar(app).write_bytes(b"previous debug info")
+        self.cli("-g", EX/"first-hit-v2.llqir", "-o", app)
+        previous = app.read_bytes(), sidecar(app).read_bytes()
         for src in [EX/"bell.llq", EX/"first-hit-v2.llqir"]:
             with self.subTest(src=src):
                 failed = self.cli("-g", "-save-temps", "-fhost-lto", src, "-o", app, error="missing-linker")
                 self.assertIn("target linker", failed.stderr)
                 self.assertIn("-fno-host-lto", failed.stderr)
-                self.assertEqual(app.read_bytes(), b"previous binary")
-                self.assertEqual(sidecar(app).read_bytes(), b"previous debug info")
+                self.assertEqual((app.read_bytes(), sidecar(app).read_bytes()), previous)
                 self.assertFalse((self.root/"keep.temps").exists())
         self.cli("-fhost-lto", "-march=h2", EX/"bell.llq", "-o", app, error="host executable")
         self.cli("-fhost-lto", "-S", EX/"bell.llq", error="host executable")
