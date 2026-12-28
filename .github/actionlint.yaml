@@ -1,0 +1,6 @@
+self-hosted-runner:
+  labels:
+    - llvqm-disposable
+    - aarch64-apple-darwin
+    - x86_64-apple-darwin
+    - llvqm-wsl2

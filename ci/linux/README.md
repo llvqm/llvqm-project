@@ -3,9 +3,8 @@
 ## Run a circuit
 
 Extract the archive and run the following from its top-level directory on a
-glibc-based x86_64 Linux system with Python 3.12 available as `python3`.
-The native executable is prebuilt. The portable circuit examples only need
-the Python standard library for these commands.
+glibc-based x86_64 Linux system. The native Lean driver and checker are
+prebuilt. The commands below work without Python, Lean or Lake on PATH.
 
 ```sh
 bin/llvqm --version
@@ -13,8 +12,7 @@ bin/llvqm run examples/bell.llqir --samples .25,.25
 bin/llvqm run examples/adaptive.llqir --samples .25,.75,.25,.75
 ```
 
-Expect `llvqm @VERSION@`, `11` and `111`. To use another Python path, set
-`LLVQM_PYTHON` to the absolute path of a Python 3.12 executable. Keep the
+Expect `llvqm @VERSION@`, `11` and `111`. Keep the
 whole directory together, including the hidden `.lake` directory. To run
 the CLI elsewhere, add `$PWD/bin` to `PATH` or symlink `bin/llvqm`.
 
@@ -55,7 +53,8 @@ offline inspection. `bin/qstrip -o copy/app app` leaves the original
 file and any debug companion intact.
 
 Add `--linker=rust` to the final link command to use the prebuilt
-`.lake/build/bin/llvqm-link`. The default is `--linker=python`.
+`.lake/build/bin/llvqm-link`. The default in this developer archive is
+`--linker=lean`.
 Both use the same host tools. There is no Cargo or rustup requirement
 on the installation host. For example, with the Lean toolchain installed
 run `bin/qlink --linker=rust examples/parity-v2.llcir -o parity`.
@@ -97,14 +96,9 @@ Use `bin/llvqm -march=h2 examples/device/feedback.llq -o feedback.bc`
 for a loop-free LLQ 2 controller. `bin/llvqm profile --help` describes
 how to collect frequencies and replay placement comparisons offline.
 
-On Ubuntu 24.04 install `python3.12-venv`, `build-essential`, `clang-18` and
-`llvm-18`. Install the adapters in a local virtual environment.
+On Ubuntu 24.04 install `build-essential`, `clang-18` and `llvm-18`.
 
 ```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r python/requirements.txt \
-  -r python/requirements-h2.txt -r python/requirements-metrics.txt
-.venv/bin/python -m pip check
 export LLVM_BIN=/usr/lib/llvm-18/bin
 bin/llvqm build examples/bell.llqir --target all --jit --samples .25,.25 \
   --report bell.html --json > bell.json
@@ -116,8 +110,18 @@ record. Open `bell.html` locally to inspect the results in English or
 Japanese. These checks use pinned IBM Kingston, IonQ Forte and Quantinuum
 H2-1 profiles. No hardware job is submitted.
 
-For the Python API, use `PYTHONPATH=python .venv/bin/python` from the
-extracted root. Read the [guide](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Guide.md)
+For the optional Python API install Python 3.12 with venv support and run
+these commands from the extracted root.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt \
+  -r python/requirements-h2.txt -r python/requirements-metrics.txt
+.venv/bin/python -m pip check
+PYTHONPATH=python .venv/bin/python
+```
+
+Read the [guide](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Guide.md)
 and [build reference](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/docs/Build.md).
 
 ## Switch models in a running host
@@ -139,9 +143,11 @@ for the coefficient models and the Python session API.
 Built for Linux x86_64 with Lean @LEAN@. The launcher
 `bin/llvqm` uses the ELF executables `llvqm`, `llvqm-checker` and `llvqm-link` in
 `.lake/build/bin`. The package includes compiled LLVQM modules, Python
-code, report assets, runtime C source, profiles and examples. Python, the
-Lean toolchain, LLVM, Clang and third-party Python adapters are external
-dependencies.
+code, report assets, runtime C source, profiles and examples. This developer
+archive uses the system OpenSSL command for digests. Building objects and
+reading compressed archive members use the C toolchain, OpenSSL and zlib
+development headers. The optional Python API and native compiler integrations
+have separate dependencies as described above.
 
 Built by [ci/linux_bundle.py](https://github.com/llvqm/llvqm-project/blob/@COMMIT@/ci/linux_bundle.py)
 from commit `@COMMIT@`. The source archive

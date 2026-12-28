@@ -190,7 +190,7 @@ def inspect(archive, source, commit, *, version=package.VERSION, host=LINUX):
 
 
 def environment():
-    env = dict(os.environ, LLVQM_PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, LLVQM_PYTHON="/absent", PYTHONDONTWRITEBYTECODE="1")
     for key in ("LLVQM_ROOT", "LLVQM_OVERRIDE", "LLVQM_RUST_LINKER", "LLVQM_LTO_LINKER",
                 "LEAN_PATH", "PYTHONPATH"):
         env.pop(key, None)
@@ -252,19 +252,22 @@ def smoke(archive, work, adapters, host=LINUX):
     for name in ("dirname", "readlink"):
         (tools/name).symlink_to(shutil.which(name))
     (tools/"llvqm").symlink_to(root/"bin/llvqm")
-    (tools/"python3").symlink_to(sys.executable)
-    clean = dict(PATH=str(tools), HOME=str(work), PYTHONNOUSERSITE="1")
+    clean = dict(PATH=str(tools), HOME=str(work), LLVQM_PYTHON="/absent", PYTHONNOUSERSITE="1")
 
     def run(*args, cwd=root, env=clean):
         return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
 
     require(run("llvqm", "--version", cwd=work) == "llvqm " + package.VERSION, "relocated CLI failed")
+    capabilities = json.loads(run("llvqm", "--capabilities", cwd=work))
+    require(capabilities["driver"] == "lean" and capabilities["python"] is False
+            and capabilities["defaultLinker"] == "lean" and capabilities["executableSha256"] == file_hash(root/KERNEL),
+            "relocated developer driver differs from the packaged executable")
     for case, draws, expected in [("bell", ".25,.25", "11"), ("order", ".25,.25", "10"),
                                   ("adaptive", ".25,.75,.25,.75", "111")]:
         require(run("llvqm", "run", f"examples/{case}.llqir", "--samples", draws) == expected,
                 f"incorrect portable {case} result")
     require(not any((root/"python").rglob("__pycache__")), "portable CLI created bytecode caches")
-    require(run("python3", "-B", "-S", "-c", "import llvqm; print(llvqm.__version__)",
+    require(run(sys.executable, "-B", "-S", "-c", "import llvqm; print(llvqm.__version__)",
                 env=dict(clean, PYTHONPATH=str(root/"python"))) == package.VERSION, "portable API failed")
     log = ["Relocated CLI, portable examples and Python API passed without Lean or Lake on PATH"]
     env = environment()

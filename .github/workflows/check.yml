@@ -19,7 +19,7 @@ jobs:
       - name: Install Lean toolchain manager
         run: |
           sudo apt-get update
-          sudo apt-get install -y elan libssl-dev
+          sudo apt-get install -y elan libssl-dev openssl zlib1g-dev
           elan toolchain install "$(cat lean-toolchain)"
       - name: Install Python adapters
         if: matrix.suite == 'interop' || matrix.suite == 'all'
