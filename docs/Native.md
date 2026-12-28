@@ -49,8 +49,17 @@ every pulse in between acts on other wires or commutes with the moved
 one. [Merge](../proofs/LLVQMProofs/Merge.lean) proves that such steps preserve
 the operator. The kernel uses the shorter list only when it has no more
 two-qubit gates and no more pulses, including the phase correction.
-A joined pulse has the source positions of all gates that contribute to
-it. H2 keeps the separate templates. Barriers, measurements, resets and
+In a `llvqm.build/4` target, the `origins` entry for a pulse contains its
+`block` and an `instruction` position. When a window combines several
+source positions the entry also lists their sorted instruction numbers
+in `contributors`, including the anchor. Earlier builds kept only the
+last position. A commuting pulse that simply moves through a two-wire
+operation retains its own position.
+
+The strategy skips a proposed replacement with an exact angle longer
+than 384 bytes. It also skips a ZZ replacement unless rational bounds on
+π place the entire angle between zero and π/2. Separate templates remain
+available in both cases. H2 keeps the separate templates. Barriers, measurements, resets and
 branches end an interval, and nothing is joined across them.
 A build records its version of these rules through the manifest schema,
 so [older manifests](Build.md) still rebuild with their original pulses.

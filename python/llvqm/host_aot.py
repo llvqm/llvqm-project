@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 from .artifacts import strict_json
-from .core import (BUILD, DRIVER, ROOT, Error, ToolUnavailable, _lean_body, _lean_env,
+from .core import (BUILD, DRIVER, ROOT, Error, ToolUnavailable, conflicts, _lean_body, _lean_env,
                    _object_name, _source_order, invoke, invoke_parallel)
 
 ARCHIVE = BUILD / "lib/libllvqm_LLVQM.a"
@@ -133,7 +133,7 @@ def _link(directory, output, compiler, libraries, flags, env):
     """Use the verified bytes, including when the transfer tree is writable."""
     directory, output = Path(directory), Path(output)
     if (output.resolve().is_relative_to(directory.resolve())
-            or any(output.resolve() == lib.resolve() for lib in libraries)):
+            or conflicts(output, libraries)):
         raise Error(f"host output conflicts with link input: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:

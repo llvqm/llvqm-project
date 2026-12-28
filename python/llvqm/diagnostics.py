@@ -1,5 +1,5 @@
 """One-based source ranges and a shared terminal/SARIF diagnostic stream."""
-from contextlib import nullcontext, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import io
@@ -12,7 +12,11 @@ import tempfile
 import unicodedata
 from urllib.parse import quote
 
-from .core import Error
+from .core import Error, same_file
+
+
+class InvalidOption(Error):
+    """An invalid command-line argument interpreted outside argparse."""
 
 
 def operation_site(message):
@@ -158,6 +162,37 @@ class LocatedError(Error):
         super().__init__("\n".join(lines))
 
 
+def control_position(ir, message):
+    match = re.match(r"block (\d+), (?:instruction (\d+)|edge to \d+|terminator)", message)
+    if match:
+        label = int(match[1])
+        index = int(match[2]) if match[2] else next(
+            (len(b["ops"]) for b in ir["blocks"] if b["id"] == label), None)
+        if index is not None:
+            return label, index
+
+
+@contextmanager
+def control_diagnostics(ir, info):
+    """Retain the checked instruction address across export and ORC preparation."""
+    try:
+        yield
+    except Error as exc:
+        if not info or isinstance(exc, LocatedError):
+            raise
+        pos = control_position(ir, str(exc))
+        if pos is None:
+            raise
+        points = [point for point in info.origins.get(pos, ()) if "line" in point]
+        if not points:
+            raise
+        hint = ""
+        if "cannot prove Nat fits" in str(exc):
+            hint = "Bound the counter before incrementing it, or count down from a bounded value."
+        raise LocatedError(Diagnostic(str(exc), "llvqm.control", points=points, hint=hint,
+                                      context=dict(block=pos[0], instruction=pos[1]))) from exc
+
+
 def from_device(issue, device=None):
     """Present the same verified locations as the device search and build manifest."""
     device = device or issue.get("device")
@@ -210,6 +245,14 @@ def record_request_error(exc):
             emit(issue)
 
 
+def _diagnostic_conflict(path, argument):
+    # Arguments can include expressions much longer than a filename.
+    try:
+        return same_file(path, argument)
+    except (OSError, ValueError):
+        return False
+
+
 class _Stream:
     def __init__(self, argv):
         self.format = "text"
@@ -229,9 +272,9 @@ class _Stream:
             else:
                 self.args.append(arg)
         if self.format not in ("text", "sarif", "sarif-stderr", "sarif-file"):
-            raise Error("expected -fdiagnostics-format=text, sarif-stderr or sarif-file")
+            raise InvalidOption("expected -fdiagnostics-format=text, sarif-stderr or sarif-file")
         if color not in ("auto", "always", "never"):
-            raise Error("expected -fdiagnostics-color=auto, always or never")
+            raise InvalidOption("expected -fdiagnostics-color=auto, always or never")
         self.color = color == "always" or (color == "auto" and sys.stderr.isatty()
                                              and not os.getenv("NO_COLOR") and os.getenv("TERM") != "dumb")
         self.results = None if self.format == "text" else []
@@ -242,7 +285,7 @@ class _Stream:
             return status
         # argparse and toolchain messages must never corrupt a JSON stream.
         other = self.other.getvalue().strip()
-        if other and (not self.results or not status):
+        if other and (not status or not any(r["level"] == "error" for r in self.results)):
             self.results.append(Diagnostic(other, "llvqm.driver", "error" if status else "note").sarif())
         rules = [{"id": k} for k in dict.fromkeys(r["ruleId"] for r in self.results)]
         run = {"tool": {"driver": {"name": "llvqm", "rules": rules}},
@@ -251,8 +294,7 @@ class _Stream:
         if self.format == "sarif-file" and "-###" not in self.args:
             first = self.input.name if self.input and str(self.input) != "-" else "llvqm"
             path = Path(first + ".sarif")
-            if path.is_symlink() or any(Path(x).name == path.name and path.resolve() == Path(x).resolve()
-                                        for x in self.args):
+            if path.is_symlink() or any(_diagnostic_conflict(path, x) for x in self.args):
                 raise Error(f"refusing to overwrite another input or output with diagnostics: {path}")
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp)/"report.sarif"
@@ -274,7 +316,11 @@ def dispatch(main):
             argv = expand(argv)
         except Error as exc:
             failure = exc
-    stream = _Stream(argv)
+    try:
+        stream = _Stream(argv)
+    except InvalidOption as exc:
+        print(f"llvqm: {exc}", file=sys.stderr)
+        return 2
     original, sys.argv = sys.argv, sys.argv[:1] + stream.args
     token = _stream.set(stream)
     try:
@@ -285,6 +331,9 @@ def dispatch(main):
                 status = main() or 0
             except SystemExit as exc:
                 status = exc.code or 0
+            except InvalidOption as exc:
+                emit(_legacy(str(exc)))
+                status = 2
             except LocatedError as exc:
                 for issue in exc.issues:
                     emit(issue)

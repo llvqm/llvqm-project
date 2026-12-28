@@ -113,6 +113,45 @@ class ControlFlow(Project):
 
 
 class Logical(Project):
+    def test_folds_at_speed_and_size_levels(self):
+        t = instruction("t", 0)
+        pair = flow(1, [block([t, t])], 0)
+        self.assertEqual(optimize_level(pair, 1), pair)
+        qft = []
+        for i in range(5):
+            qft.append(instruction("h", i))
+            qft.extend(instruction("cp", j, i, angles=[f"pi/{2**(j-i)}"]) for j in range(i+1, 5))
+        inverse = [dict(g, angles=["-"+a for a in g["angles"]]) for g in reversed(qft)]
+        identity = flow(5, [block(qft+inverse)], 0)
+        for level in (2, 3, "s", "z"):
+            self.assertEqual(optimize_level(pair, level)["blocks"][0]["ops"], [instruction("s", 0)])
+            after, log = optimization.run(identity, level)
+            self.assertEqual(after["blocks"][0]["ops"], [])
+            self.assertEqual(replay(identity, log.trace), after)
+        disabled = optimization.Options(overrides=(("fold-phase", False),))
+        self.assertEqual(optimization.run(pair, 3, options=disabled)[0], pair)
+
+    def test_save_then_bind_dyadic_operands(self):
+        angle = instruction("p", 0, angles=["theta"])
+        ir = flow(1, [block([instruction("h", 0), angle, angle, instruction("h", 0),
+                             instruction("measure", 0)], [0])], 1, params=["theta"])
+        ir["coefficients"].update(name="llvqm.dyadic/3", features=["phase", "cyclotomic", "half"],
+                                  equations=[dict(vars=0, lhs=["h", "star"], rhs=["h"]),
+                                             dict(vars=0, lhs=["2", "h", "*", "h", "*"], rhs=["1"])])
+        self.assertEqual(optimize(ir), ir)
+        self.assertEqual(list(trace_steps(ir, None))[-1][0], ir)
+        source = self.root/"dyadic.llqir"
+        source.write_text(json.dumps(ir))
+        for flags in ([], ["-O3"], ["-ffold-phase"]):
+            report = self.cli("opt", source, *flags, "-fopt-info-missed", "-o", "out.llqir")
+            self.assertIn("Bind all dyadic angles first", report.stderr)
+            self.assertEqual(read(self.root/"out.llqir"), ir)
+            self.cli("run", "out.llqir", "--bind", "theta=pi/8", "--samples", ".5", error="dyadic stage 3")
+        self.cli("opt", source, "--passes", "fold-phase", error="Bind all dyadic angles")
+        self.cli("opt", source, "--bind", "theta=pi/4", "-o", "bound.llqir")
+        self.assertEqual([o["name"] for o in read(self.root/"bound.llqir")["blocks"][0]["ops"]],
+                         ["h", "s", "h", "measure"])
+
     def test_size_and_replay(self):
         results = []
         for flags, size in [([], 9), (["-Os"], 6), (["-Oz"], 4)]:
@@ -363,6 +402,29 @@ control def once (b : Bool) : Bool := do
 
 
 class Native(Project):
+    def test_host_recording_uses_realized_angles(self):
+        (self.root/"Turn.llq").write_text("""llq 2
+def same (b : Bool) : Bool := b
+control def turn : Bool := do
+  let q ← qubit
+  applyGate .ry [q] ["pi/2"]
+  applyGate .rz [q] ["-0.25"]
+  let b ← measure q
+  let r ← host same b
+  return r
+#run turn
+""")
+        app, events = self.root/"turn", self.root/"events.jsonl"
+        self.cli("-g", "Turn.llq", "-o", app)
+        raw = self.cli("--samples", ".25", "--trace-limit", "10", "--json", tool=app).stdout
+        events.write_text(raw)
+        args = ["debug", app, "--events", events, "--break", "host", "--json"]
+        self.assertEqual(json.loads(self.cli(*args).stdout)["event"]["name"], "same")
+        wrong = json.loads(raw)
+        wrong["events"][0]["angles"] = ["0e-0"]
+        events.write_text(json.dumps(wrong))
+        self.cli(*args, error="recorded event disagrees")
+
     def test_host_loop_and_resumption(self):
         host = EX/"qlink/host"
         src = (host/"Hit.llq").read_text().replace("    gate .h q", "    gate .x q\n    gate .x q\n    gate .h q")

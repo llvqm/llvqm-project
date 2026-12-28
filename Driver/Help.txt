@@ -1,0 +1,106 @@
+Compile, check and replay quantum circuits
+
+Usage
+  llvqm -E INPUT... [-I DIR] [--root DIR]
+  llvqm -fsyntax-only INPUT... [-I DIR] [--root DIR] [--entry EXPR]
+  llvqm -M INPUT.llq... [-I DIR] [-MF FILE] [-MT TARGET]
+  llvqm -c -MD INPUT.llq [-o FILE.oq] [-I DIR] [-MF FILE]
+  llvqm -c INPUT... [-I DIR] [--root DIR]
+  llvqm -c INPUT.llq -o FILE.oq [-I DIR] [--root DIR]
+  llvqm -S INPUT... [--stage NAME] [--entry EXPR] [-o FILE] [-I DIR] [--root DIR]
+  llvqm [-v] [-###] [-save-temps[=obj|cwd]] INPUT... [-o PROGRAM]
+  llvqm INPUT.llqir [-o PROGRAM] [--bind NAME=ANGLE] [--max-qubits N]
+  llvqm --check-abi INPUT.oq... [-I DIR] [--root DIR]
+  llvqm --abi-profile
+  llvqm INPUT... [-o PROGRAM] [-O0|-O1|-O2|-O3|-Og|-Os|-Oz] [--entry EXPR] [-I DIR] [-L DIR] [-lNAME]
+  qar rcs [--bundle-deps] LIBRARY.aq INPUT.oq...
+  llvqm COMMAND INPUT [options]
+  llvqm COMMAND --help
+  llvqm --version [--json]
+  llvqm --capabilities
+
+Device files
+  build         Check, optimize and write files for kingston, forte, h2 or all
+  verify-build  Read back the selected files from a build manifest
+  report        Explore a saved build and measurement paths in offline HTML
+  check-isa     Check a physical circuit against an instruction set
+
+Debugging
+  -fdiagnostics-color=auto|always|never
+  -fdiagnostics-format=text|sarif-stderr|sarif-file
+  -g, -g0       Save source positions in .oq or OUTPUT.debug.json, or disable them
+  debug         Step through a sampled path or compare optimization and JIT
+  reduce        Shrink a reproducible difference in a separate directory
+  reproduce     Check the saved symptom against the reduced circuit
+
+Circuit tools
+  -E            Print syntax expansion of LLC and LLQ modules without running them
+  -fsyntax-only Check declarations and entry types with no execution or build outputs
+  -M, -MM       Print Make rules for the named sources without compiling them
+  -MD, -MMD     Build as usual and write .d files (-MF FILE, -MT TARGET, -MQ TARGET, -MP)
+  -c            Compile .llq, .llc and .lean to NAME.oq in dependency order, deferring entries
+  -march=NAME   Output generic (a.out), kingston (a.qasm), forte (a.json) or h2 (a.bc)
+  -mtune=NAME   Select the cost model independently (default: -march)
+  -S            Save portable .llqir or .llcir, selecting a saved entry or --entry
+  -S --stage    Select checked, bound, llqir, lowered, qir, llvm, bitcode, asm, device or all
+  -v            Print toolchain, compilation steps and executed commands to stderr
+  -###          Preview commands on stderr without compiling or writing outputs
+  -save-temps   Keep intermediates in OUTPUT.temps beside the output (=obj) or in this directory (=cwd)
+  -Wall         Warn about unused measurement results, qubits and angle parameters
+  -Wextra       Warn about inverse pairs, zero Rz angles and repeated resets or measurements
+  -Werror       Treat enabled circuit warnings as errors (-Wno-error=NAME for exceptions)
+  -W[no-]NAME   Enable or disable one check. Use -Werror=NAME to enable it as an error
+  -O0           Leave quantum circuits unoptimized (default)
+  -O1, -O       Cancel adjacent inverse gates
+  -O2           Also merge compatible Rz rotations and remove exact zero rotations
+  -O3           Try independent gate groupings, minimizing worst-path multi-qubit gates then depth
+  -Og           Preserve checked IR stops and execution order
+  -Os, -Oz      Reduce static instructions, also try independent grouping at -Oz
+  -fPASS, -fno-PASS   Override a logical pass, e.g. -fno-x, -fmerge-rz or -fgroup-wires
+  -fopt-info, -fopt-info-missed   Report applied or missed transformations
+  -flto         Optimize quantum IR across coherent --stage boundaries
+  -fhost-lto    Optimize host code with LLVM at executable link time
+  profile       Count visits and outcomes, or replay an offline placement comparison
+  --inputs JSON       Bind version 2 device inputs
+  --calibration FILE --noise-model FILE --profile-use FILE    Estimate placement costs
+  --prefer-estimated  Prefer the lowest estimate among validated placements
+  @FILE         Read UTF-8 arguments in place, including quotes and nested @FILE
+  --passes LIST       Select an exact pipeline instead of a level or individual flags
+  -arch CPU           Select arm64 or x86_64 on macOS, --lean-sdk DIR supplies a target Lean SDK
+  --linker=lean|rust  Select direct Lean linking or the standalone Rust linker
+  -L DIR -lNAME Resolve imports from DIR/libNAME.aq during compilation, scanning or linking
+  qar           Add or replace .oq members (rcs) or list a library (t)
+  qnm, qobjdump, qsize  Inspect symbols, contents and sizes offline
+  qstrip        Write a copy without optional debug information
+  qlink         Link sources, objects or one .llqir or .llcir into an executable (default: a.out)
+  compile       Write a .oq module or portable llvqm.ir/1 or llvqm.ir/2
+  verify        Validate a circuit or check constraints with --target
+  inspect       Show circuit metrics or version 2 control and host information
+  opt           Optimize a circuit and optionally save a trace
+  replay        Reapply a saved optimization trace
+  run           Run a controller or circuit with Lean or LLVM ORC
+  qjit          Run control inputs or a typed .llq family through LLVM ORC
+  export        Write Lean source, QIR, OpenQASM, QPY, IR or CUDA-Q C++
+
+Try from the source root
+  bin/llvqm examples/bell.llq -o bell
+  ./bell --samples .25,.25
+  bin/llvqm examples/qlink/Prepare.llq examples/qlink/Bell.llq -o app
+  bin/llvqm -c examples/qlink/Prepare.llq examples/qlink/Read.llq
+  bin/qar rcs libpair.aq Prepare.oq Read.oq
+  bin/llvqm examples/qlink/Bell.llq -L . -lpair -o app
+  bin/llvqm -M examples/qlink/Bell.llq examples/qlink/Prepare.llq
+  make -C examples/qlink -j2
+  bin/llvqm -S examples/qlink/Bell.llq examples/qlink/Prepare.llq
+  bin/llvqm -S -O3 --stage checked --stage llqir --stage qir examples/levels.llq
+  bin/llvqm -g -O3 examples/levels.llq -o levels
+  bin/llvqm debug levels --line 14 --samples .25
+  bin/llvqm -march=kingston -mtune=h2 -O3 examples/bell.llq -o bell.qasm
+  bin/llvqm Bell.llqir -o app
+  bin/llvqm -c examples/bell.llq
+  bin/llvqm bell.oq -o linked-bell
+  bin/llvqm run examples/bell.llq --samples .25,.25
+  bin/llvqm build examples/bell.llq --target all --report bell.html --json > bell.json
+  bin/llvqm verify-build bell.json
+
+Device checks use offline profiles. See docs/Build.md for dependencies and exit codes.

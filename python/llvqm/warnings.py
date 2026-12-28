@@ -1,7 +1,7 @@
 """Command-line policy and source diagnostics for checked quantum circuits."""
 from .core import Error, kernel
 from .debug_info import _points
-from .diagnostics import Diagnostic, emit
+from .diagnostics import Diagnostic, InvalidOption, emit
 
 
 GROUPS = {
@@ -40,7 +40,7 @@ class Warnings:
                 if on:
                     overrides[name[6:]] = True
             else:
-                raise Error(f"unknown warning option -W{flag}, see llvqm -S --help")
+                raise InvalidOption(f"unknown warning option -W{flag}, see llvqm -S --help")
         self.enabled = {code: severity.get(code, fatal) for code in CODES
                         if overrides.get(code, code in enabled)}
         self.errors = 0
@@ -64,6 +64,18 @@ class Warnings:
             kind = "error" if fatal else "warning"
             flag = "-Werror=" if fatal else "-W"
             emit(Diagnostic(f"{issue['message']} [{flag}{code}]", "-W"+code, kind, points, context=context))
+
+    def scan_link(self, programs, labels, locations):
+        """Coherent prefixes share the entry's wires. Diagnose unused wires once."""
+        prior = set()
+        for i, (ir, label, sites) in enumerate(zip(programs, labels, locations, strict=True)):
+            if ir["format"] != "llvqm.ir/1":
+                raise Error("circuit warnings require version 1")
+            prefix = i < len(programs) - 1
+            self.scan(ir, label, sites, prefix=prefix, prior_wires=sorted(prior))
+            if prefix:
+                prior.update(q for b in ir["blocks"] for op in b["ops"]
+                             if op["name"] != "barrier" for q in op["wires"])
 
     def finish(self):
         if self.errors:

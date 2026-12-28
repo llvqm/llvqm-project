@@ -8,12 +8,12 @@ import tempfile
 from llvqm import __version__, run, export, replay
 from llvqm import machine, optimization, profile_cost
 from llvqm.archive import library_paths, qar
-from llvqm.debug_info import SourceMap, publish, saved_map, sidecar
-from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, record_request_error
+from llvqm.debug_info import SourceMap, check_companion, publish, saved_map, sidecar
+from llvqm.diagnostics import control_diagnostics, diagnostic_input, dispatch, emit, from_device, record_request_error
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
 from llvqm.core import (CONTROL_PASSES, EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
-                        compile_objects, kernel, optimize_level, run_samples, run_shots)
+                        compile_objects, conflicts, kernel, optimize_level, run_samples, run_shots, same_file)
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -216,6 +216,8 @@ def _compile_objects(a, parser, deps):
         if source.suffix not in (".llq", ".llc", ".lean"):
             parser.error(f"-c requires .llq, .llc or .lean inputs, got {source}")
     outputs = [a.output or Path(source.name).with_suffix(".oq") for source in a.inputs]
+    if any(conflicts(out, a.inputs) for out in outputs):
+        parser.error("-c cannot overwrite an input")
     if deps:
         deps.owners = a.inputs
         deps.check_outputs(outputs)
@@ -255,7 +257,7 @@ def _emit_ir(a, parser, deps):
             parser.error("-g needs a named output")
         if a.stage == ["device"] and str(a.output) != "-":
             machine.check_output(a.inputs, a.output)
-        if a.output.resolve() in inputs:
+        if conflicts(a.output, inputs):
             parser.error("-S cannot overwrite an input")
         if a.output.suffix.lower() in (".llq", ".llc", ".lean", ".oq", ".aq", ".olean"):
             parser.error("-S cannot write a source, object or library file")
@@ -281,17 +283,20 @@ def _emit_ir(a, parser, deps):
             sys.stdout.buffer.write(outputs[0][1])
             return
         outputs = [(a.output, outputs[0][1])]
-    elif any(path.resolve() in inputs for path, _ in outputs):
+    elif any(conflicts(path, inputs) for path, _ in outputs):
         parser.error("-S cannot overwrite an input")
 
     # All implicit destinations share the working directory. Stage on that
     # filesystem so name collisions follow its case and Unicode rules.
     names = [path for path, _ in outputs]
-    if a.debug_info and any(sidecar(path).resolve() in inputs for path in names):
+    if a.debug_info and any(conflicts(sidecar(path), inputs) for path in names):
         parser.error("debug output conflicts with an input")
     if deps:
         deps.check_outputs(names, debug=a.debug_info)
     if debug_outputs is not None:
+        # Check the entire batch before publishing any of its outputs.
+        for path in names:
+            check_companion(path)
         outputs.extend((sidecar(path), data) for path, data in zip(names, debug_outputs, strict=True))
     parent = outputs[0][0].parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -443,7 +448,10 @@ def driver_command(argv, *, link_only=False):
             break
         if arg[:3] in ("-MF", "-MT", "-MQ") and len(arg)>3 and arg[3] != "=":
             flags[i] = arg[:3]+"="+arg[3:]
-    a = p.parse_intermixed_args(flags)
+    # argparse's second pass would re-interpret leading '-' after '--'.
+    end = flags.index("--") if "--" in flags else len(flags)
+    a = p.parse_intermixed_args(flags[:end])
+    a.inputs.extend(map(Path, flags[end + 1:]))
     _configure_optimization(a, p, driver=True)
     a.mtune = a.mtune or a.march
     if a.march == "generic":
@@ -504,7 +512,7 @@ def _request(a, p, link_only, argv):
         p.error("use -L DIR -lNAME to resolve imports from DIR/libNAME.aq")
     if (a.libraries or a.library_dirs) and any(x.suffix in SAVED for x in a.inputs):
         p.error(".llqir input does not accept -L or -l")
-    if a.output and any(path.suffix in SAVED and sidecar(path).resolve() == a.output.resolve()
+    if a.output and any(path.suffix in SAVED and same_file(sidecar(path), a.output)
                         and (a.debug_info or sidecar(path).exists()) for path in [*a.inputs, *a.stage_files]):
         p.error("cannot overwrite an input's debug information")
     if a.dry_run:
@@ -584,7 +592,7 @@ def report_command(argv):
                    help="replay extra draws for this report (repeatable)")
     p.add_argument("--max-qubits", type=_natural, default=20)
     a = p.parse_args(argv)
-    if a.output.resolve() in {x.resolve() for x in [a.manifest, *a.records]}:
+    if conflicts(a.output, [a.manifest, *a.records]):
         p.error("cannot overwrite an input record")
     result = strict_json(a.manifest.read_bytes())
     records = [strict_json(path.read_bytes()) for path in a.records]
@@ -624,7 +632,7 @@ def build_command(argv):
     a = p.parse_args(argv)
     diagnostic_input(a.input)
     _device_request(a, p)
-    if a.cost and a.report and a.report.resolve() in {p.resolve() for p in a.cost.paths}:
+    if a.cost and a.report and conflicts(a.report, a.cost.paths):
         p.error("cannot replace a placement input with a report")
     try:
         names = devices([name for group in a.target for name in group.split(",")] if a.target else a.march)
@@ -635,7 +643,7 @@ def build_command(argv):
         a.objective = "two-qubit"
     if a.path_samples and a.report is None:
         p.error("--path-samples requires --report")
-    if a.report and a.input != "-" and a.report.resolve() == Path(a.input).resolve():
+    if a.report and a.input != "-" and same_file(a.report, a.input):
         p.error("cannot replace the input with a report")
     if not 1 <= a.budget <= MAX_BUDGET:
         p.error(f"--budget must be between 1 and {MAX_BUDGET}")
@@ -859,7 +867,7 @@ def _control_run(a, ir, parser, *, transform=None, checkpoint_info=None):
     if not isinstance(inputs, dict):
         parser.error("--inputs requires a JSON object")
     if transform:
-        ir = ir.optimized(transform)
+        ir = ir.optimized(transform, host_bindings=a.bind)
     capacity = 20 if a.max_qubits is None else a.max_qubits
     if a.save_checkpoint or a.restore_checkpoint:
         from llvqm.checkpoint import MAX_QUBITS
@@ -1162,11 +1170,12 @@ def _check_tool_debug(a, p):
         p.error("-g requires file destinations")
     protected = {Path(a.input).resolve(), sidecar(a.input).resolve()}
     if getattr(a, "trace", None):
-        if a.trace.resolve() in protected:
+        if conflicts(a.trace, protected):
             p.error("trace conflicts with input or debug information")
         protected.add(a.trace.resolve())
-    if protected.intersection((path.resolve(), dest.resolve())):
+    if conflicts(path, protected) or conflicts(dest, protected):
         p.error("-g output conflicts with input or trace")
+    check_companion(path)
 
 
 def _optimize_tool(a, ir, info):
@@ -1199,9 +1208,9 @@ def _run_tool(a, p, source):
             if a.save_checkpoint:
                 if a.max_steps is None or a.output:
                     p.error("--save-checkpoint requires --max-steps and reports the cursor on stdout")
-                if a.input != "-" and Path(a.input).resolve() == a.save_checkpoint.resolve():
+                if a.input != "-" and same_file(a.input, a.save_checkpoint):
                     p.error("checkpoint must not overwrite the program")
-            if a.restore_checkpoint and a.output and a.restore_checkpoint.resolve() == Path(a.output).resolve():
+            if a.restore_checkpoint and a.output and same_file(a.restore_checkpoint, a.output):
                 p.error("output must not overwrite a checkpoint")
         if a.samples_file and a.shots is not None:
             p.error("--samples-file cannot be combined with --shots")
@@ -1250,7 +1259,7 @@ def _run_tool(a, p, source):
     if isinstance(ir, ControlSource):
         if a.warnings:
             p.error("circuit warnings require version 1")
-        if a.command == "run" and not (a.save_checkpoint or a.restore_checkpoint):
+        if a.command == "run" and not (a.jit or a.save_checkpoint or a.restore_checkpoint):
             def transform(details, program):
                 info = SourceMap.start(program, ir.locations(details)) if track else None
                 return _optimize_tool(a, program, info)[0]
@@ -1260,7 +1269,7 @@ def _run_tool(a, p, source):
         if a.command == "verify":
             print(f"valid: {details['mode']}, {details['qubits']} qubits, {details['blocks']} blocks")
             return 0
-        if track:
+        if track or a.command in ("export", "run"):
             locations = ir.locations(details)
         summary = {k: v for k, v in details.items()
                    if k not in ("sites", "ir", "layout", "arguments", "hostOutputs")}
@@ -1284,12 +1293,12 @@ def _run_tool(a, p, source):
         # Validate the original sites before replay can remove them.
         optimize_level(ir, 0, a.bind)
     info = None
-    if track:
+    if track or control and (a.command == "export" or a.command == "run" and a.jit):
         src = a.fmt or Path(a.input).suffix[1:]
         if a.input != "-" and src in ("llqir", "llcir", "ir", "json"):
             info = saved_map(a.input, ir)
         else:
-            info = SourceMap.start(ir, locations)
+            info = SourceMap.start(ir, locations or {})
     if a.command == "run" and (a.save_checkpoint or a.restore_checkpoint):
         if ir["format"] != "llvqm.ir/2":
             p.error("checkpoints require portable IR version 2")
@@ -1298,7 +1307,8 @@ def _run_tool(a, p, source):
     ir, info = _optimize_tool(a, ir, info)
     if a.command == "run":
         if ir["format"] == "llvqm.ir/2":
-            return _control_run(a, ir, p)
+            with control_diagnostics(ir, info):
+                return _control_run(a, ir, p)
         if a.jit and source in ("llc", "llcir"):
             p.error("LLC 1 has no quantum JIT options")
         if a.inputs is not None:
@@ -1345,9 +1355,10 @@ def _run_tool(a, p, source):
             values = strict_json(a.inputs.encode())
             if not isinstance(values, dict):
                 p.error("--inputs requires a JSON object")
-        data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
-                      global_phase=getattr(a, "global_phase", "exact"), inputs=values,
-                      input_bits=getattr(a, "input_bits", None))
+        with control_diagnostics(ir, info if control else None):
+            data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
+                          global_phase=getattr(a, "global_phase", "exact"), inputs=values,
+                          input_bits=getattr(a, "input_bits", None))
     if a.output and a.output != "-":
         if debug:
             if fmt in ("ll", "qir"):
@@ -1356,7 +1367,7 @@ def _run_tool(a, p, source):
                 graph = json.loads(data)
             debug_data = info.encode(graph, data, fmt, a.level)
         path = Path(a.output)
-        if debug or (a.command in ("compile", "opt", "export") and sidecar(path).is_file()):
+        if debug or (a.command in ("compile", "opt", "export", "replay") and sidecar(path).is_file()):
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp)/"output"
                 staged.write_bytes(data)

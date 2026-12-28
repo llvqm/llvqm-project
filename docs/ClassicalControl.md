@@ -121,8 +121,8 @@ programs with callbacks. Gate passes still support their existing fences.
 The checker validates each transformed IR. Every finite backend must
 derive a new range plan using the selected graph, actual inputs and target.
 The Lean results under `Exact.Rewrite` prove the local merge, substitution,
-branch, dead assignment and invariant conditions. The Python pass selector
-and its search for these conditions remain outside that proof boundary.
+branch, dead assignment and invariant conditions. The CLI and Python pass selectors
+and their search for these conditions remain outside that proof boundary.
 
 Stepping, budgets and execution events count the selected instructions
 and terminators. Removed instructions have no stop. A moved instruction
@@ -270,7 +270,26 @@ of prior `draws`. A measurement or reset includes its `sample`, `p1` and
 `bit`. Repeated visits to one site have distinct step and draw indices.
 A trace can expose intermediate measurements, including private resets.
 
-Use `--bind theta=pi/2` for an angle parameter in an IR document. The
+### Declare and bind angles
+
+Declare each free angle with `qparam NAME` at the start of an LLQ 2
+`control def`, before any other statements. Use the name in a gate's
+angle string. For example, [turn-v2.llq](../examples/turn-v2.llq) uses
+`qparam theta` and `applyGate .ry [q] ["theta"]`. A helper can declare its
+own angles. Identical names in expanded definitions share one binding.
+Duplicate declarations in a single definition and the constants `pi` and
+`π` are rejected. Angles are separate from runtime inputs.
+
+Compile once and vary the binding across runs, or bind at link time for a
+standalone executable. The following runs print `1` and `0` respectively.
+
+```sh
+bin/llvqm compile examples/turn-v2.llq -o turn.llqir
+bin/llvqm run turn.llqir --bind theta=pi/3 --samples .2
+bin/llvqm run turn.llqir --bind theta=0 --samples .2
+```
+
+Use one `--bind NAME=ANGLE` per declared parameter. The
 [execution plan](../LLVQM/Control/Plan.lean) checks the bindings and
 coefficient assumptions of every gate before stepping, even on branches
 that the shot skips. The state-vector limit defaults to 20 qubits.
@@ -468,10 +487,19 @@ branch always has two checked edges, even for a literal condition.
 | Calls | `let y ← helper x`, `return helper x` or `let y ← host leanFn x` |
 | Exits | `return value`, `return ()` or `fail "diagnostic"` |
 | LLQ 2 only | `let q ← qubit`, `gate .h q`, `cx a b`, `applyGate .rz [q] ["pi/2"]`, `barrier [a, b]`, `reset q`, `let bit ← measure q` |
+| LLQ 2 angle declarations | [`qparam theta`](#declare-and-bind-angles) at the start of a definition |
 | LLQ 2 static expansion | [Helper parameters of type `Qubit` and `qfor static`](#reuse-wires-and-expand-a-finite-loop) |
 | LLQ 2 runtime loops | [`qwhile condition using [a, b] do` and `qrepeat using [a]`](#restrict-the-wires-of-a-runtime-loop) |
 
-Define helpers before calling them. Calls inline with a size budget.
+Define helpers before calling them. The frontend looks for a helper in
+the current namespace, then its enclosing namespaces. If the root and
+an opened namespace both provide the same name, qualify the call, for
+example `Lib.flag`. A dotted expression starting with a runtime local
+always refers to that local. Only supported field projections are allowed.
+
+The elaboration budget for a `control def` grows with its source size.
+For very large bodies, split the work into smaller helpers. Calls inline
+with a shared expansion budget.
 Use loop edges for recurrence. Recursive control functions are rejected.
 Place effects in statements and use branches to skip them. Primitive
 operands, including those of `select`, are evaluated eagerly. Wires have
@@ -913,8 +941,8 @@ instructions consume none. For replay, keep the program, inputs, angle
 bindings and explicit sample row together. A trace marks each host call.
 Replaying such a program also needs its trusted Lean environment.
 
-Version 1 keeps its [preallocated rows](../python/llvqm/core.py) from
-Python's `random.Random(seed)`. The [version 2 stream](../LLVQM/Control/Interpreter.lean)
+Version 1 uses [preallocated rows](../Driver/Sampling.lean) with the same
+integer-seeded MT19937 sequence as Python's `random.Random(seed)`. The [version 2 stream](../LLVQM/Control/Interpreter.lean)
 computes each draw on demand so the length of one shot cannot shift the
 next. The seed, shot and draw are nonnegative integers. Use the low 64 bits
 and unsigned arithmetic modulo 2⁶⁴. Shot and draw indices start at zero.
@@ -960,7 +988,8 @@ limit input to 16 MiB. Every resulting graph passes the common checker.
 Use `--to llcir` to require the classical subset. Gate-free controllers
 with no quantum resources run without a state vector.
 
-* **OpenQASM 3.0 and 3.1** require the optional `openqasm3[parser]` package.
+* **OpenQASM 3.0 and 3.1** use a built-in parser in the native CLI.
+  Python callers need the optional `openqasm3[parser]` package.
   Use top-level declarations, scalar Boolean and unsigned inputs of 1–64
   bits, `uint[64]` and Boolean locals, statically indexed bit and qubit
   registers, stores, comparisons, Boolean operations, `if`, `while`,
@@ -968,7 +997,8 @@ with no quantum resources run without a state vector.
   `output bit` declarations in public order. Without them, bit registers
   except `llvqm_internal` supply the output. Local cells start at zero.
   The only include is `stdgates.inc`. No user functions or dynamic indexing.
-* **QPY** additionally requires Qiskit. Load one circuit with bound gate
+* **QPY** uses the native binary reader in the CLI and Qiskit in Python.
+  Load one circuit with bound gate
   angles, top-level typed variables, captured wires, bit and variable
   stores, if/else and while blocks. The reader follows the capture maps and
   translates this subset into the same structured input language. Public
@@ -1057,7 +1087,8 @@ verifies the initial frame and every transfer, including both arms of a
 branch with a shared destination. Both outcomes of a measurement are possible.
 
 The analysis bounds compilation work independently of the trip count.
-It widens increasing bounds to the predecessor of the unsigned maximum
+It processes acyclic joins after all incoming arms. Only repeated changes
+on back edges can widen bounds to the predecessor of the unsigned maximum
 or the maximum itself. It tracks pairwise inequalities for blocks with
 up to 12 parameters and retains up to 320 facts during increments. A new
 local definition can discard the preceding comparison. Wider blocks still

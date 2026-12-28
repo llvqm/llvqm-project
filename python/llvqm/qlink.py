@@ -8,9 +8,9 @@ from . import executable, logical_link, machine, optimization, qir, rust_link, s
 from . import host_lto as host_lto_module
 from .abi import Session
 from .control import ControlSource
-from .debug_info import SourceMap, publish, saved_map, sidecar
+from .debug_info import SourceMap, check_companion, publish, saved_map, sidecar
 from .driver import report, snapshots
-from .core import (ROOT, Error, compile_link_objects, export, kernel, load,
+from .core import (ROOT, Error, compile_link_objects, conflicts, export, kernel, load,
                    object_inputs, optimize_level)
 
 
@@ -115,6 +115,7 @@ def _lower(programs, bindings, max_qubits, level=0, *, keep=None, maps=None, arc
     legacy = programs[-1]["format"] == "llvqm.ir/1"
     multiple = len(programs) > 1
     logical_link.require_stages(programs, maps, exact=lto or not legacy or bool(arch))
+    programs = logical_link.control_stages(programs)
     if legacy and not arch:
         qir.check_capacity(programs[-1], max_qubits, "qlink")
 
@@ -145,7 +146,7 @@ def _lower(programs, bindings, max_qubits, level=0, *, keep=None, maps=None, arc
             # Preserve the closures. At startup Lean constructs the same body
             # with this gate-only prefix before checking any gate edits.
             details["prelude"] = [op for p in bound[:-1] for op in p["blocks"][0]["ops"]]
-            details["layout"] = before
+            details["layout"] = logical_link.join([*bound[:-1], programs[-1]], None)[0]
         if lto:
             if keep is not None:
                 for i, part in enumerate(parts):
@@ -306,11 +307,12 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
     modules = object_inputs(objects, root)
     with tempfile.TemporaryDirectory() as tmp:
         if sources:
-            generated, _ = compile_link_objects(sources, modules, paths, root, Path(tmp), session=session)
+            generated, _ = compile_link_objects(sources, modules, paths, root, Path(tmp), session=session,
+                                                staged_link=bool(stages))
             modules.extend(generated)
         from .entries import selections
         parts = selections(modules, stages, entry, paths, session, warnings)
-        programs, maps = [], []
+        programs, maps, stage_sites = [], [], []
         for _ in stages:
             ir, sites = next(parts)
             if isinstance(ir, ControlSource):
@@ -318,6 +320,7 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
                 sites = ir.locations(details) if session.track else None
                 ir = details.get("ir", details.get("layout"))
             programs.append(ir)
+            stage_sites.append(sites)
             if session.track:
                 maps.append(SourceMap.start(ir, sites))
         program, locations = next(parts)
@@ -331,15 +334,9 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
         if warnings:
             logical_link.require_stages(programs, maps, exact=False)
             origin = ", ".join(map(str, [*sources, *objects]))
-            # A coherent stage shares its register with the final entry.
-            # Report unused wires once across the entire linked circuit.
-            prior_wires = set()
-            for i, stage in enumerate(stages):
-                warnings.scan(programs[i], f"{origin} (--stage {stage!r})", prefix=True)
-                prior_wires.update(q for b in programs[i]["blocks"] for op in b["ops"]
-                                   if op["name"] != "barrier" for q in op["wires"])
-            label = f"{origin} (--entry {entry!r})" if entry else origin
-            warnings.scan(programs[-1], label, locations, prior_wires=sorted(prior_wires))
+            labels = [f"{origin} (--stage {stage!r})" for stage in stages]
+            labels.append(f"{origin} (--entry {entry!r})" if entry else origin)
+            warnings.scan_link(programs, labels, [*stage_sites, locations])
     return programs, maps if session.track else None
 
 
@@ -491,7 +488,7 @@ def compile_ir(inputs, *, entry=None, paths=(), root=None, bindings=(), dependen
 
 
 def check_link_output(files, output):
-    if any(output.resolve() == p.resolve() for p in files):
+    if conflicts(output, files):
         raise Error("cannot overwrite a linker input")
     if str(output) == "-" or output.suffix.lower() in (".llq", ".llc", ".lean", ".oq", ".aq", ".olean", ".llqir", ".llcir"):
         raise Error("expected an executable output path, use 'llvqm -c' for .oq or 'llvqm -S' "
@@ -508,7 +505,7 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
     stage_files = logical_link.saved_stages(files, stages)
     protected = [*files, *stage_files, *(cost.paths if cost else ())]
     protected.extend(sidecar(p) for p in [*files, *stage_files] if p.suffix in SAVED and sidecar(p).exists())
-    if debug and any(sidecar(output).resolve() == p.resolve() for p in protected):
+    if debug and conflicts(sidecar(output), protected):
         raise Error("debug output conflicts with a linker input")
     if arch:
         if host_lto:
@@ -518,6 +515,8 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
         check_link_output(protected, output)
     if debug and sidecar(output).is_dir():
         raise Error(f"output is a directory: {sidecar(output)}")
+    if debug:
+        check_companion(output)
     if not arch and target is None:
         target = executable.Target.select()
     helper = rust_link.select(linker, None if arch else target)
@@ -525,10 +524,16 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
     if target and target.sdk and output.resolve().is_relative_to(target.sdk.resolve()):
         raise Error(f"refusing to overwrite target SDK: {output}")
     if any(p.suffix in SAVED for p in files):
-        main = _saved_ir(files, entry, paths, root, stages=stages, allow_legacy=allow_legacy, warnings=warnings)
+        main = _saved_ir(files, entry, paths, root, stages=stages, allow_legacy=allow_legacy,
+                         warnings=None if stage_files else warnings)
         programs = [_saved_ir([path], None, (), None) for path in stage_files] + [main]
         maps = ([saved_map(p, ir) for p, ir in zip([*stage_files, *files], programs, strict=True)]
                 if track else None)
+        if warnings and stage_files:
+            from .debug_info import _locations_after
+            logical_link.require_stages(programs, maps, exact=False)
+            warnings.scan_link(programs, [*stage_files, *files],
+                               [_locations_after(info.origins, include_origins=True) for info in maps])
         name = "block" + str(main.get("entry", len(main["blocks"])-1))
     else:
         sources, objects = _lean_inputs(files, entry)
@@ -549,7 +554,8 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
             maps[-1] = SourceMap.start(programs[-1], program.locations(details))
     control = None
     if programs[-1]["format"] != "llvqm.ir/1":
-        control = program, details, (), max_qubits
+        host_bindings = _circuit_bindings(programs, bindings)[-1] if details.get("hosts") else ()
+        control = program, details, host_bindings, max_qubits
     elif target and target.sdk:
         raise Error("--lean-sdk requires a version 2 executable")
     circuits = _lower(programs, bindings, max_qubits, level, keep=keep, maps=maps, arch=arch, tune=tune,
@@ -560,7 +566,7 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
         else:
             bound = [optimize_level(ir, 0, args) for ir, args in
                      zip(programs, _circuit_bindings(programs, bindings), strict=True)]
-            cost = cost.bind(logical_link.join(bound, None)[0], ())
+            cost = cost.bind(logical_link.join(logical_link.control_stages(bound), None)[0], ())
     with staged_dependencies(dependencies, [output]):
         _build(circuits, output, temps, keep, maps=maps, level=level, arch=arch, tune=tune, debug=debug,
                entry=name, target=target, control=control, options=options, lto=lto, host_lto=host_lto,

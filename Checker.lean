@@ -83,7 +83,7 @@ private def check (input : String) : LLVQM.Result String := do
     let some revision := r.revision | throw "missing revision"
     if device.isEmpty || revision.isEmpty then throw "missing device or revision"
     return (toJson (← Placement.place p device revision labels capacity r.entries)).compress
-  | "opt" => return (← p.optimize (r.passes.getD p.defaultPasses)).render
+  | "opt" => return (← p.optimize (r.passes.getD p.safePasses)).render
   | "group-wires" =>
     let (grouped, order) ← p.groupWires
     return (Json.mkObj [("flow", toJson grouped.flow), ("order", toJson order)]).compress

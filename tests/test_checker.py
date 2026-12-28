@@ -12,7 +12,7 @@ from llvqm import core
 from llvqm.core import CHECKED, CHECKER, DRIVER, ROOT, block, flow, instruction as op
 
 BELL = flow(2, [block([op("h", 0), op("cx", 0, 1), op("measure", 0), op("measure", 1, slot=1)], [0, 1])], 2)
-PROPOSALS = {"phasePlan", "expandOrigins", "foldTrace", "erased", "passes", "projectivePreview", "expand", "warnings"}
+PROPOSALS = {"phasePlan", "expandOrigins", "foldTrace", "erased", "passes", "availablePasses", "projectivePreview", "expand", "warnings"}
 SIMULATION = {"run", "runMany", "observe"}
 
 
@@ -45,7 +45,7 @@ class Boundary(unittest.TestCase):
         project, external = imports("Checker")
         self.assertIn("LLVQM.Target.Standalone", project)
         # Any Lean compiler or elaborator module would arrive as a new external import.
-        self.assertEqual(external, {"Lean.Data.Json", "Std", "Std.Internal.Parsec"})
+        self.assertEqual(external, {"Lean.Data.Json", "Std", "Std.Internal.Parsec", "Std.Data.TreeMap.Basic"})
         excluded = {"Main", "LLVQM", "LLVQM.DSL", "LLVQM.Readout", "LLVQM.Classical", "LLVQM.ClassicalFrontend",
                     "LLVQM.Control.Interpreter", "LLVQM.Control.Source", "LLVQM.Control.Lower",
                     "LLVQM.Control.Frontend", "LLVQM.Control.Session", "LLVQM.Control.Plan",

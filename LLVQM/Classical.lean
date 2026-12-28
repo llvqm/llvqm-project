@@ -1,10 +1,7 @@
 import LLVQM.DSL
 import LLVQM.ClassicalIR
 import Lean.Elab.SyntheticMVars
-import Lean.Compiler.ImplementedByAttr
-import Lean.Util.FoldConsts
-import Lean.Compiler.CSimpAttr
-import Lean.Compiler.InitAttr
+import LLVQM.SourceCheck
 
 /-! LLC 1 shares the LLQ circuit type and public bit encoding. A successful
     computation ends in a value; there is no state vector or sample stream. -/
@@ -29,6 +26,7 @@ open Lean Elab Term
     The shared Circuit monad handles quantum constructors internally; it is a
     trusted primitive, as are the library's classical readout operations. -/
 def checkConstants (env : Environment) (roots : List Name) (control := false) : Except String Unit := do
+  let replaced := if control then SourceCheck.replacements env else {}
   let mut pending := roots
   let mut seen : NameSet := {}
   while let n :: rest := pending do
@@ -37,11 +35,13 @@ def checkConstants (env : Environment) (roots : List Name) (control := false) : 
     seen := seen.insert n
     if control then
       if n == ``sorryAx then throw "LLC 2: cannot inspect sorry"
+      for (code, proof) in (replaced.find? n).getD [] do
+        pending := code :: proof :: pending
       if let some entry := (Compiler.CSimp.ext.getState env).map.find? n then
         pending := entry.toDeclName :: entry.thmName :: pending
     if let some idx := env.getModuleIdxFor? n then
       let mod := env.header.moduleNames[idx.toNat]!
-      if [`Init, `Lean, `Std].contains mod.getRoot then continue
+      if SourceCheck.trusted mod then continue
       if mod.getRoot == `LLVQM then
         if control && (mod == `LLVQM.Control.Source ||
             [`LLVQM.Control.Param, `LLVQM.Control.Prim, `LLVQM.Control.Ty].any (·.isPrefixOf n)) then
@@ -58,16 +58,13 @@ def checkConstants (env : Environment) (roots : List Name) (control := false) : 
     let some info := env.find? n | throw s!"LLC 1: unknown declaration '{n}'"
     if control && (hasInitAttr env n || info matches .axiomInfo _) then
       throw s!"LLC 2: cannot inspect '{n}'"
-    -- Lean generates the tag projection and its implementation for inductives.
-    let tag := match n with | .str p "_impl" => p | _ => n
-    if let .str parent "ctorIdx" := tag then
-      if let some (.inductInfo _) := env.find? parent then continue
+    if SourceCheck.isTagImplementation env n then continue
     -- Lean marks the executable companion of a total recursive definition
     -- as partial. Traverse it too, without admitting user-written partials.
     let recursiveBody := (Compiler.isUnsafeRecName? n).any fun parent =>
       (env.find? parent).any fun c => c matches .defnInfo { safety := .safe, .. }
     if info.isUnsafe || (info.isPartial && !recursiveBody) || isExtern env n ||
-        (Compiler.implementedByAttr.getParam? env n).isSome then
+        SourceCheck.hasOverride env n then
       throw s!"LLC 1: cannot inspect '{n}'"
     let companion := Compiler.mkUnsafeRecName n
     if env.contains companion then pending := companion :: pending

@@ -8,12 +8,27 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from decision import RELEASES, ROOT, agent_review, package, read
+from decision import RELEASES, ROOT, agent_review, checksum, package, read
 import linux_decision
 from linux_decision import (EVIDENCE, REFERENCE, REVIEW, SOURCE, check_logs, decide, linux)
 
 
 class PublishedEvidence(unittest.TestCase):
+    def test_embedded_logs_follow_the_payload(self):
+        for version in ("0.1.1", "0.1.2", "0.1.3"):
+            stem = f"v{version}-linux-x86_64"
+            ref = read(RELEASES/(stem+"-candidate.json"))
+            check_logs(ref, RELEASES/stem)
+            lines = (RELEASES/stem/linux.SMOKE_LOG).read_text().splitlines()
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)/linux.SMOKE_LOG
+                for line in lines:
+                    with self.subTest(version=version, removed=line):
+                        path.write_text("".join(s+"\n" for s in lines if s != line))
+                        ref["logs"][linux.SMOKE_LOG] = checksum(path)
+                        with self.assertRaisesRegex(ValueError, "missing check"):
+                            check_logs(ref, path.parent)
+
     def test_command_selects_original_records(self):
         stem = "v0.1.0-linux-x86_64"
         args = ["linux_decision.py", "llvqm-0.1.0-linux-x86_64.tar.gz", "llvqm-0.1.0.tar.gz"]

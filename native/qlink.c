@@ -4,6 +4,8 @@
 #include <time.h>
 
 static const char *samples;
+/* One stream per invocation, even when the per-shot draw count resets. */
+static uint64_t sample_key, sample_index;
 static double read_sample(const char **cursor) {
     char *end;
     double value = strtod(*cursor, &end);
@@ -15,7 +17,7 @@ static double read_sample(const char **cursor) {
 }
 
 static double next_sample(void) {
-    if (!samples) return (double)rand() / ((double)RAND_MAX + 1);
+    if (!samples) return seeded_draw(sample_key, sample_index++);
     if (!*samples) fail("not enough samples for this measurement path");
     return read_sample(&samples);
 }
@@ -27,6 +29,14 @@ static unsigned number(const char *s) {
     if (*s < '0' || *s > '9' || *end || errno || n > UINT_MAX)
         fail("expected an unsigned integer");
     return (unsigned)n;
+}
+
+static int finish_output(int status) {
+    if (fflush(stdout) == EOF || ferror(stdout)) {
+        fprintf(stderr, "qlink: cannot write to standard output\n");
+        return 1;
+    }
+    return status;
 }
 
 static int run_program(int argc, char **argv, int64_t (*shot)(void),
@@ -50,13 +60,14 @@ static int run_program(int argc, char **argv, int64_t (*shot)(void),
             bool help = !strcmp(argv[i], "--help") || !strcmp(argv[i], "-h");
             fprintf(help ? stdout : stderr,
                     "usage: %s [--shots N] [--seed N | --samples X,Y,...] [--json]\n", argv[0]);
-            return help ? 0 : 2;
+            return help ? finish_output(0) : 2;
         }
     }
     if (!shots) fail("--shots must be positive");
     if (samples && (shots != 1 || seeded)) fail("--samples requires one shot and no --seed");
-    srand(seed);
+    sample_key = mix64(seed);
+    sample_index = 0;
     width = qubits;
     slots = results;
-    return run_shots(shot, shots);
+    return finish_output(run_shots(shot, shots));
 }

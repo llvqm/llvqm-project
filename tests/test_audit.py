@@ -1,5 +1,6 @@
-"""Attacks on the proof audit in a separate tree. The real build is only linked."""
+"""Check the proof audit in a separate tree. The real build is only linked."""
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import importlib.util
 import json
 import os
@@ -13,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PROOFS = ROOT/"proofs"
 LIB = ".lake/build/lib/lean"
 MARKED = {
+    "unused axiom": ("axiom pending : True\n", "project axiom pending"),
+    "unfinished proof": ("theorem pending : True := by sorry\n", "pending uses sorry"),
+    "replacement type": ("def f (n : Nat) := n\ndef g (n : Nat) := n\naxiom same : @f = @g\n",
+                         "same can replace"),
     "implemented_by": ("def other (n : Nat) : Nat := n + 1\n@[implemented_by other] def f (n : Nat) : Nat := n\n",
                        "f has compiled code other than its kernel term"),
     "extern": ('@[extern "other"] def f (n : Nat) : Nat := n\n', "f has compiled code other than its kernel term"),
@@ -30,6 +35,18 @@ def link(source, target):
     shutil.copytree(source, target, copy_function=os.link, dirs_exist_ok=True)
 
 
+def audit_source(*imports):
+    source = (PROOFS/"Audit.lean").read_text()
+    # Negative fixtures stop before proof replay. Use a real, lightweight
+    # module from the proof package so they do not load all of mathlib in
+    # each concurrent subprocess. The positive CI run uses the full graph.
+    source = source.replace("#[`LLVQMProofs, `LLVQM, `Checker]",
+                            "#[`LLVQMProofs.Equations, `LLVQM, `Checker]")
+    marker = "private def auditRoots : Array Name := #["
+    assert source.count(marker) == 1
+    return source.replace(marker, marker + "".join(f"`{name}, " for name in imports))
+
+
 class Audit(unittest.TestCase):
     def setUp(self):
         # Hard links need the same file system as the build.
@@ -42,6 +59,7 @@ class Audit(unittest.TestCase):
         proofs = root/"proofs"
         link(ROOT/LIB, root/LIB)
         link(PROOFS/LIB, proofs/LIB)
+        shutil.copyfile(ROOT/"Checker.lean", root/"Checker.lean")
         for path in PROOFS.iterdir():
             if path.is_file():
                 shutil.copyfile(path, proofs/path.name)
@@ -66,8 +84,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
 
     def refuse(self, proofs, message, *imports):
-        source = "".join(f"import {name}\n" for name in imports) + (proofs/"Audit.lean").read_text()
-        run = self.lean(proofs, "--stdin", input=source)
+        run = self.lean(proofs, "--stdin", input=audit_source(*imports))
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(message, run.stdout + run.stderr)
         self.assertFalse((proofs/"audit.json").exists())
@@ -129,6 +146,64 @@ class Audit(unittest.TestCase):
             self.refuse(proofs, message, "LLVQM.Marked")
         with ThreadPoolExecutor(3) as pool:
             list(pool.map(run, enumerate(MARKED.values())))
+
+    def test_repeated_declaration(self):
+        proofs = self.tree("repeated")
+        modules = ["LLVQM.First", "LLVQM.Second"]
+        for module in modules:
+            self.module(proofs, proofs.parent/LIB, module, "theorem duplicate : True := trivial\n")
+        self.refuse(proofs, "repeated project declaration duplicate", *modules)
+
+    def test_checker_imports_are_current(self):
+        proofs = self.tree("checker")
+        path = proofs.parent/"Checker.lean"
+        path.write_text("import LLVQM\n" + path.read_text())
+        self.refuse(proofs, "checker imports differ")
+
+    def test_compiled_tag_bodies_contribute_to_the_digest(self):
+        proofs = self.tree("readers")
+        source = audit_source().split("run_cmd do")[0] + """
+run_cmd do
+  let rows ← tagRows (← projectEnvironment)
+  IO.FS.writeFile "tags.json" (Json.arr rows).compress
+"""
+        run = self.lean(proofs, "--stdin", input=source)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        tags = dict(json.loads((proofs/"tags.json").read_bytes()))
+        hashes = dict(json.loads((proofs/"definitions.json").read_bytes()))
+        for name in ("LLVQM.Target.H2.File.Last.ctorIdx._impl", "LLVQM.Control.Ty.ctorIdx._impl"):
+            row = json.loads(tags[name])
+            self.assertEqual(sha256(tags[name].encode()).hexdigest(), hashes[name])
+            self.assertEqual(row[0], "ctorIdx")
+            self.assertIn("getObjTagNat", json.dumps(row[-1]))
+            row[-1] = ["nat", 0]
+            changed = json.dumps(row, separators=(",", ":"), ensure_ascii=False)
+            self.assertNotEqual(sha256(changed.encode()).hexdigest(), hashes[name])
+
+    def test_toolchain_only_parser(self):
+        imports = [line.split()[1] for line in audit_source().splitlines() if line.startswith("import ")]
+        self.assertTrue(imports and all(m.split(".")[0] == "Lean" for m in imports))
+        proofs = self.tree("notation")
+        self.module(proofs, proofs.parent/LIB, "LLVQM.Language",
+                    'notation:max "auditSyntaxExample" => True\ntheorem placeholder : True := by sorry\n')
+        self.refuse(proofs, "placeholder uses sorry", "LLVQM.Language")
+
+    def test_kernel_rejects_mistyped_data(self):
+        # Feed the kernel a typed data structure directly, without modifying
+        # kernel checking in the producer or writing any declaration to disk.
+        proofs = self.tree("replay")
+        source = audit_source().split("run_cmd do")[0] + """
+run_cmd do
+  let item : Lean.ConstantInfo := .defnInfo {
+    name := `mismatchedData, levelParams := [], type := mkConst ``Nat,
+    value := mkConst ``Bool.true, hints := .opaque, safety := .safe }
+  let base ← Lean.importModules #[{ module := `Init }] {}
+  discard <| base.toKernelEnv.replay (Std.HashMap.ofList [(item.name, item)])
+"""
+        result = self.lean(proofs, "--stdin", input=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("type mismatch", result.stdout + result.stderr)
+        self.assertIn("mismatchedData", result.stdout + result.stderr)
 
     def test_configuration_pin(self):
         spec = importlib.util.spec_from_file_location("pins", PROOFS/"statement_hashes.py")

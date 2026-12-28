@@ -23,7 +23,6 @@ root. Choose a new output path for each measurement.
 ```sh
 lake build
 lake build LLVQM:static
-export LLVQM_PYTHON="$(command -v python3)"
 export PATH="$PWD/bin:$PATH"
 python3 -B ci/check_gcc.py --trials 5 -o parity-results.json
 python3 -B ci/check_gcc.py --check parity-results.json

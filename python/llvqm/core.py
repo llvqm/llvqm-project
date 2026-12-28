@@ -47,6 +47,24 @@ class Error(ValueError):
     pass
 
 
+def same_file(left, right):
+    """Include hard links and aliases on case-insensitive volumes.
+
+    A future output need not exist, so also compare resolved paths.
+    """
+    left, right = Path(left), Path(right)
+    if left.resolve() == right.resolve():
+        return True
+    try:
+        return left.samefile(right)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def conflicts(output, protected):
+    return any(same_file(output, p) for p in protected)
+
+
 class UnknownCapability(Error):
     """The required device information or local capability is unavailable."""
 
@@ -286,7 +304,7 @@ def compile_objects(sources, outputs, paths=(), root=None, *, session=None):
 
 
 def compile_link_objects(sources, inputs, paths, root, work, *, session,
-                         collect_ir=False, warnings=None):
+                         collect_ir=False, warnings=None, staged_link=False):
     """Build temporary modules and optionally collect each source's own circuit."""
     outputs = [work / _module_path(path, root).with_suffix(".oq") for path in sources]
     modules = object_inputs(outputs, work)
@@ -295,6 +313,10 @@ def compile_link_objects(sources, inputs, paths, root, work, *, session,
         if name in explicit:
             raise Error(f"duplicate input module {name}: {explicit[name]} and {path}")
 
+    if staged_link and inputs:
+        from .inspection import Source
+        from .objects import dialect
+        modes = {path: dialect(path) for _, path in inputs}
     candidates = []
     for i, text, implicit in _ordered_sources(sources, modules, inputs=inputs, paths=paths):
         name, _ = modules[i]
@@ -303,6 +325,13 @@ def compile_link_objects(sources, inputs, paths, root, work, *, session,
             raise Error(f"duplicate input module {name}")
         output.parent.mkdir(parents=True, exist_ok=True)
         relative = output.relative_to(work)
+        if staged_link and implicit:
+            # Explicit imports still go through the complete ABI checks.
+            # A coherent stage in another language is a link input only.
+            mode = Source.parse(sources[i], text).mode
+            if mode in ("llq1", "llq2"):
+                other = "llq1" if mode == "llq2" else "llq2"
+                implicit = [pair for pair in implicit if modes[pair[1]] != other]
         _compile_lean(text, None, sources[i], paths, output=(name, output), module=relative,
                       inputs=implicit, available=[*modules, *inputs], session=session, root=root)
         if session.temps:
@@ -409,7 +438,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             locations.clear()
         if family is not None:
             family.clear()
-        return _control_source(source, filename, paths, classical, entry).compile()
+        return _control_source(source, filename, paths, classical, entry).compile(locations=locations)
     if classical and entry is not None:
         raise Error("LLC 1 uses the file's #run, --entry is unsupported")
     from .abi import Session
@@ -624,12 +653,13 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def default_passes(ir, *, omit=()):
+def default_passes(ir, *, omit=(), check_original=False):
     """Use the declared model. An older receipt omits the passes added after it."""
     available = PASSES
     if ir.get("coefficients", {}).get("name") is not None:
         from .control_opt import gate_kernel
-        available = (kernel if ir["format"] == "llvqm.ir/1" else gate_kernel)(ir, "passes")
+        action = "availablePasses" if check_original else "passes"
+        available = (kernel if ir["format"] == "llvqm.ir/1" else gate_kernel)(ir, action)
     return [name for name in available if name not in omit]
 
 
@@ -733,8 +763,8 @@ def _bind_step(ir, bindings, *, record=True):
     bindings = [list(pair) for pair in bindings]
     if ir["format"] != "llvqm.ir/1":
         from .control_opt import gate_kernel, restore
-        if ir["format"] != "llvqm.ir/2":
-            raise Error("a source host program does not take angle bindings")
+        if ir["format"] not in ("llvqm.ir/2", "llvqm.host-layout/1"):
+            raise Error("unsupported control format for angle binding")
         result = restore(ir, gate_kernel(ir, "bind", bindings=bindings))
     else:
         result = kernel(ir, "bind", bindings=bindings)
@@ -923,7 +953,7 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None, family=None, v
     program = read_program(path, entry, fmt, paths, locations=locations, family=family,
                            verify_only=verify_only, debug=debug, root=root)
     if isinstance(program, ControlSource):
-        ir = program.compile()
+        ir = program.compile(locations=locations)
         if not verify_only:
             raise Error("version 2 control requires verify_only=True or ControlSession")
         return ir
@@ -1011,8 +1041,10 @@ def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, g
     if inputs is not None or input_bits is not None:
         raise Error("--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output")
     if v2:
-        if bindings or fmt not in ("llcir", "llqir", "ir", "json"):
-            raise Error(f"unsupported version 2 export to {fmt!r} or bound data output")
+        if fmt not in ("llcir", "llqir", "ir", "json"):
+            raise Error(f"unsupported version 2 export to {fmt!r}")
+        if bindings:
+            ir, _ = _bind_step(ir, bindings.items() if isinstance(bindings, dict) else bindings, record=False)
         flags = "--llcir2" if fmt == "llcir" else "--llqir2"
         text = _ir_text(ir)
         _check_text(text, flags)

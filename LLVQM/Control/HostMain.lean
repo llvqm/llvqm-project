@@ -22,6 +22,7 @@ private structure Config where
   arguments : List Lean.Json
   limit : Nat
   edits : String
+  bindings : LLVQM.IR.Bindings
   size : Nat
   prelude : String
   deriving Lean.FromJson
@@ -37,4 +38,4 @@ def main (args : List String) : IO UInt32 := do
   let cfg : Config ← IO.ofExcept (Lean.Json.parse (config ()) >>= Lean.fromJson?)
   let selected := Source.Entry.mk cfg.entry (← IO.ofExcept (cfg.arguments.mapM argument))
   let program := Source.lower cfg.classical (definitions #[]).toList selected
-  Standalone.run program args cfg.limit cfg.edits (some cfg.size) cfg.prelude
+  Standalone.run program args cfg.limit cfg.edits (some cfg.size) cfg.prelude cfg.bindings

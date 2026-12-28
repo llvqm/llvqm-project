@@ -208,3 +208,7 @@ theorem verify_sound {op : Op} {ops : List Op} {offset : Angle}
   exact ⟨c,hc,verifyCall_sound hv⟩
 
 end LLVQM.Target.Exact
+
+-- Realize shared equations here so downstream modules import a single declaration.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  discard <| Lean.Meta.getEqnsFor? ``LLVQM.Target.Exact.readOne

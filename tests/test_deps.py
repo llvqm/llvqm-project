@@ -38,6 +38,21 @@ class Dependencies(Project):
         super().setUp()
         self.env["LLVM_BIN"] = str(self.root)
 
+    def test_output_aliases_preserve_inputs(self):
+        for name, flags in [("Prepare.llq", ["-c", "Prepare.llq", "-MD", "-MF"]),
+                            ("Bell.llqir", ["-S", "--stage", "checked", "Bell.llqir", "-o"])]:
+            with self.subTest(name=name):
+                original, alias = self.root/name, self.root/name.upper()
+                if name.endswith(".llqir"):
+                    shutil.copyfile(ROOT/"examples/first-hit-v2.llqir", original)
+                if not alias.exists():
+                    os.link(original, alias)
+                before = original.read_bytes()
+                self.command(CLI, *flags, alias, error="overwrite")
+                self.assertEqual(original.read_bytes(), before)
+                self.assertTrue(original.samefile(alias))
+        self.assertFalse((self.root/"Prepare.oq").exists())
+
     def test_headers_only(self):
         (self.root/"Prepare.llq").write_text('llq 1\nrun_cmd IO.FS.writeFile "ran" "oops"\n')
         (self.root/"Bell.llq").write_text('llq 1\n/- import Wrong -/\nimport Prepare\n#run missing\n')
@@ -56,6 +71,11 @@ class Dependencies(Project):
         self.command(CLI, "-M", "Bell.llq", "Bell.llq", error="duplicate input module")
 
     def test_make_targets(self):
+        for char in "=;|":
+            name = "test" + char + "file.llq"
+            (self.root/name).write_text("llq 1\n")
+            self.command(CLI, "-M", name, "-MF", "test.d", error="invalid Make path")
+            self.assertFalse((self.root/"test.d").exists())
         self.assertEqual(self.command(CLI, "-M", "Prepare.llq", "-MT", "$(out)/P.oq", "-MQ", "x #$"),
                          "$(out)/P.oq x\\ \\#$$: Prepare.llq\n")
         self.command(CLI, "-M", "Prepare.llq", "-MF", "Prepare.llq", error="overwrite")
@@ -73,6 +93,11 @@ class Dependencies(Project):
                          "my\\ \\#$$\\ file.oq: my\\ \\#$$\\ file.llq\n")
         if shutil.which("make"):
             self.command("make", "-f", "special.d", "my #$ file.oq")
+
+    def test_literal_inputs_after_double_dash(self):
+        shutil.copyfile(ROOT/"examples/first-hit-v2.llqir", self.root/"-in.llqir")
+        self.command(CLI, "-S", "--stage", "checked", "-o", "out.llqir", "--", "-in.llqir")
+        self.assertTrue((self.root/"out.llqir").is_file())
 
     def test_nested_and_external(self):
         (self.root/"Lib").mkdir()

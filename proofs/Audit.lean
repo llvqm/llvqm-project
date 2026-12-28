@@ -1,13 +1,24 @@
-import LLVQMProofs
-import LLVQM
+import Lean
 import Lean.Replay
-import Lean.Util.CollectAxioms
-import Lean.Util.FoldConsts
 
-open LLVQM
+/-! Only the toolchain participates in parsing or elaborating this audit.
+    Read the checker, library and proofs as data in a separate environment. -/
+open Lean
 
-private def localModule (name : Lean.Name) : Bool :=
-  (`LLVQM).isPrefixOf name || (`LLVQMProofs).isPrefixOf name
+private def auditRoots : Array Name := #[`LLVQMProofs, `LLVQM, `Checker]
+
+private def localModule (name : Name) : Bool :=
+  name == `Checker || [`LLVQM, `LLVQMProofs].contains name.getRoot
+
+private def projectEnvironment : IO Environment := do
+  let imports := auditRoots.map fun module => {module : Import}
+  let env ← Lean.importModules imports {} (loadExts := false)
+  let (deps, _, messages) ← Lean.Elab.parseImports (← IO.FS.readFile "../Checker.lean")
+  let some i := env.header.moduleNames.idxOf? `Checker
+    | throw <| IO.userError "checker missing from the audit"
+  if messages.hasErrors || deps.map (·.module) != env.header.moduleData[i]!.imports.map (·.module) then
+    throw <| IO.userError "checker imports differ from the build, run lake build in the root"
+  return env
 
 /-- Trust belongs to a package, not to a module name or the place of a file.
     Lake chooses one output directory per package. The two project packages
@@ -45,29 +56,50 @@ private def checkModuleOrigins (env : Lean.Environment) : IO Unit := do
     else unless roots.any (fun root => path.toString.startsWith root) do
       throw <| IO.userError s!"module {name} is outside the replay roots and trusted packages: {path}"
 
-/-- Theorems speak about kernel terms. Reject each attribute that gives a
-    project declaration other compiled code. An attribute `local csimp`
-    leaves no entry in the `.olean` file, so in modules that reach an
-    executable reject the only form of theorem that it accepts. -/
-private def checkCompiledCode (env : Lean.Environment) : IO Unit := do
-  for name in env.header.moduleNames, data in env.header.moduleData do
+/-- Inspect serialized extension entries without loading the project's
+    initializers, parser or tactics. Also check the type of every declaration,
+    since local compiler rules leave no persistent attribute behind. -/
+private def checkCompiledCode (env : Environment) : IO Unit := do
+  for name in env.header.moduleNames, data in env.header.moduleData, i in [:env.header.moduleNames.size] do
     unless localModule name do continue
+    for rule in Compiler.CSimp.ext.ext.getModuleEntries env i do
+      let entry := match rule with | .global e | .scoped _ e => e
+      throw <| IO.userError s!"{entry.thmName} replaces constants in compiled code"
     for info in data.constants do
       let n := info.name
-      let replaced := match Lean.Compiler.implementedByAttr.getParam? env n, n with
+      let replaced := match Compiler.implementedByAttr.getParam? env n, n with
         | none, _ => false
-        -- Lean generates this constant-time tag for each inductive type.
+        -- Both bodies of each exception are pinned in tagRows below.
         | some impl, .str parent "ctorIdx" =>
           !(impl == .str n "_impl" && (env.find? parent).any (·.isInductive))
         | some _, _ => true
-      if replaced || Lean.isExtern env n || Lean.hasInitAttr env n || (Lean.getExportNameFor? env n).isSome then
+      if replaced || isExtern env n || hasInitAttr env n || (getExportNameFor? env n).isSome then
         throw <| IO.userError s!"{n} has compiled code other than its kernel term"
-      if Lean.Compiler.hasCSimpAttribute env n then
-        throw <| IO.userError s!"{n} replaces constants in compiled code"
-      if info.isTheorem && (`LLVQM).isPrefixOf name then
-        if let some (_, .const f _, .const g _) := info.type.eq? then
-          if f != g then
-            throw <| IO.userError s!"{n} can replace {f} by {g} in compiled code"
+      if let some (_, .const f _, .const g us) := info.type.eq? then
+        -- Proof-only modules realize equations for a few decidable instances.
+        -- Require the alias to be literally the right-hand constant.
+        let aliasEq := name.getRoot == `LLVQMProofs && info.isTheorem &&
+          n == .str f "eq_1" && ((env.find? f).bind (·.value?)) == some (.const g us)
+        if f != g && !aliasEq then
+          throw <| IO.userError s!"{n} can replace {f} by {g} in compiled code"
+
+/-- Traverse actual kernel terms with one shared visited set for the registry.
+    Imported axiom summaries do not describe a new replay environment. -/
+private def checkAxioms (env : Kernel.Environment) (targets allowed : List Name)
+    (phase : String) : IO Unit := do
+  let mut seen : NameSet := {}
+  for thm in targets do
+    let mut pending := [thm]
+    while let n :: rest := pending do
+      pending := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      let some info := env.find? n
+        | throw <| IO.userError s!"{phase}: missing dependency {n} of {thm}"
+      if info matches .axiomInfo _ then
+        unless allowed.contains n do
+          throw <| IO.userError s!"{phase}: {thm} depends on unapproved axiom {n}"
+      pending := info.getUsedConstantsAsSet.toList ++ pending
 
 /-- The same kernel replay operation as leanchecker, run once over the
 project's declarations. The starting environment contains only dependencies. -/
@@ -82,23 +114,33 @@ private def replayProject (env : Lean.Environment) (targets : List Lean.Name) : 
           imports := imports.push { module := dep.module : Lean.Import }
           seen := seen.insert dep.module
       for ci in data.constants do
+        if decls.contains ci.name then
+          throw <| IO.userError s!"repeated project declaration {ci.name} in {name}"
+        if ci matches .axiomInfo _ then
+          throw <| IO.userError s!"project axiom {ci.name} in {name}"
+        if ci.type.hasSorry || (ci.value? (allowOpaque := true)).any (·.hasSorry) then
+          throw <| IO.userError s!"unfinished declaration {ci.name} uses sorry"
         decls := decls.insert ci.name ci
   let base ← Lean.importModules imports {}
   if base.header.moduleNames.any localModule then
     throw <| IO.userError "kernel replay base unexpectedly imports LLVQM"
+  for (n, ci) in decls do
+    if let some original := base.find? n then
+      -- Both Std and the angle parser realize these toolchain lemmas.
+      -- Compare the full theorem including its proof, then keep the base copy.
+      unless [`guard.eq_1, `guard.congr_simp].contains n && ci.isTheorem &&
+          ci == original && !targets.contains n do
+        throw <| IO.userError s!"replay base already contains {n}"
+      decls := decls.erase n
   for thm in targets do
     let some (.thmInfo _) := decls[thm]?
       | throw <| IO.userError s!"{thm} is not a project theorem"
-    if base.contains thm then
-      throw <| IO.userError s!"replay base already contains {thm}"
   let checked ← base.toKernelEnv.replay decls
   for thm in targets do
     unless (checked.find? thm).isSome do
       throw <| IO.userError s!"kernel did not replay {thm}"
 
   return checked
-
-open Lean
 
 /- Encode kernel syntax structurally, independent of notation, pretty-printer
 options, binder display names and source positions. Keep binder kinds,
@@ -125,6 +167,25 @@ private def typeJSON : Expr → Json
   | .lit (.natVal n) => .arr #[.str "nat", toJson n]
   | .mdata _ b => typeJSON b
   | .proj n i s => .arr #[.str "proj", toJson n, toJson i, typeJSON s]
+
+/-- Pin the kernel projection and the actual unsafe tag reader even for
+    inductives outside the statement closure. Kernel replay skips unsafe code. -/
+private def tagRows (env : Environment) : IO (Array Json) := do
+  let mut rows := #[]
+  for module in env.header.moduleNames, data in env.header.moduleData do
+    unless localModule module do continue
+    for tag in data.constants do
+      let some name := Compiler.implementedByAttr.getParam? env tag.name | continue
+      let some (.defnInfo impl) := env.find? name
+        | throw <| IO.userError s!"missing generated tag reader {name}"
+      let .defnInfo proj := tag | throw <| IO.userError s!"unexpected projection {tag.name}"
+      unless proj.safety == .safe && impl.safety == .unsafe &&
+          proj.type == impl.type && proj.levelParams == impl.levelParams do
+        throw <| IO.userError s!"unexpected tag implementation {name}"
+      let content := Json.arr #[.str "ctorIdx", toJson impl.levelParams, typeJSON impl.type,
+        typeJSON proj.value, typeJSON impl.value]
+      rows := rows.push <| Json.arr #[toJson name, .str content.compress]
+  return rows
 
 /-- Follow uses in the statement, including structure projections, and
 then in each project's declaration type and computational body. Proof terms
@@ -187,182 +248,186 @@ private def auditHashes (src : Environment) (env : Lean.Kernel.Environment)
     let statement := Json.arr #[toJson info.levelParams, typeJSON info.type]
     return Json.arr #[toJson n, .str statement.compress]
   let python := (← IO.getEnv "LLVQM_PYTHON").getD "python3"
-  let definitions ← definitionRows src env targets
+  let definitions := (← definitionRows src env targets) ++ (← tagRows src)
   let output ← IO.Process.run {cmd := python, args := #["statement_hashes.py"]}
     (some (Json.mkObj [("statements",toJson statements), ("definitions",toJson definitions)]).compress)
   IO.ofExcept (Json.parse output)
 
 run_cmd do
-  checkModuleOrigins (← Lean.getEnv)
-  checkCompiledCode (← Lean.getEnv)
+  let src ← projectEnvironment
+  checkModuleOrigins src
+  checkCompiledCode src
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
-  let cancellations := Optimize.Fold.inverses
-  let rules := [("fold-phase", ``Dynamic.fold_segments), ("fold-rotations", ``Dynamic.fold_segments)] ++
-    cancellations.map (fun name => (name, ``Dynamic.inverse_product)) ++
-    [("merge-rz", ``IR.Rule.collectedRz), ("fold-nested", ``Dynamic.fold_segments)]
-  unless rules.map Prod.fst == Optimize.registered do
-    throwError "optimizer registry does not match the audited rules"
-  let targets := [``Dynamic.cancel_preserves_walk, ``Flow.validate_sound, ``IR.angle_sound, ``IR.Program.declared_sound, ``simplify_preserves,
-    ``Checked.gate_support, ``Checked.segment_unitary, ``Checked.segment_probability_sum,
-    ``Quantum.Bell.joint, ``IR.read_unitary, ``IR.probability_sum,
-    ``IR.Exact.call_eval_complex, ``Dynamic.normalized, ``Dynamic.code_append,
-    ``IR.Rule.cancelX_sound, ``IR.Rule.wire_x_mul_x, ``Dynamic.zero_operator, ``Optimize.successful, ``Dynamic.optimize_preserves_segments,
-    ``Dynamic.optimize_preserves_walk, ``Dynamic.fold_paths, ``Optimize.Fold.preserves,
-    ``Optimize.Fold.agrees_sound, ``Optimize.Fold.zero_sound, ``Optimize.Fold.join_sound,
-    ``Grouping.schedule_preserves, ``Grouping.successful, ``IR.Exact.disjoint_commute,
-    ``Dynamic.groupWires_preserves_segments, ``Dynamic.groupWires_preserves_walk,
-    ``Dynamic.groupWires_preserves_output, ``Dynamic.optimizerTrace_preserves_segments,
-    ``Dynamic.optimizerTrace_preserves_walk, ``Dynamic.optimizerTrace_preserves_output,
-    ``Dynamic.linked_walk, ``Dynamic.linked_segments,
-    ``IR.Rule.mergeRz_sound, ``IR.Rule.circuit_append, ``OpenQASM.piSign_sound,
-    ``IR.gate_reducePi, ``OpenQASM.Kingston.decompose_sound, ``OpenQASM.realize_matrix,
-    ``OpenQASM.realize_preserves, ``OpenQASM.kingston_preserves_walk, ``Target.identity_preserves,
-    ``Placement.successful, ``Placement.isometry, ``Placement.embedding, ``Placement.wire,
-    ``Placement.exchange, ``Placement.phase, ``Placement.measurement, ``Placement.reset_outcome,
-    ``Placement.preserves_walk,
-    ``Target.Phase.isometry, ``Target.Phase.correct, ``Target.Phase.relative, ``Target.Phase.reuse,
-    ``Target.Phase.join, ``Target.Phase.determinant_obstruction, ``Target.Phase.native_product,
-    ``Target.Phase.allocation_sound, ``Target.Phase.read_correction,
-    ``Routing.exchange, ``Routing.edge_agrees, ``Routing.lower_sound, ``Routing.successful,
-    ``Routing.specialize_preserves, ``Routing.structured_preserves, ``Routing.preserves_walk,
-    ``Target.Exact.equal_sound, ``Target.Exact.Pair.same_sound, ``Target.Exact.verify_sound,
-    ``Target.Merge.action_commute, ``Target.Merge.replace_sound, ``Target.Merge.run_matrix,
-    ``Target.Native.shorten_sound,
-    ``Target.Native.raw_sound, ``Target.Native.scalar_sound, ``Target.Native.lower_sound,
-    ``Target.Native.block_sound, ``Target.Native.successful, ``Target.Native.execute_sound,
-    ``Target.Native.compile_sound, ``Target.Native.dataFlow_none,
-    ``Target.Native.readWalk_standard, ``Target.Native.emitted_walk,
-    ``Target.Parity.fan_apply, ``Target.Parity.synthesize_sound, ``Target.Native.onData_sound,
-    ``Target.Native.corrections_agree,
-    ``Target.Forte.radians, ``Target.Forte.gpi_matrix, ``Target.Forte.gpi2_matrix,
-    ``Target.Forte.zz_matrix, ``Target.Forte.output_sound, ``Target.Forte.terminal_sound,
-    ``Target.H2.fresh, ``Target.H2.finish_sound, ``Target.H2.code_sound, ``Target.H2.walk_sound,
-    ``Target.H2.pack_sound,
-    ``Target.Check.image_eq, ``Target.Check.project_sound, ``Target.Check.packed_data_walk,
-    ``Target.Check.program_json, ``Target.Check.program_sound, ``Target.Check.rebuild_sound,
-    ``Routing.Transport.initial, ``Routing.Transport.gate_lift, ``Routing.Transport.step_lift,
-    ``Routing.Transport.exchange_lift, ``Routing.Transport.stream_lift, ``Routing.Transport.observes,
-    ``Routing.Transport.layouts, ``Routing.Transport.walk_lift,
-    ``IR.FiniteStage.den_dvd, ``IR.FiniteStage.embed_injective,
-    ``IR.FiniteStage.root_primitive, ``IR.FiniteStage.constants,
-    ``IR.FiniteStage.phase_embed, ``IR.FiniteStage.phase_add,
-    ``IR.FiniteStage.phase_star, ``IR.FiniteStage.phase_norm, ``IR.FiniteStage.Model.laws,
-    ``IR.FiniteStage.rule,
-    ``QJIT.EntryV1.compile_spec, ``QJIT.FamilyV1.measured_spec, ``QJIT.FamilyV1.coherent_spec,
-    ``QJIT.Evidence.materialized, ``QJIT.RuntimeFamily.success, ``QJIT.mem_Rinf,
-    ``QJIT.Stage.contained, ``QJIT.Stage.faithful, ``QJIT.Stage.exact,
-    ``QJIT.RuntimeFamily.ordered, ``QJIT.controlled_four,
-    ``Interference.D.parse, ``Interference.D.denote, ``Interference.D.stage,
-    ``Interference.individual, ``Interference.emitted_word, ``Interference.specialization,
-    ``Interference.operators, ``Interference.ideal_readout, ``Interference.reject_pi8,
-    ``Interference.covered, ``Interference.realize_selected, ``Interference.optimize_selected,
-    ``Interference.accepted_instances,
-    ``PhaseFamily.one_wire, ``PhaseFamily.stage_one_wire,
-    ``PhaseFamily.ζ_norm, ``PhaseFamily.tensor_power, ``PhaseFamily.stage_family,
-    ``PhaseFamily.special_sizes, ``PhaseFamily.gates_step, ``PhaseFamily.specialization,
-    ``PhaseFamily.coherent_specialization,
-    ``IR.FiniteStage.specialize_root, ``IR.FiniteStage.specialize_half,
-    ``IR.FiniteStage.specialize_star, ``IR.FiniteStage.F49.field,
-    ``IR.FiniteStage.F49.size, ``IR.FiniteStage.F49.frobenius,
-    ``IR.FiniteStage.F49.primitive, ``IR.FiniteStage.F49.norm,
-    ``IR.FiniteStage.F49.no_sixteenth, ``IR.FiniteStage.F49.images,
-    ``IR.FiniteStage.F49.reject_trivial, ``IR.FiniteStage.map_adjoint,
-    ``IR.FiniteStage.map_scalar, ``IR.FiniteStage.embed_matrix_injective,
-    ``IR.FiniteStage.entries, ``IR.FiniteStage.Admits.faithful,
-    ``IR.FiniteStage.Admits.lift_mul, ``IR.FiniteStage.Admits.wire,
-    ``IR.FiniteStage.admit_H, ``IR.FiniteStage.admit_X,
-    ``IR.FiniteStage.admit_turn, ``IR.FiniteStage.admit_rz,
-    ``IR.FiniteStage.admit_ry, ``IR.FiniteStage.admit_u3,
-    ``IR.FiniteStage.Instruction.standard_run, ``IR.FiniteStage.Instruction.map_gate,
-    ``IR.FiniteStage.Instruction.map_circuit, ``IR.FiniteStage.map_weight,
-    ``IR.FiniteStage.family, ``IR.FiniteStage.realizations,
-    ``Optimize.selected, ``Dynamic.inverse_using, ``Dynamic.selected_laws,
-    ``Dynamic.optimize_using, ``Dynamic.optimize_declared,
-    ``IR.Rule.cancelH_sound, ``IR.Rule.without_normalization,
-    ``Dynamic.push_exact, ``Dynamic.mapSegments_fold, ``Dynamic.map_D, ``Dynamic.optimize_D,
-    ``Dynamic.natural, ``Dynamic.scalar_match, ``Dynamic.mapSegments_injective, ``Dynamic.map_injective,
-    ``Dynamic.finite_optimize, ``Dynamic.realize_D, ``Dynamic.finite_natural,
-    ``PhaseFamily.rewrites, ``PhaseFamily.rewrites₂, ``PhaseFamily.stage_gates,
-    ``PhaseFamily.all_routes, ``PhaseFamily.checked_routes, ``PhaseFamily.both_signs,
-    ``Target.Check.rebuilt, ``Target.Check.rebuild_segments, ``Target.Check.rebuild_finite,
-    ``Target.Projective.exact_iff, ``Target.Projective.Rel.unit,
-    ``Target.Projective.Rel.restore, ``Target.Projective.Rel.transport,
-    ``Target.Projective.Rel.trans, ``Target.Projective.Rel.density,
-    ``Target.Projective.Rel.readout, ``Target.Projective.matrix_ideal,
-    ``Target.Projective.optimized, ``Target.Projective.scalar_norm,
-    ``Target.Projective.gates_matrix, ``Target.Projective.eligible_sound,
-    ``Target.Projective.certify_sound, ``Target.Projective.search_sound,
-    ``Target.Projective.shorten_sound, ``Target.Projective.reduced_shape,
-    ``Target.Projective.reduce_sound, ``Target.Projective.distribution,
-    ``Target.Projective.four, ``Target.Projective.relative_minus,
-    ``Target.Projective.decoded_matrix, ``Target.Projective.expansion,
-    ``Target.Projective.lift_action, ``Target.Projective.lift_exchange,
-    ``Target.Projective.lift_marks, ``Target.Projective.lift_route,
-    ``Target.Projective.phase_norm, ``Target.Projective.emit_sound,
-    ``Target.Projective.segments_sound, ``Target.Projective.lower_sound,
-    ``Target.Projective.rebuilt, ``Target.Projective.rebuild_segments,
-    ``Target.Projective.h2_matrix, ``Target.Projective.view_sound,
-    ``Target.Projective.program_json, ``Target.Projective.logical,
-    ``Target.Projective.combine, ``Target.Projective.matched_readout,
-    ``Target.Projective.rebuild_sound,
-    ``Control.Source.Shape.width_eq_types, ``Control.Source.row_split,
-    ``Control.Source.variant_typed, ``Control.Source.select_row,
-    ``Control.Source.signed_lanes, ``Control.Source.signed_ops, ``Control.Source.checked_narrow,
-    ``Control.Source.guard_sound, ``Control.Source.resume_sound,
-    ``Control.Source.iteration_sound, ``Control.Source.loop_sound,
-    ``Control.Source.Projection.frames, ``Control.Source.Projection.op_project,
-    ``Control.Source.Projection.project_step, ``Control.Source.Projection.project_prefix,
-    ``Control.Source.lower_project, ``Control.Source.lower_sound,
-    ``Control.Export.ranges_sound, ``Control.Export.frame_bound, ``Control.Export.instruction_bound,
-    ``Control.Export.edge_bound, ``Control.Export.reachable_bound, ``Control.Export.no_overflow,
-    ``Control.Export.Angles.graph_image, ``Control.Export.Angles.execution,
-    ``Control.Backend.word_exact, ``Control.Backend.store_exact, ``Control.Backend.move_exact,
-    ``Control.Backend.exit_exact, ``Control.Backend.block_exact, ``Control.Backend.dispatch_exact,
-    ``Control.Backend.dispatch_preserves, ``Control.Backend.simulation, ``Control.Backend.compile_sound,
-    ``Control.Source.export_sound,
-    ``Control.Program.validate_sound, ``Control.prepare_of_host,
-    ``Control.advance_add, ``Control.advance_returned, ``Control.advance_failed, ``Control.Shot.advance_add,
-    ``Control.Source.portable_runtime, ``Control.Source.portable_prefix,
-    ``Control.Prim.preservation, ``Control.Prim.bound,
-    ``Control.Prim.uint64_exact, ``Control.Export.arithmetic_exact,
-    ``Control.Exact.Rewrite.join, ``Control.Exact.Rewrite.substitute,
-    ``Control.Exact.Rewrite.constant_branch, ``Control.Exact.Rewrite.dead,
-    ``Control.Exact.Rewrite.invariant,
-    ``Control.Exact.instruction_preservation, ``Control.Exact.edge_preservation,
-    ``Control.Exact.step_weight, ``Control.Exact.weight, ``Control.Exact.partition,
-    ``Control.Exact.normalized, ``Control.Exact.word_mono, ``Control.Exact.word_limit,
-    ``Source.compile_sound, ``Source.compile_walk, ``Source.compile_output,
-    ``Source.publish_vector, ``Source.publish_sound, ``Source.direct_publish,
-    ``Source.direct_log, ``Source.direct_bind,
-    ``Source.denote_vector, ``Source.denote_log, ``Source.denote_bind,
-    ``Source.restore_value, ``Source.rebuild_source, ``Source.rebuild_source_projective,
-    ``Target.Forte.File.enclosure_sound, ``Target.Forte.File.check_sound,
-    ``Target.Forte.File.phase_error,
-    ``Target.Kingston.File.document_sound, ``Target.Kingston.File.publish_sound,
-    ``Target.Kingston.File.follow_sound, ``Target.Kingston.File.enclosure_sound,
-    ``Target.Kingston.File.check_sound, ``Target.Kingston.File.phase_error,
-    ``Target.H2.File.supported_sound, ``Target.H2.File.run_sound,
-    ``Target.H2.File.check_sound]
+  let cancellations := ["x", "cx", "ccx", "h", "y", "z", "cy", "cz", "ch", "swap", "cswap", "s", "t"]
+  let rules := [("fold-phase", `LLVQM.Dynamic.fold_segments), ("fold-rotations", `LLVQM.Dynamic.fold_segments)] ++
+    cancellations.map (fun name => (name, `LLVQM.Dynamic.inverse_product)) ++
+    [("merge-rz", `LLVQM.IR.Rule.collectedRz), ("fold-nested", `LLVQM.Dynamic.fold_segments)]
+  let targets := [`LLVQM.Dynamic.cancel_preserves_walk, `LLVQM.Flow.validate_sound, `LLVQM.IR.angle_sound, `LLVQM.IR.Program.declared_sound, `LLVQM.simplify_preserves,
+    `LLVQM.Checked.gate_support, `LLVQM.Checked.segment_unitary, `LLVQM.Checked.segment_probability_sum,
+    `LLVQM.Quantum.Bell.joint, `LLVQM.IR.read_unitary, `LLVQM.IR.probability_sum,
+    `LLVQM.IR.Exact.call_eval_complex, `LLVQM.Dynamic.normalized, `LLVQM.Dynamic.code_append,
+    `LLVQM.IR.Rule.cancelX_sound, `LLVQM.IR.Rule.wire_x_mul_x, `LLVQM.Dynamic.zero_operator, `LLVQM.Optimize.successful, `LLVQM.Dynamic.optimize_preserves_segments,
+    `LLVQM.Dynamic.optimize_preserves_walk, `LLVQM.Dynamic.fold_paths, `LLVQM.Optimize.Fold.preserves,
+    `LLVQM.Optimize.Fold.agrees_sound, `LLVQM.Optimize.Fold.zero_sound, `LLVQM.Optimize.Fold.join_sound,
+    `LLVQM.Grouping.schedule_preserves, `LLVQM.Grouping.successful, `LLVQM.IR.Exact.disjoint_commute,
+    `LLVQM.Dynamic.groupWires_preserves_segments, `LLVQM.Dynamic.groupWires_preserves_walk,
+    `LLVQM.Dynamic.groupWires_preserves_output, `LLVQM.Dynamic.optimizerTrace_preserves_segments,
+    `LLVQM.Dynamic.optimizerTrace_preserves_walk, `LLVQM.Dynamic.optimizerTrace_preserves_output,
+    `LLVQM.Dynamic.linked_walk, `LLVQM.Dynamic.linked_segments,
+    `LLVQM.IR.Rule.mergeRz_sound, `LLVQM.IR.Rule.circuit_append, `LLVQM.OpenQASM.piSign_sound,
+    `LLVQM.IR.gate_reducePi, `LLVQM.OpenQASM.Kingston.decompose_sound, `LLVQM.OpenQASM.realize_matrix,
+    `LLVQM.OpenQASM.realize_preserves, `LLVQM.OpenQASM.kingston_preserves_walk, `LLVQM.Target.identity_preserves,
+    `LLVQM.Placement.successful, `LLVQM.Placement.isometry, `LLVQM.Placement.embedding, `LLVQM.Placement.wire,
+    `LLVQM.Placement.exchange, `LLVQM.Placement.phase, `LLVQM.Placement.measurement, `LLVQM.Placement.reset_outcome,
+    `LLVQM.Placement.preserves_walk,
+    `LLVQM.Target.Phase.isometry, `LLVQM.Target.Phase.correct, `LLVQM.Target.Phase.relative, `LLVQM.Target.Phase.reuse,
+    `LLVQM.Target.Phase.join, `LLVQM.Target.Phase.determinant_obstruction, `LLVQM.Target.Phase.native_product,
+    `LLVQM.Target.Phase.allocation_sound, `LLVQM.Target.Phase.read_correction,
+    `LLVQM.Routing.exchange, `LLVQM.Routing.edge_agrees, `LLVQM.Routing.lower_sound, `LLVQM.Routing.successful,
+    `LLVQM.Routing.specialize_preserves, `LLVQM.Routing.structured_preserves, `LLVQM.Routing.preserves_walk,
+    `LLVQM.Target.Exact.equal_sound, `LLVQM.Target.Exact.Pair.same_sound, `LLVQM.Target.Exact.verify_sound,
+    `LLVQM.Target.Merge.action_commute, `LLVQM.Target.Merge.replace_sound, `LLVQM.Target.Merge.run_matrix,
+    `LLVQM.Target.Native.shorten_sound,
+    `LLVQM.Target.Native.raw_sound, `LLVQM.Target.Native.scalar_sound, `LLVQM.Target.Native.lower_sound,
+    `LLVQM.Target.Native.block_sound, `LLVQM.Target.Native.successful, `LLVQM.Target.Native.execute_sound,
+    `LLVQM.Target.Native.compile_sound, `LLVQM.Target.Native.dataFlow_none,
+    `LLVQM.Target.Native.readWalk_standard, `LLVQM.Target.Native.emitted_walk,
+    `LLVQM.Target.Parity.fan_apply, `LLVQM.Target.Parity.synthesize_sound, `LLVQM.Target.Native.onData_sound,
+    `LLVQM.Target.Native.corrections_agree,
+    `LLVQM.Target.Forte.radians, `LLVQM.Target.Forte.gpi_matrix, `LLVQM.Target.Forte.gpi2_matrix,
+    `LLVQM.Target.Forte.zz_matrix, `LLVQM.Target.Forte.output_sound, `LLVQM.Target.Forte.terminal_sound,
+    `LLVQM.Target.H2.fresh, `LLVQM.Target.H2.finish_sound, `LLVQM.Target.H2.code_sound, `LLVQM.Target.H2.walk_sound,
+    `LLVQM.Target.H2.pack_sound,
+    `LLVQM.Target.Check.image_eq, `LLVQM.Target.Check.project_sound, `LLVQM.Target.Check.packed_data_walk,
+    `LLVQM.Target.Check.program_json, `LLVQM.Target.Check.program_sound, `LLVQM.Target.Check.rebuild_sound,
+    `LLVQM.Routing.Transport.initial, `LLVQM.Routing.Transport.gate_lift, `LLVQM.Routing.Transport.step_lift,
+    `LLVQM.Routing.Transport.exchange_lift, `LLVQM.Routing.Transport.stream_lift, `LLVQM.Routing.Transport.observes,
+    `LLVQM.Routing.Transport.layouts, `LLVQM.Routing.Transport.walk_lift,
+    `LLVQM.IR.FiniteStage.den_dvd, `LLVQM.IR.FiniteStage.embed_injective,
+    `LLVQM.IR.FiniteStage.root_primitive, `LLVQM.IR.FiniteStage.constants,
+    `LLVQM.IR.FiniteStage.phase_embed, `LLVQM.IR.FiniteStage.phase_add,
+    `LLVQM.IR.FiniteStage.phase_star, `LLVQM.IR.FiniteStage.phase_norm, `LLVQM.IR.FiniteStage.Model.laws,
+    `LLVQM.IR.FiniteStage.rule,
+    `LLVQM.QJIT.EntryV1.compile_spec, `LLVQM.QJIT.FamilyV1.measured_spec, `LLVQM.QJIT.FamilyV1.coherent_spec,
+    `LLVQM.QJIT.Evidence.materialized, `LLVQM.QJIT.RuntimeFamily.success, `LLVQM.QJIT.mem_Rinf,
+    `LLVQM.QJIT.Stage.contained, `LLVQM.QJIT.Stage.faithful, `LLVQM.QJIT.Stage.exact,
+    `LLVQM.QJIT.RuntimeFamily.ordered, `LLVQM.QJIT.controlled_four,
+    `LLVQM.Interference.D.parse, `LLVQM.Interference.D.denote, `LLVQM.Interference.D.stage,
+    `LLVQM.Interference.individual, `LLVQM.Interference.emitted_word, `LLVQM.Interference.specialization,
+    `LLVQM.Interference.operators, `LLVQM.Interference.ideal_readout, `LLVQM.Interference.reject_pi8,
+    `LLVQM.Interference.covered, `LLVQM.Interference.realize_selected, `LLVQM.Interference.optimize_selected,
+    `LLVQM.Interference.accepted_instances,
+    `LLVQM.PhaseFamily.one_wire, `LLVQM.PhaseFamily.stage_one_wire,
+    `LLVQM.PhaseFamily.ζ_norm, `LLVQM.PhaseFamily.tensor_power, `LLVQM.PhaseFamily.stage_family,
+    `LLVQM.PhaseFamily.special_sizes, `LLVQM.PhaseFamily.gates_step, `LLVQM.PhaseFamily.specialization,
+    `LLVQM.PhaseFamily.coherent_specialization,
+    `LLVQM.IR.FiniteStage.specialize_root, `LLVQM.IR.FiniteStage.specialize_half,
+    `LLVQM.IR.FiniteStage.specialize_star, `LLVQM.IR.FiniteStage.F49.field,
+    `LLVQM.IR.FiniteStage.F49.size, `LLVQM.IR.FiniteStage.F49.frobenius,
+    `LLVQM.IR.FiniteStage.F49.primitive, `LLVQM.IR.FiniteStage.F49.norm,
+    `LLVQM.IR.FiniteStage.F49.no_sixteenth, `LLVQM.IR.FiniteStage.F49.images,
+    `LLVQM.IR.FiniteStage.F49.reject_trivial, `LLVQM.IR.FiniteStage.map_adjoint,
+    `LLVQM.IR.FiniteStage.map_scalar, `LLVQM.IR.FiniteStage.embed_matrix_injective,
+    `LLVQM.IR.FiniteStage.entries, `LLVQM.IR.FiniteStage.Admits.faithful,
+    `LLVQM.IR.FiniteStage.Admits.lift_mul, `LLVQM.IR.FiniteStage.Admits.wire,
+    `LLVQM.IR.FiniteStage.admit_H, `LLVQM.IR.FiniteStage.admit_X,
+    `LLVQM.IR.FiniteStage.admit_turn, `LLVQM.IR.FiniteStage.admit_rz,
+    `LLVQM.IR.FiniteStage.admit_ry, `LLVQM.IR.FiniteStage.admit_u3,
+    `LLVQM.IR.FiniteStage.Instruction.standard_run, `LLVQM.IR.FiniteStage.Instruction.map_gate,
+    `LLVQM.IR.FiniteStage.Instruction.map_circuit, `LLVQM.IR.FiniteStage.map_weight,
+    `LLVQM.IR.FiniteStage.family, `LLVQM.IR.FiniteStage.realizations,
+    `LLVQM.Optimize.selected, `LLVQM.Dynamic.inverse_using, `LLVQM.Dynamic.selected_laws,
+    `LLVQM.Dynamic.optimize_using, `LLVQM.Dynamic.optimize_declared,
+    `LLVQM.IR.Rule.cancelH_sound, `LLVQM.IR.Rule.without_normalization,
+    `LLVQM.Dynamic.push_exact, `LLVQM.Dynamic.mapSegments_fold, `LLVQM.Dynamic.map_D, `LLVQM.Dynamic.optimize_D,
+    `LLVQM.Dynamic.natural, `LLVQM.Dynamic.scalar_match, `LLVQM.Dynamic.mapSegments_injective, `LLVQM.Dynamic.map_injective,
+    `LLVQM.Dynamic.finite_optimize, `LLVQM.Dynamic.realize_D, `LLVQM.Dynamic.finite_natural,
+    `LLVQM.PhaseFamily.rewrites, `LLVQM.PhaseFamily.rewrites₂, `LLVQM.PhaseFamily.stage_gates,
+    `LLVQM.PhaseFamily.all_routes, `LLVQM.PhaseFamily.checked_routes, `LLVQM.PhaseFamily.both_signs,
+    `LLVQM.Target.Check.rebuilt, `LLVQM.Target.Check.rebuild_segments, `LLVQM.Target.Check.rebuild_finite,
+    `LLVQM.Target.Projective.exact_iff, `LLVQM.Target.Projective.Rel.unit,
+    `LLVQM.Target.Projective.Rel.restore, `LLVQM.Target.Projective.Rel.transport,
+    `LLVQM.Target.Projective.Rel.trans, `LLVQM.Target.Projective.Rel.density,
+    `LLVQM.Target.Projective.Rel.readout, `LLVQM.Target.Projective.matrix_ideal,
+    `LLVQM.Target.Projective.optimized, `LLVQM.Target.Projective.scalar_norm,
+    `LLVQM.Target.Projective.gates_matrix, `LLVQM.Target.Projective.eligible_sound,
+    `LLVQM.Target.Projective.certify_sound, `LLVQM.Target.Projective.search_sound,
+    `LLVQM.Target.Projective.shorten_sound, `LLVQM.Target.Projective.reduced_shape,
+    `LLVQM.Target.Projective.reduce_sound, `LLVQM.Target.Projective.distribution,
+    `LLVQM.Target.Projective.four, `LLVQM.Target.Projective.relative_minus,
+    `LLVQM.Target.Projective.decoded_matrix, `LLVQM.Target.Projective.expansion,
+    `LLVQM.Target.Projective.lift_action, `LLVQM.Target.Projective.lift_exchange,
+    `LLVQM.Target.Projective.lift_marks, `LLVQM.Target.Projective.lift_route,
+    `LLVQM.Target.Projective.phase_norm, `LLVQM.Target.Projective.emit_sound,
+    `LLVQM.Target.Projective.segments_sound, `LLVQM.Target.Projective.lower_sound,
+    `LLVQM.Target.Projective.rebuilt, `LLVQM.Target.Projective.rebuild_segments,
+    `LLVQM.Target.Projective.h2_matrix, `LLVQM.Target.Projective.view_sound,
+    `LLVQM.Target.Projective.program_json, `LLVQM.Target.Projective.logical,
+    `LLVQM.Target.Projective.combine, `LLVQM.Target.Projective.matched_readout,
+    `LLVQM.Target.Projective.rebuild_sound,
+    `LLVQM.Control.Source.Shape.width_eq_types, `LLVQM.Control.Source.row_split,
+    `LLVQM.Control.Source.variant_typed, `LLVQM.Control.Source.select_row,
+    `LLVQM.Control.Source.signed_lanes, `LLVQM.Control.Source.signed_ops, `LLVQM.Control.Source.checked_narrow,
+    `LLVQM.Control.Source.guard_sound, `LLVQM.Control.Source.resume_sound,
+    `LLVQM.Control.Source.iteration_sound, `LLVQM.Control.Source.loop_sound,
+    `LLVQM.Control.Source.Projection.frames, `LLVQM.Control.Source.Projection.op_project,
+    `LLVQM.Control.Source.Projection.project_step, `LLVQM.Control.Source.Projection.project_prefix,
+    `LLVQM.Control.Source.lower_project, `LLVQM.Control.Source.lower_sound,
+    `LLVQM.Control.Export.ranges_sound, `LLVQM.Control.Export.frame_bound, `LLVQM.Control.Export.instruction_bound,
+    `LLVQM.Control.Export.edge_bound, `LLVQM.Control.Export.reachable_bound, `LLVQM.Control.Export.no_overflow,
+    `LLVQM.Control.Export.Angles.graph_image, `LLVQM.Control.Export.Angles.execution,
+    `LLVQM.Control.Backend.word_exact, `LLVQM.Control.Backend.store_exact, `LLVQM.Control.Backend.move_exact,
+    `LLVQM.Control.Backend.exit_exact, `LLVQM.Control.Backend.block_exact, `LLVQM.Control.Backend.dispatch_exact,
+    `LLVQM.Control.Backend.dispatch_preserves, `LLVQM.Control.Backend.simulation, `LLVQM.Control.Backend.compile_sound,
+    `LLVQM.Control.Source.export_sound,
+    `LLVQM.Control.Program.validate_sound, `LLVQM.Control.prepare_of_host,
+    `LLVQM.Control.advance_add, `LLVQM.Control.advance_returned, `LLVQM.Control.advance_failed, `LLVQM.Control.Shot.advance_add,
+    `LLVQM.Control.Source.portable_runtime, `LLVQM.Control.Source.portable_prefix,
+    `LLVQM.Control.Prim.preservation, `LLVQM.Control.Prim.bound,
+    `LLVQM.Control.Prim.uint64_exact, `LLVQM.Control.Export.arithmetic_exact,
+    `LLVQM.Control.Exact.Rewrite.join, `LLVQM.Control.Exact.Rewrite.substitute,
+    `LLVQM.Control.Exact.Rewrite.constant_branch, `LLVQM.Control.Exact.Rewrite.dead,
+    `LLVQM.Control.Exact.Rewrite.invariant,
+    `LLVQM.Control.Exact.instruction_preservation, `LLVQM.Control.Exact.edge_preservation,
+    `LLVQM.Control.Exact.step_weight, `LLVQM.Control.Exact.weight, `LLVQM.Control.Exact.partition,
+    `LLVQM.Control.Exact.normalized, `LLVQM.Control.Exact.word_mono, `LLVQM.Control.Exact.word_limit,
+    `LLVQM.Source.compile_sound, `LLVQM.Source.compile_walk, `LLVQM.Source.compile_output,
+    `LLVQM.Source.publish_vector, `LLVQM.Source.publish_sound, `LLVQM.Source.direct_publish,
+    `LLVQM.Source.direct_log, `LLVQM.Source.direct_bind,
+    `LLVQM.Source.denote_vector, `LLVQM.Source.denote_log, `LLVQM.Source.denote_bind,
+    `LLVQM.Source.restore_value, `LLVQM.Source.rebuild_source, `LLVQM.Source.rebuild_source_projective,
+    `LLVQM.Target.Forte.File.enclosure_sound, `LLVQM.Target.Forte.File.check_sound,
+    `LLVQM.Target.Forte.File.phase_error,
+    `LLVQM.Target.Kingston.File.document_sound, `LLVQM.Target.Kingston.File.publish_sound,
+    `LLVQM.Target.Kingston.File.follow_sound, `LLVQM.Target.Kingston.File.enclosure_sound,
+    `LLVQM.Target.Kingston.File.check_sound, `LLVQM.Target.Kingston.File.phase_error,
+    `LLVQM.Target.H2.File.supported_sound, `LLVQM.Target.H2.File.run_sound,
+    `LLVQM.Target.H2.File.check_sound]
   let targets := targets ++ (rules.map Prod.snd).eraseDups
-  let projective := ``Target.Projective.rebuild_sound
-  unless targets.contains projective && Target.Projective.theoremName == projective.toString do
-    throwError "projective output is outside the audited pipeline"
-  let pipeline := ``Target.Check.rebuild_sound
-  unless targets.contains pipeline && Target.Check.theoremName == pipeline.toString do
+  let projective := `LLVQM.Target.Projective.rebuild_sound
+  let pipeline := `LLVQM.Target.Check.rebuild_sound
+  unless targets.contains projective && targets.contains pipeline do
     throwError "kernel result names a theorem outside the audited pipeline"
-  for thm in targets do
-    let axioms ← Lean.collectAxioms thm
-    let unexpected := axioms.filter (!allowed.contains ·)
-    unless unexpected.isEmpty do
-      throwError "{thm} depends on unapproved axioms {unexpected}"
-  let checked ← replayProject (← Lean.getEnv) targets
-  let hashes ← auditHashes (← Lean.getEnv) checked targets
+  let checked ← replayProject src targets
+  -- Compare the literal registries in the replayed environment. Do not
+  -- evaluate project code to obtain the list of passes or theorem names.
+  let passes := rules.map Prod.fst
+  for (name, expected) in [(`LLVQM.Optimize.Fold.inverses, toExpr cancellations),
+      (`LLVQM.Optimize.registered, toExpr passes),
+      (`LLVQM.Target.Projective.theoremName, toExpr projective.toString),
+      (`LLVQM.Target.Check.theoremName, toExpr pipeline.toString)] do
+    unless ((checked.find? name).bind (·.value?)) == some expected do
+      throwError "registry entry {name} does not match the audited rules"
+  checkAxioms src.toKernelEnv targets allowed "import"
+  checkAxioms checked targets allowed "replay"
+  let hashes ← auditHashes src checked targets
   if let some path ← IO.getEnv "LLVQM_AUDIT_OUTPUT" then
     let record := Lean.Json.mkObj [
       ("schema", Lean.toJson "llvqm.audit/1"),
       ("pipeline", Lean.toJson pipeline.toString),
       ("projectivePipeline", Lean.toJson projective.toString),
-      ("passes", Lean.toJson Optimize.registered),
+      ("projectModules", Lean.toJson ((src.header.moduleNames.filter localModule).map (·.toString))),
+      ("passes", Lean.toJson passes),
       ("allowedAxioms", Lean.toJson (allowed.map (·.toString))),
       ("kernelReplay", .str "Lean.Kernel.Environment.replay"),
       ("configurationHashes", ← IO.ofExcept (hashes.getObjVal? "configuration")),

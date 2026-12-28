@@ -58,9 +58,10 @@ OS cannot be linked unchanged into a program targeting an older one.
 To exercise the [Rust linker](RustLinker.md#use-the-rust-linker), build
 the helper and add `--linker rust` to `ci/check_hosts.py build`. The
 manual workflow also accepts `linker: rust` and builds the helper on
-each developer host. The default is `python`. Each build record and
-the summary identify the linker. Reconciliation rejects a mixture of
-linkers across the five routes.
+each developer host. The default is `lean`. Current runs record the direct
+compiler plan as `lean` even when the old `--linker python` option is
+given to the harness. Reconciliation preserves historical Python records
+and rejects a mixture of linkers across the five routes.
 
 Each output directory such as `transfers/macos-arm64-to-macos-x86_64`
 contains `build.json` and 14 compressed programs. The manifest records
@@ -123,6 +124,11 @@ sample consumption, result bits and resumed prefixes are checked.
 From the same source snapshot on macOS run the following. Do not install
 Lean on a fresh execution runner. The harness uses macOS `sandbox-exec`
 to deny network access and reads from the checkout and developer tools.
+The policy includes every installed `/Applications/Xcode*.app` and the
+resolved location of each blocked path. Before launching the first program
+the harness checks an allowed read, then checks a file under every existing
+rule outside and inside the sandbox. It checks the directory itself if
+there are no regular files. A missing denial stops the run.
 
 ```sh
 python3 ci/check_hosts.py run transfer --output macos-arm64-to-macos-x86_64.json

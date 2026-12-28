@@ -23,6 +23,10 @@ unpack_lean() {
     curl --fail --retry 4 -sSL -o "$file" \
         "https://github.com/leanprover/lean4/releases/download/v4.36.0/$name.tar.zst"
     echo "$hash  $file" | shasum -a 256 --check
+    if [ "$1" = "$host" ] && [ "${SDK_ARCHIVE_ONLY:-0}" = 1 ]; then
+        echo "LEAN_SDK_ARCHIVE=$file" >> "$GITHUB_ENV"
+        return
+    fi
     if [ "$1" = "$host" ]; then
         zstd -dc "$file" | tar xf - -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
@@ -36,6 +40,6 @@ unpack_lean() {
 }
 
 unpack_lean "$host"
-if [ -n "$other" ]; then
+if [ -n "$other" ] && [ "${NATIVE_SDK_ONLY:-0}" != 1 ] && [ "${SDK_ARCHIVE_ONLY:-0}" != 1 ]; then
     unpack_lean "$other"
 fi

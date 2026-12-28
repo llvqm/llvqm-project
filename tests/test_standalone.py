@@ -68,6 +68,58 @@ control def go : Bool := do
         args = ["--inputs", '{"rounds":"1"}', "--samples", ".25,.75,.25,.25,.25"]
         self.assertEqual(self.isolated("retry", *args).stdout, "1\n")
 
+    def test_angle_binding_across_helpers_and_callbacks(self):
+        (self.root/"Turn.llq").write_text("""llq 2
+def same (b : Bool) := b
+control def halfTurn (q : Qubit) : Unit := do
+  qparam theta
+  applyGate .ry [q] ["theta/2"]
+  return ()
+control def go : Bool := do
+  qparam theta
+  let q ← qubit
+  qfor static _ in [:2] do
+    let u ← halfTurn q
+  let b ← measure q
+  let r ← host same b
+  return r
+#run go
+""")
+        self.cli("-c", "Turn.llq")
+        (self.root/"Turn.llq").unlink()
+        self.cli("Turn.oq", "-o", "app", error="theta")
+        for level, angle, result in [("-O0", "0", "0\n"), ("-O3", "pi/3", "1\n")]:
+            args = ["Turn.oq", "--bind", "theta="+angle, level]
+            self.assertEqual(self.cli("run", *args, "--samples", ".2").stdout, result)
+            self.cli(*args, "-o", "app", tool=LINK)
+            self.assertEqual(self.isolated("app", "--samples", ".2").stdout, result)
+
+    def test_seeded_batch_and_help(self):
+        args = ["--inputs", '{"want":true}', "--seed", "0", "--shots", "6"]
+        for kind, path in (("portable", EX/"first-hit-v2.llqir"), ("host", EX/"qlink/host/Hit.llq")):
+            with self.subTest(kind=kind):
+                sources = [path]
+                run = ["run", path]
+                if kind == "host":
+                    self.cli("-c", path.parent/"Decide.lean")
+                    sources.append("Decide.oq")
+                    run.append("-I.")
+                self.cli(*sources, "-o", kind, tool=LINK)
+                for flag in ("--help", "-h"):
+                    help_text = self.isolated(kind, flag).stdout
+                    for opt in ("--inputs", "--seed", "--shots", "--samples", "--session", "--trace-limit"):
+                        self.assertIn(opt, help_text)
+                simple = self.isolated(kind, *args).stdout
+                self.assertEqual(len(simple.splitlines()), 6)
+                self.assertEqual(simple, self.cli(*run, *args).stdout)
+                trace = [*args, "--trace-limit", "20", "--json"]
+                actual = [json.loads(x) for x in self.isolated(kind, *trace).stdout.splitlines()]
+                self.assertEqual(actual, [json.loads(x) for x in self.cli(*run, *trace).stdout.splitlines()])
+                self.assertEqual([r["shot"] for r in actual], list(range(6)))
+                for flags in (["--shots", "0"], ["--shots", "-1"], ["--session", "--shots", "2"],
+                              ["--samples", ".2", "--shots", "2"]):
+                    self.assertFalse(self.isolated(kind, *flags, error=1).stdout)
+
     def test_public_feedback(self):
         for name in ("Decide.lean", "Hit.llq"):
             shutil.copyfile(EX/"qlink/host"/name, self.root/name)
@@ -298,8 +350,8 @@ control def compare (a b : Nat) (invert : Bool) : Bool := do
         self.cli("-c", "-I.", "Hit.llq")
         src.unlink()
         output = self.root/"keep"
-        output.write_text("previous")
-        sidecar(output).write_text("keep this too")
+        self.cli("-g", EX/"first-hit-v2.llqir", "-o", output)
+        previous = output.read_bytes(), sidecar(output).read_bytes()
         p = self.cli("-g", "Hit.oq", "-I.", "-o", "keep", error="missing generated C")
         for text in ("firstHit", "decideHit", "Decide", "llvqm -c"):
             self.assertIn(text, p.stderr)
@@ -312,7 +364,7 @@ control def compare (a b : Nat) (invert : Bool) : Bool := do
             self.cli(*args, error="missing target Lean SDK")
             self.cli(*args, "--lean-sdk", "absent", error=f"missing {other} Lean headers")
             self.cli("-arch", other, "-c", EX/"parity-v2.llc", error="only to executable links")
-        self.assertEqual((output.read_text(), sidecar(output).read_text()), ("previous", "keep this too"))
+        self.assertEqual((output.read_bytes(), sidecar(output).read_bytes()), previous)
 
     def test_read_index_without_execution_and_after_strip(self):
         self.cli("-g", EX/"levels.llq", "--entry", "levels", "-o", "app")

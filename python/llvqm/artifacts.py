@@ -12,6 +12,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, localcontext
@@ -26,6 +27,10 @@ from .profiles import UnknownCapability
 _TERM = re.compile(r"(-?)(?:(\d+)(\*pi)?|(pi))(?:/([1-9]\d*))?")
 
 
+class AngleLimit(UnknownCapability):
+    """The exact coefficient exceeds the reader's bounded decimal conversion."""
+
+
 def coefficients(text):
     """Read the exact, closed angle grammar emitted by the Lean kernel."""
     r = k = Fraction(0)
@@ -34,6 +39,9 @@ def coefficients(text):
         if not match:
             raise Error(f"expected a closed rational target angle, found {text!r}")
         sign, number, multiple, pi, den = match.groups()
+        limit = min(4096, sys.get_int_max_str_digits() or 4096)
+        if max(len(number or ""), len(den or "")) > limit:
+            raise AngleLimit(f"exact circuit angle exceeds the reader limit of {limit} digits per integer")
         coefficient = Fraction(int(sign + (number or "1")), int(den or "1"))
         if pi or multiple:
             k += coefficient
@@ -230,6 +238,17 @@ def verify(program, codec, data):
     return result
 
 
+def _receipt_tools(device, recorded, current):
+    # A native H2 receipt binds the Lean reader and the rules it implements.
+    # Rechecking here still runs the pinned Python validator. Match its
+    # profile, and every LLVM tool, before accepting that receipt format.
+    if device == "h2" and isinstance(recorded, dict) and "llvqm-h2-readback" in recorded:
+        current = dict(current)
+        current["quantinuum-qircheck-profile"] = current.pop("quantinuum-qircheck")
+        current["llvqm-h2-readback"] = "1"
+    return current
+
+
 def recheck(program, codec, path, receipt):
     """Validate an existing file against its receipt and the intended target."""
     path = Path(path)
@@ -241,7 +260,7 @@ def recheck(program, codec, path, receipt):
     if codec.tools:
         # Check before decoding bitcode with a potentially incompatible LLVM.
         recorded = receipt.get("tools")
-        current = codec.tools()
+        current = _receipt_tools(codec.device, recorded, codec.tools())
         if (not isinstance(recorded, dict) or recorded.keys() != current.keys()
                 or not all(isinstance(v, str) and v for v in recorded.values())):
             raise Error("invalid tool versions in artifact receipt")
@@ -250,6 +269,8 @@ def recheck(program, codec, path, receipt):
                 raise UnknownCapability(
                     f"{tool} version differs: recorded {recorded[tool]}, installed {version}")
     result = verify(program, codec, data)
+    if codec.tools:
+        result["tools"] = _receipt_tools(codec.device, recorded, result["tools"])
     result["rounding"] = list(result["rounding"])
     compare(result, {k: v for k, v in receipt.items() if k != "file"})
     return result

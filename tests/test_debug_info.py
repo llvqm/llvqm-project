@@ -8,6 +8,31 @@ from test_driver import EX, LINK, Project
 
 
 class DebugInfo(Project):
+    def test_replay_retires_previous_debug_map(self):
+        path = self.root/"out.llqir"
+        source = EX/"levels.llq"
+        self.cli("-S", "-g", source, "-o", path)
+        self.assertTrue(sidecar(path).is_file())
+        self.cli("opt", source, "-O2", "--trace", "trace.json", "-o", "expected.llqir")
+        self.cli("replay", source, "--trace", "trace.json", "-o", path)
+        self.assertEqual(load(path), load(self.root/"expected.llqir"))
+        self.assertFalse(sidecar(path).exists())
+
+    def test_unrelated_debug_file_preserves_all_outputs(self):
+        out = self.root/"levels.llqir"
+        out.write_bytes(b"old output")
+        sidecar(out).write_text('{"other": 1}')
+        for args in (["-S", EX/"bell.llq", EX/"levels.llq"],
+                     ["opt", EX/"bell.llq", "-o", out],
+                     [EX/"bell.llq", "-o", "app"]):
+            sidecar(self.root/"app").write_bytes(b"other")
+            self.cli(*args, "-g", error="unrelated debug file")
+            self.assertFalse((self.root/"bell.llqir").exists())
+            self.assertFalse((self.root/"app").exists())
+            self.assertEqual(out.read_bytes(), b"old output")
+            self.assertEqual(sidecar(out).read_text(), '{"other": 1}')
+            self.assertEqual(sidecar(self.root/"app").read_bytes(), b"other")
+
     def test_reordered_fused_and_removed(self):
         path = self.root/"build/small.llqir"
         source = self.root/"original.llq"

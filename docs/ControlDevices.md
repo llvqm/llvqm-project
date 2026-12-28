@@ -52,6 +52,12 @@ and offline replay, see [Profile-guided placement](ProfileCost.md).
 | IBM Kingston | Physical OpenQASM 3 (`.qasm`) | Gate-only conditional arms can rejoin. Nested conditionals and conditional measurement or reset are unavailable. Direct output requires the same ordered list of distinct result slots on every return. The pinned ISA leaves explicit classical stores unverified. |
 | IonQ Forte | Native circuit (`.json`) | Only terminal, single readout per data wire. The receipt maps physical wire order to logical bits, including repeated slots and constants. Live conditional execution is unavailable. |
 
+A computed output such as `return x ^^ y` can require conditional
+execution even in a straight-line source program. On Forte or Kingston,
+return the distinct measurement bits in order, for example
+`return #v[x, y]` with result type `Vector Bool 2`, and compute the parity
+of each pair after the shot.
+
 For example, `bin/llvqm -march=forte examples/device/feedback.llq`
 identifies the conditional at line 8. A failed driver request leaves the
 destination untouched. A multi-device build retains checked files from

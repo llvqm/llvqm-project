@@ -8,17 +8,13 @@ import re
 
 from .core import Error, UnknownCapability, check, digest, flow, run, width
 from .debug_info import _locations_after, _points
-from .diagnostics import Diagnostic, LocatedError
+from .diagnostics import Diagnostic, LocatedError, control_position
 from .metrics import static_size
 
 
 def _error(ir, sites, message, code="control", pos=None, arch=None):
     if pos is None:
-        match = re.match(r"block (\d+), (?:instruction (\d+)|edge to \d+|terminator)", message)
-        if match:
-            label = int(match[1])
-            pos = label, (int(match[2]) if match[2] else
-                          next(len(b["ops"]) for b in ir["blocks"] if b["id"] == label))
+        pos = control_position(ir, message)
     points = _points(sites.get(pos)) if pos else []
     context = dict(stage="input")
     if pos:
@@ -71,7 +67,10 @@ def schedule(ir, bindings, inputs, sites, *, source=None, arch=None):
     doc = dict(schema="llvqm.device-control/1", source=digest(source), optimized=digest(ir),
                inputs=inputs, bindings=bindings, nativeSchedule=digest(schedule),
                labels=labels, sites=indices, ranges=plan["ranges"])
-    return dict(ir=source, bindings=bindings, inputs=inputs, labels=labels, sites=indices,
+    # A computed result may expand to decision blocks. Retain the distinction
+    # between those decisions and a branch written by the programmer.
+    returns = {b["id"] for b in ir["blocks"] if b["term"]["op"] == "return"}
+    return dict(ir=source, bindings=bindings, inputs=inputs, labels=labels, sites=indices, returns=returns,
                 schedule=schedule, record=dict(doc, hash=digest(doc)))
 
 
@@ -85,13 +84,15 @@ def positions(control, lines):
     return sites
 
 
-def locate(control, report, lines):
-    """Restore sparse labels also when only saved IR was provided."""
+def locate(control, report, lines, origins=None):
+    """Map a rejected native operation back through scheduling and driver passes."""
+    if control is not None:
+        origins = control.get("origins")
     for row in report["candidates"]:
         if row["status"] == 0:
             continue
         issue = row["diagnostic"]
-        if (report["device"] == "kingston" and issue["code"] == "readback"
+        if (control is not None and report["device"] == "kingston" and issue["code"] == "readback"
                 and issue["message"].startswith("classical output assignment is outside the pinned ISA")):
             # An OpenQASM store is produced by the return, outside the list
             # of quantum operations. Point to the affected return sites.
@@ -112,14 +113,26 @@ def locate(control, report, lines):
         i, j = issue.get("block"), issue.get("instruction")
         if i is None or j is None:
             continue
-        label = control["labels"][i]
-        index = control["sites"][i][j]
+        label, index = (control["labels"][i], control["sites"][i][j]) if control else (i, j)
+        if (control is not None and issue["code"] in ("branch", "nested")
+                and label in control["returns"] and control["schedule"]["blocks"][i]["test"] >= 0):
+            issue.update(code="computed-output",
+                         message=f"block {i}, instruction {j}: {report['device']} requires direct measurement "
+                                 "bits for this output. Computing the return value would require conditional execution.",
+                         suggestion="Return the same distinct measured bits in order on every path, "
+                                    "then compute the value after the shot.")
         # A local gate rewrite may have shifted the terminator even in a
         # saved graph without a source file or a line table.
-        origins = control.get("origins", {}).get((label, index), [])
-        if len(origins) == 1:
-            label, index = origins[0]["block"], origins[0]["instruction"]
-        issue.update(block=label, instruction=index)
+        points = (origins or {}).get((label, index), [])
+        if len(points) == 1:
+            label, index = points[0]["block"], points[0]["instruction"]
+        if origins and len(points) != 1:
+            # Several inputs can contribute to one fused gate.
+            issue.pop("block")
+            issue.pop("instruction")
+            issue.update(transformed=dict(stage="optimized", block=label, instruction=index))
+        else:
+            issue.update(block=label, instruction=index)
         issue["message"] = re.sub(r"^block \d+, instruction \d+: ",
                                   f"block {label}, instruction {index}: ", issue["message"])
         row["reason"] = issue["message"]

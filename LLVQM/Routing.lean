@@ -143,7 +143,7 @@ def render (p : Checked) (device revision : String) (labels : List Nat) (parts :
   {Target.identity p device revision with
     placement := labels
     flow := {p.flow with qubits := span labels, blocks}
-    origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source⟩}
+    origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source,[]⟩}
 
 /-- Every edge connects equal layouts. -/
 def joined (labels : List Nat) (blocks : Array Block) (parts : Array Part) : Bool :=
@@ -210,7 +210,7 @@ structure Node where
     as recorded by the schema of a build manifest: 1 in v0.1.1, 2 in v0.1.2.
     An older version only reproduces an older proposal. The certificate and
     the proofs are the same for every version. -/
-def currentRules : Nat := 3
+def currentRules : Nat := 4
 
 abbrev Live := Nat → (Nat × Bool) → Bool
 abbrev Memo := Std.HashMap (Nat × Facts) Nat

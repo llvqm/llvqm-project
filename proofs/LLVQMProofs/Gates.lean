@@ -250,3 +250,10 @@ theorem unitary (d : Scalars R) (n : ℕ) (c : Call)
 
 end Exact
 end LLVQM.IR
+
+-- Realize shared equations here so downstream modules import a single declaration.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  for n in [``LLVQM.IR.Exact.h, ``LLVQM.IR.Exact.rx, ``LLVQM.IR.Exact.ry,
+            ``LLVQM.IR.Exact.rz, ``LLVQM.IR.Exact.swap, ``LLVQM.IR.Exact.turn,
+            ``LLVQM.IR.Exact.x, ``LLVQM.IR.Exact.z] do
+    discard <| Lean.Meta.getEqnsFor? n

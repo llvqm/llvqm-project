@@ -23,8 +23,9 @@ def saved_stages(files, stages):
 def require_stages(programs, maps, *, exact=True):
     """Validate all of the original boundaries before a pass can hide an error."""
     main = programs[-1]
-    legacy = main["format"] == "llvqm.ir/1"
+    legacy_entry = main["format"] == "llvqm.ir/1"
     for part, ir in enumerate(programs[:-1]):
+        legacy = ir["format"] == "llvqm.ir/1"
         blocks = ir["blocks"]
         first = blocks[0]
         label = first.get("id", 0)
@@ -35,7 +36,7 @@ def require_stages(programs, maps, *, exact=True):
             sites = [p for p in points if "line" in p]
             raise LocatedError(Diagnostic(f"stage {part+1} {reason}", "llvqm.link.stage", points=sites))
 
-        if ir["format"] != ("llvqm.ir/1" if legacy else "llvqm.ir/2"):
+        if not legacy and (legacy_entry or ir["format"] != "llvqm.ir/2"):
             if ir["format"] == "llvqm.host-layout/1":
                 for b in blocks:
                     for j, op in enumerate(b["ops"]):
@@ -63,6 +64,24 @@ def require_stages(programs, maps, *, exact=True):
             invalid("coefficient model differs from the entry. Use the same exact model for all stages.")
 
 
+def control_stages(programs):
+    """Lift only checked, straight-line prefixes. Every instruction retains
+    its original (0, index) address, including barriers and the return."""
+    if programs[-1]["format"] == "llvqm.ir/1":
+        return programs
+    result = []
+    for p in programs[:-1]:
+        if p["format"] == "llvqm.ir/1":
+            ops = [dict(op="barrier", wires=op["wires"]) if op["name"] == "barrier" else
+                   dict(op="gate", name=op["name"], wires=op["wires"], angles=op["angles"])
+                   for op in p["blocks"][0]["ops"]]
+            block = dict(id=0, params=[], ops=ops, term=dict(op="return", bits=[]))
+            p = check(dict(p, format="llvqm.ir/2", inputs=[], registers=[], entry=0, blocks=[block]),
+                      "--llqir2")
+        result.append(p)
+    return [*result, programs[-1]]
+
+
 def _back_edge(ir):
     for b in ir["blocks"]:
         term = b["term"]
@@ -77,7 +96,10 @@ def join(programs, maps):
         return programs[-1], maps[-1] if maps else None
     body = programs[-1]
     legacy = body["format"] == "llvqm.ir/1"
-    if any(p["params"] for p in programs):
+    # For the startup edit script only, compare with the original Lean
+    # callback body. The prefix is already bound in both views.
+    required = programs[:-1] if body["format"] == "llvqm.host-layout/1" else programs
+    if any(p["params"] for p in required):
         raise Error("bind all angles before linking coherent stages")
     entry = len(body["blocks"])-1 if legacy else body["entry"]
     split = not legacy and _back_edge(body)

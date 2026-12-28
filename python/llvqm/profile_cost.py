@@ -7,7 +7,7 @@ import re
 
 from . import execution_profile as frequency
 from .artifacts import compare, strict_json
-from .core import Error, digest
+from .core import Error, conflicts, digest
 from .profiles import profile
 
 SCHEMA = "llvqm.placement-cost/1"
@@ -371,7 +371,7 @@ def command(argv):
     protected = [Path(v).resolve() for v in (args.input, args.replay) if v]
     if cost:
         protected.extend(path.resolve() for path in cost.paths)
-    if args.output and args.output.resolve() in protected:
+    if args.output and conflicts(args.output, protected):
         parser.error("cannot overwrite a profile input")
     execution = (args.session or args.samples is not None or args.shots is not None
                  or args.seed is not None or args.max_steps is not None or args.max_qubits is not None)

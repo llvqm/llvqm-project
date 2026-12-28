@@ -11,9 +11,9 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 1. Common IR | [Flow](../LLVQM/Flow.lean) validates data dependencies, qubits, angles, coefficients, branches, and outputs. | Run `ci/check.sh core`. The Python test `test_bad_graph` also checks that the validator rejects invalid wires, cycles, and reads of results defined on only one incoming path. |
 | 2. Lean DSL | [Circuit definitions](../LLVQM/DSL.lean), [entry commands](../LLVQM.lean), and [module checks](../Main.lean) | `test_generic_entry`, `test_import_chain`, and `test_bad_source` cover type arguments, dependent types, functions, external imports, entry overrides, and rejection of the legacy syntax. |
 | 3. Measurement and typed output | [Simulator](../LLVQM/Simulator.lean), `Readout`, `measureAll`, and `measureWith` | The Lean tests and `test_readout` cover measurement paths, absent values, sample consumption, and branch limits. `test_reordered_terminal_readout` and `test_projected_terminal_readout` recompile exported circuits with reordered, repeated, omitted, and constant bits. |
-| 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../python/llvqm/source.py) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
-| 5. Backends | [QIR and ORC](../python/llvqm/qir.py), [C runtime](../native/runtime.c), [OpenQASM and QPY](../python/llvqm/qiskit_io.py), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 29 [gates](../LLVQM/Gate.lean), measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
-| 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
+| 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../Driver/DSLExport.lean) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
+| 5. Backends | [QIR](../Driver/QIR.lean), [ORC](../Driver/ORC.lean), [C runtime](../native/runtime.c), [OpenQASM](../Driver/Qasm.lean), [QPY](../Driver/QpyRead.lean), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 29 [gates](../LLVQM/Gate.lean), measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
+| 6. Interfaces | [native CLI](../Driver/Native.lean), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
 
 ## General classical control
@@ -50,7 +50,7 @@ The [linker tests](../tests/test_logical_link.py) check the construction,
 invalid stage contracts, both sample paths and the separate entry created
 for a version 2 back edge. Resumption and the actual host callbacks are
 execution tests. The equations above apply to the logical Flow model.
-They do not certify the Python linker, version 2 graph construction,
+They do not certify the driver or linker implementations, version 2 graph construction,
 floating-point rounding or LLVM's native optimizations.
 
 ## Runtime specialization
@@ -117,9 +117,11 @@ The translation of that text into bitcode by `llvm-as` is separate.
 [Source](../proofs/LLVQMProofs/Source.lean) gives each `Circuit α` a meaning
 without the IR. `Source.denote` returns one entry for each path of
 measurement outcomes, with its unnormalized state, the wires in use and the
-Lean value returned. `Source.denote_bind` shows that this meaning is
-compositional: a sequence of two circuits runs the second on every result
-of the first.
+Lean value returned. `Source.denote_bind` assumes `Logged c` for the first
+circuit `c`. Each measurement in a recorded stream must have exactly one
+wire. Circuits written in the DSL satisfy this condition. Under this
+assumption, composing two circuits runs the second on every result of the
+first.
 
 [Compile](../proofs/LLVQMProofs/Compile.lean) then covers the function
 `compile` that builds the IR. For each accepted circuit, `Source.compile_sound`
@@ -270,14 +272,14 @@ The [Kingston pass](../LLVQM/Target.lean) binds symbolic angles and decomposes g
 - [`realize_matrix`](../proofs/LLVQMProofs/Kingston/Realize.lean) reads back the emitted gate and barrier instructions and proves equality including global phase. [Angles](../proofs/LLVQMProofs/Kingston/Angles.lean) connects the supplied parameter values and exact π reduction to the input matrix.
 - `realize_preserves` includes measurements and resets. [`kingston_preserves_walk`](../proofs/LLVQMProofs/Kingston/Flow.lean) extends that result to all blocks and branch paths, including joins and public readout. It also proves that the qubit count, registers and number of blocks are preserved.
 
-The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends at the validated output IR. The Python OpenQASM writer, external hardware scheduling, and floating-point execution remain outside its scope.
+The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends at the validated output IR. The OpenQASM writers, external hardware scheduling, and floating-point execution remain outside its scope.
 
 ## From input to physical program
 
 Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`.
 
 For [exact phase correction](Phase.md), `Phase.allocation_sound` establishes a free, in-range address and the initialization and restoration conditions. The baseline must exhibit a determinant obstruction to allocate the wire. An optional proposal must exhibit a nonzero debt and pass the determinant test in every segment.
-[`Native.corrections_agree`](../proofs/LLVQMProofs/Native.lean) proves that both successful corrections implement the same operator on the initialized subspace, including its scalar, and the auxiliary wire returns to zero. Python ranks the checked candidates. The theorem applies to either choice and makes no claim of cost optimality.
+[`Native.corrections_agree`](../proofs/LLVQMProofs/Native.lean) proves that both successful corrections implement the same operator on the initialized subspace, including its scalar, and the auxiliary wire returns to zero. Both the native driver and the Python API rank the checked candidates. The theorem applies to either choice and makes no claim of cost optimality.
 
 The explicitly selected [standalone pipeline](../proofs/LLVQMProofs/Standalone.lean)
 binds the residual to the emitted program. `Projective.rebuild_segments`
@@ -307,8 +309,13 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `proofs` | Proof build, registered rule checks, kernel replay, axiom audit, statement checks and attempts to evade the audit |
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
-| `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
+| `native` | LLVM ORC, H2 bitcode, comparison, reduction, typed linking and the [CLI compatibility matrix](NativeCompatibility.md) |
 | `all` | The preceding suites, with the audit evasion tests counted among the [integration tests](../tests/test_release.py), and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
+
+A separate [native distribution workflow](NativeDistribution.md) builds
+unsigned archives and tests both layouts. Its Linux and WSL2 jobs must
+observe the same Linux archive. These checks cover the installed CLI with
+an empty tool path.
 
 [Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json).
 That file pins the ordered theorem list and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)
@@ -328,8 +335,22 @@ declarations before updating either tracked file. The audit record includes
 
 ### Which code the audit trusts
 
-The audit replays the modules of the two project packages and trusts the
-toolchain and the Git dependencies. Three checks keep that division.
+Build the root project before running the proof audit. The audit imports
+only Lean when parsing its own code. It loads `Checker`, `LLVQM` and
+`LLVQMProofs` in a separate environment without running their initializers.
+The checker source header must agree with the compiled imports. The record
+lists the project modules in `projectModules`, including `LLVQM.Request` and
+`LLVQM.Control.Device`. The toolchain and Git dependencies form the trusted
+base for kernel replay.
+
+Every name must be unique among the project modules. Shared equation lemmas
+are generated once before the proofs that use them. The only names also
+allowed in the trusted base are the toolchain lemmas `guard.eq_1` and
+`guard.congr_simp`. Their entire declarations must match, including the proofs.
+The audit rejects project axioms and unfinished declarations, then follows
+the recorded results through their types and proof bodies in both the
+imported and replayed kernel environments. Only `propext`, `Classical.choice`
+and `Quot.sound` are approved axioms.
 
 - **Origin.** Every `LLVQM` or `LLVQMProofs` module must come from the output
   directory of its own package, and every other module from the toolchain or
@@ -341,10 +362,12 @@ toolchain and the Git dependencies. Three checks keep that division.
   `configurationHashes`.
 - **Compiled code.** A theorem about a definition says nothing if the compiler
   runs another body. The audit rejects `implemented_by`, `extern`, `init`,
-  `export` and `csimp` on project declarations, and any theorem in `LLVQM`
-  that equates two constants and could serve as a local `csimp` rule. It
-  allows the `ctorIdx` helpers that Lean generates. For recursive functions
-  the pin of the definition also covers the companion that is compiled.
+  `export` and `csimp` on project declarations, and checks every declaration
+  type for equations that could serve as local compiler rules. Proof-only
+  modules can contain generated equations for literal aliases. The inventory
+  pins both the projection and the unsafe `ctorIdx._impl` body of each
+  generated tag reader. For recursive functions the pin of the definition
+  also covers the companion that is compiled.
 
 [The audit tests](../tests/test_audit.py) try each of these in a temporary
 copy of the build. The checks compare the files on this machine. They do not
@@ -360,6 +383,12 @@ and the [native test dependencies](../README.md#verify-and-package-the-project).
 Set `LLVM_BIN` and, on macOS, `LLVQM_GCC`.
 
 The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. For automatic GitHub archives, [the export list](../ci/source-files.txt) provides the same set of paths without Git metadata. The packaging test checks that the list matches the tracked sources. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
+
+In `llvqm.source/1`, the scalar `ir` is the compatibility baseline
+(`llvqm.ir/1`). New inventories list all accepted formats in
+`supportedIR`, currently `["llvqm.ir/1", "llvqm.ir/2"]`. The v0.1.3
+archive supports both formats even though it lacks the list. Checking
+and repacking that extracted archive preserves its original inventory.
 
 ```sh
 python3.12 ci/package.py
@@ -403,9 +432,14 @@ recipe path and digest, and a SHA-256 for each payload file. The launcher
 avoids writing bytecode caches in a bundle. The archive and its external
 checksum are separate from the smoke log and candidate record.
 
-The build unpacks the bundle into a new location. It tests a symlinked CLI,
-three portable circuits and the Python API without Lean or Lake on PATH.
-It also uses Lean to regenerate all four examples from the relocated modules.
+This developer archive and the [macOS developer archive](../ci/macos/README.md)
+use the same smoke tests. The build unpacks the bundle into a new location
+and runs the symlinked CLI and three portable circuits with no Python, Lean
+or Lake on PATH. It checks the driver, default linker and executable SHA-256
+in `--capabilities`. The build checks the optional API separately using the
+test runner's Python, then uses Lean to regenerate all four examples from
+the relocated modules. For installations that also run Lean source without
+external tools, see the [standalone and embedded layouts](NativeDistribution.md).
 `--adapters` adds Bell JIT execution, an HTML report and readback of the three
 device files. It also switches between R3 and Rinf in a running qJIT host
 using the relocated modules. CI uses this option. The separate `--check` command compares
@@ -425,4 +459,4 @@ Each changed archive needs a fresh review. The recipe and CI do not publish anyt
 - **Legacy coverage.** The checks do not include a one-to-one comparison with every legacy example or regression case. The new test suite runs independently of the old source tree. Long-running optimization experiments and execution on physical hardware remain untested.
 - **Code provenance.** Parts of the mathematical kernel, numerical routines, target-specific decompositions, and proofs were adapted from the previous Apache 2.0 release. The DSL, control flow, and runtime have no dependency on the legacy repository.
 - **Formal guarantees.** The proofs apply to the definitions in Lean. They cover the text of an IonQ file, of a Kingston file and of the LLVM assembly behind an H2 file. They do not establish end-to-end correctness for external parsers, other file conversions, LLVM, the C runtime, or floating-point computations. The adapters support specific subsets of the external formats, LLVM programs, and Qiskit instructions.
-- **Distribution.** [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) supply a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc, Python 3.12 and the additional requirements for Lean source, JIT execution and device adapters. The source distribution requires building the executable.
+- **Distribution.** [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) supply a source distribution and a supplementary Linux x86_64 bundle. The bundle includes a prebuilt executable and portable examples. Its README describes glibc and the requirements for the optional Python API, Lean source, JIT execution and device adapters. The source distribution requires building the executable.

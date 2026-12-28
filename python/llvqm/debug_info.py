@@ -35,9 +35,17 @@ def _previous_map(path, info):
         return False
 
 
+def check_companion(output):
+    info = sidecar(output)
+    if info.is_symlink() or info.exists() and not _previous_map(output, info):
+        raise Error(f"unrelated debug file at destination: {info}")
+
+
 def publish(staged, output, companion=None):
     from .driver import report
     info = sidecar(output)
+    if companion is not None:
+        check_companion(output)
     retire = companion is None and _previous_map(output, info)
     staged.replace(output)
     report("write", output)

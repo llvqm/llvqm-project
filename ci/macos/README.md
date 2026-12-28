@@ -5,8 +5,9 @@ development archive has no Developer ID signature or notarization.
 Use a matching native Mac. See the minimum system versions in
 `BUNDLE.json` under `images` and `rustLinker.image`.
 
-The public commands use Python 3.12 and the standard library. The Rust linker
-is already built. No Rust toolchain or first-run download is needed.
+The public commands run the native Lean driver. The optional Python API
+uses Python 3.12. This archive also supplies a compiled Rust linker.
+No Rust toolchain or first-run download is needed.
 
 ```sh
 bin/llvqm --version

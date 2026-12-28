@@ -162,6 +162,26 @@ class Ranking(unittest.TestCase):
                 self.assertLessEqual(sum(o["name"] == "cz" for o in ops), limit)
                 self.assertGreaterEqual(sum(o["name"] == "cz" for o in ops), len(interactions))
 
+    def test_heavy_hex_strips(self):
+        data = profile("kingston")
+        edges = set(map(tuple, data["coupling"]))
+        for m in (4, 5, 6):
+            w = 2*m+1
+            bonds = [(row*w+x, row*w+x+1) for row in range(2) for x in range(w-1)]
+            bonds.extend((2*i, w+2*i) for i in range(m+1))
+            n = 2*w+len(bonds)
+            gates = [(spin, 2*w+i) for i, pair in enumerate(bonds) for spin in pair]
+            ir = flow(n, [block([op("cx", a, b) for a, b in gates]*2)], 0)
+            labels = search._layout(ir, data)
+            self.assertEqual(len(set(labels)), n)
+            self.assertTrue(all((labels[a], labels[b]) in edges for a, b in gates), m)
+            if m == 4:
+                self.assertEqual(n, 39)
+                old = search._layout(ir, data, rules=3)
+                self.assertFalse(all((old[a], old[b]) in edges for a, b in gates))
+                native = lower(ir, data, labels=labels)
+                self.assertEqual(metrics(native["program"]["flow"])["two_qubit"], 84)
+
     def test_embedding_backtracks(self):
         # Following the lowest-valued edge from 0 reaches the dead end 1.
         edges = [[0, 1], [0, 2], [2, 3], [3, 4]]

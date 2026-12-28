@@ -1,0 +1,707 @@
+{
+  "cases": {
+    "abi": {
+      "args": [
+        "--abi-profile"
+      ],
+      "check": "ABI inventory including Lean",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "18c145eb86cf5e1f37b70e2d9c7da7c21e7a19cc3fdebce00f25842d2c461465"
+    },
+    "archive": {
+      "args": [
+        "qar",
+        "rcs",
+        "libsample.aq",
+        "bell.oq"
+      ],
+      "check": "stdout",
+      "command": "qar",
+      "exit": 0,
+      "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+    },
+    "bell": {
+      "args": [
+        "run",
+        "saved bell.llqir",
+        "--samples",
+        ".25,.25",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "7c5f98098014bc84a44cbd5b774cd6f34fc7412dc1e693cde708fb7a3e65b617"
+    },
+    "build": {
+      "args": [
+        "build",
+        "device/bell.llq",
+        "--target",
+        "forte",
+        "--budget",
+        "1",
+        "--samples",
+        ".25,.25",
+        "-o",
+        "build",
+        "--json"
+      ],
+      "check": "verdict, bits, device selection and exact file digest",
+      "command": "build",
+      "exit": 0,
+      "sha256": "7500994026457eee7f924a33c7d976bb86a2c25e69d6e8804e5d6523649ddfb7"
+    },
+    "change-parity": {
+      "args": [
+        "run",
+        "changed parity.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "4aaa68fbac3fbd26aaa4e6eab6457fc058adf4c5a97770e2c4ff34aae7722346"
+    },
+    "change-select": {
+      "args": [
+        "run",
+        "changed select.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "4aaa68fbac3fbd26aaa4e6eab6457fc058adf4c5a97770e2c4ff34aae7722346"
+    },
+    "check-abi": {
+      "args": [
+        "--check-abi",
+        "bell.oq"
+      ],
+      "check": "object schema, module and current ABI",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "774ea3e734cb67a2092b704296b3754fe6997da5b5c60efdb9c83c097ec6135d"
+    },
+    "compile-parity": {
+      "args": [
+        "compile",
+        "changed parity.llc",
+        "-o",
+        "parity.llcir"
+      ],
+      "check": "parity.llcir bytes",
+      "command": "compile",
+      "exit": 0,
+      "sha256": "3245eebdb5415c8418e28e164f434285b50e454094249a2db775f8ba39234d99"
+    },
+    "compile-select": {
+      "args": [
+        "compile",
+        "changed select.llc",
+        "-o",
+        "select.llcir"
+      ],
+      "check": "select.llcir bytes",
+      "command": "compile",
+      "exit": 0,
+      "sha256": "3245eebdb5415c8418e28e164f434285b50e454094249a2db775f8ba39234d99"
+    },
+    "data-only": {
+      "args": [
+        "run",
+        "select.llcir"
+      ],
+      "check": "diagnostic containing evaluated result",
+      "command": "run",
+      "exit": 2,
+      "sha256": "69a7b8a5c8e76200253230d6754929cf62a81d7de58d221a1deea0223afabce6"
+    },
+    "debug": {
+      "args": [
+        "debug",
+        "bell.llq",
+        "--samples",
+        ".25,.25",
+        "--json"
+      ],
+      "check": "debug events, cursor and results",
+      "command": "debug",
+      "exit": 0,
+      "sha256": "3f42bb11f5e7118af5893f697954fe43adf6eb66e1c86dc0d737ba395e3ffda0"
+    },
+    "deps": {
+      "args": [
+        "-M",
+        "bell.llq"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "e8a07e20b6fe88635114d6cafff827fd51e7ca78635d97dbb57fd59acc3cdfe8"
+    },
+    "device-link": {
+      "args": [
+        "qlink",
+        "bell.oq",
+        "-march=forte",
+        "-o",
+        "linked.json"
+      ],
+      "check": "linked.json bytes",
+      "command": "qlink",
+      "exit": 0,
+      "sha256": "f8e75c298c401dabf18350fee70eeba45e6e498dbe6495fc767b2315e1257872"
+    },
+    "executable": {
+      "args": [
+        "qlink",
+        "bell.oq",
+        "-o",
+        "bell-app"
+      ],
+      "check": "bell-app created",
+      "command": "qlink",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "expand": {
+      "args": [
+        "-E",
+        "parity.llc"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "3b445358073f26e63effe8dce7d40d2bc92c7a70cebaa3ac4a7632ee1ad512a4"
+    },
+    "feedback": {
+      "args": [
+        "run",
+        "adaptive.llq",
+        "--samples",
+        ".25,.75,.25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "63e0af8c1ba89954dd375b404dea5ef503b466ed0acdd02aba194a91222b0250"
+    },
+    "helper": {
+      "args": [
+        "-c",
+        "Helper.lean",
+        "-o",
+        "Helper.oq"
+      ],
+      "check": "Helper.oq created",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "hidden": {
+      "args": [
+        "compile",
+        "hidden.llc",
+        "-o",
+        "previous.llcir"
+      ],
+      "check": "diagnostic containing LLC 1",
+      "command": "compile",
+      "exit": 1,
+      "sha256": "06e4d334a01a443cca69e9cbef2b65915eec49b6a64096e5f7b88a9867a7b613"
+    },
+    "imported": {
+      "args": [
+        "-S",
+        "Imported.llc",
+        "Helper.oq",
+        "-o",
+        "closed.llcir"
+      ],
+      "check": "closed.llcir bytes",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "43e21cae6a5e5215ddc17d00421918668e3fe1a3876565b7f1e9d0a17552fb10"
+    },
+    "inspect": {
+      "args": [
+        "inspect",
+        "bell.llq"
+      ],
+      "check": "JSON",
+      "command": "inspect",
+      "exit": 0,
+      "sha256": "b4a82ac1e48656cc0ed537a606b8c0ae8d4708dad1fb097224b8e7b1e3fd0b44"
+    },
+    "isa": {
+      "args": [
+        "check-isa",
+        "physical.qasm",
+        "--target",
+        "ibm-kingston-composer-v1"
+      ],
+      "check": "JSON",
+      "command": "check-isa",
+      "exit": 1,
+      "sha256": "b0a588b2b61aff468f87c3aaa161dd4f04dbf38b7987e2dda3c2bb28464ca76c"
+    },
+    "launch": {
+      "args": [
+        "./bell-app",
+        "--samples",
+        ".25,.25"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "39799479f5e02a7cc0bf6c4546a43984a894c2de7fd324ebb63b11724813399e"
+    },
+    "members": {
+      "args": [
+        "qar",
+        "t",
+        "libsample.aq"
+      ],
+      "check": "stdout",
+      "command": "qar",
+      "exit": 0,
+      "sha256": "41c30f6e26d3609bc378a7552afef255d47b1909f50cf43b132a18b4184b7c2f"
+    },
+    "object": {
+      "args": [
+        "-c",
+        "-g",
+        "-MD",
+        "bell.llq",
+        "-o",
+        "bell.oq"
+      ],
+      "check": "bell.oq created",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "opt": {
+      "args": [
+        "opt",
+        "levels.llq",
+        "--trace",
+        "steps.json",
+        "-o",
+        "opt.llqir"
+      ],
+      "check": "opt.llqir bytes",
+      "command": "opt",
+      "exit": 0,
+      "sha256": "f7d13138dfe03399a08bfd042a5cd373c8f5127cb7a5bc120ae59e47494a17d8"
+    },
+    "orc": {
+      "args": [
+        "run",
+        "bell.llq",
+        "--samples",
+        ".25,.25",
+        "--jit",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "e897a7115bc75407811ebe8f943bfdf8cb54bcc434b79d7b443b6cbb94ffe7be"
+    },
+    "ordered": {
+      "args": [
+        "run",
+        "ordered.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "52a12fb6ae13e9199e2e5bce7d66cdd98c683ffb24946a1734f0be4f9ba1cee4"
+    },
+    "portable-llq": {
+      "args": [
+        "run",
+        "first-hit-v2.llq",
+        "--inputs",
+        "{\"want\":true}",
+        "--samples",
+        ".25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "6ed54409777fa7a15a64f44d3adae1d28e19d2d1da6c6587c9868674e21e3a86"
+    },
+    "portable-llqir": {
+      "args": [
+        "run",
+        "first-hit-v2.llqir",
+        "--inputs",
+        "{\"want\":true}",
+        "--samples",
+        ".25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "6ed54409777fa7a15a64f44d3adae1d28e19d2d1da6c6587c9868674e21e3a86"
+    },
+    "profile": {
+      "args": [
+        "profile",
+        "bell.llq",
+        "--samples",
+        ".25,.25"
+      ],
+      "check": "JSON",
+      "command": "profile",
+      "exit": 0,
+      "sha256": "ce650883e3e39ab56a2af8d40a03e8f743c2ad232d80a3250fa29f3629c02731"
+    },
+    "qasm": {
+      "args": [
+        "export",
+        "bell.llq",
+        "--to",
+        "qasm",
+        "-o",
+        "bell.qasm"
+      ],
+      "check": "bell.qasm bytes",
+      "command": "export",
+      "exit": 0,
+      "sha256": "0fd78ccba825ff481a573543b18e29baee47c2348c2fc42051a0d0cac8e7c194"
+    },
+    "qir": {
+      "args": [
+        "export",
+        "bell.llq",
+        "--to",
+        "qir",
+        "-o",
+        "bell.ll"
+      ],
+      "check": "bell.ll bytes",
+      "command": "export",
+      "exit": 0,
+      "sha256": "1fec55092f28d5e2c6e255f853f0abc1ab683cad1db0253102b37cdd83738782"
+    },
+    "qjit": {
+      "args": [
+        "qjit",
+        "runtime-family.llq",
+        "--request",
+        "{\"model\":\"R3\"}",
+        "--seed",
+        "3"
+      ],
+      "check": "host model, sampled shot, reference and decoding",
+      "command": "qjit",
+      "exit": 0,
+      "sha256": "b8c125583b6ece751148b14b556e814bd6fa944b2a6e506ddc3ba1e8a2bc8852"
+    },
+    "qnm": {
+      "args": [
+        "qnm",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qnm",
+      "exit": 0,
+      "sha256": "c8a18bfb48191cc89dd4aab1914b11b89a8b0682953913fcc2dc1ea347a06c8d"
+    },
+    "qobjdump": {
+      "args": [
+        "qobjdump",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qobjdump",
+      "exit": 0,
+      "sha256": "3e3f0047c87a5ef79f6bfd384894f1e3d733061434b5fc8357fca40e9d01d214"
+    },
+    "qsize": {
+      "args": [
+        "qsize",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qsize",
+      "exit": 0,
+      "sha256": "d7d60d58689747aeaa1ad3f1f8c5408adfe761dbceee4865a870a985b4e2fa71"
+    },
+    "qstrip": {
+      "args": [
+        "qstrip",
+        "bell.oq",
+        "-o",
+        "small.oq"
+      ],
+      "check": "small.oq created",
+      "command": "qstrip",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "readout": {
+      "args": [
+        "compile",
+        "readout.llc",
+        "-o",
+        "previous.llcir"
+      ],
+      "check": "diagnostic containing Readout",
+      "command": "compile",
+      "exit": 1,
+      "sha256": "ccede1e8b35d96a5e4ec78cbdd19545786d8419fcf1352c97ae421cfde591825"
+    },
+    "readout-sarif": {
+      "args": [
+        "verify",
+        "readout.llc",
+        "-fdiagnostics-format=sarif-stderr"
+      ],
+      "check": "diagnostic rule, severity and source range",
+      "command": "verify",
+      "exit": 1,
+      "sha256": "82ac77fed0ad6541720f5f6c02d7963b02f0e331072a1ff71e881ac3ab73772b"
+    },
+    "reduce": {
+      "args": [
+        "reduce",
+        "bell.llq",
+        "--mode",
+        "omit",
+        "--gate",
+        "h",
+        "--wire",
+        "0",
+        "--samples",
+        ".25,.25",
+        "-o",
+        "reduce",
+        "--json"
+      ],
+      "check": "investigation schema, size and reproduced difference",
+      "command": "reduce",
+      "exit": 0,
+      "sha256": "1bc4abb305b78767c42179ea38f1c6f33a184fc0d4b2fd9bc21824ebe7189d7a"
+    },
+    "replay": {
+      "args": [
+        "replay",
+        "levels.llq",
+        "--trace",
+        "steps.json",
+        "-o",
+        "replayed.llqir"
+      ],
+      "check": "replayed.llqir bytes",
+      "command": "replay",
+      "exit": 0,
+      "sha256": "f7d13138dfe03399a08bfd042a5cd373c8f5127cb7a5bc120ae59e47494a17d8"
+    },
+    "report": {
+      "args": [
+        "report",
+        "record.json",
+        "-o",
+        "view.html"
+      ],
+      "check": "offline report schema, verdict, files, path bits and content policy",
+      "command": "report",
+      "exit": 0,
+      "sha256": "63a6205a1538ada6ecec0bdb349336964f4ca0b4cdcc85118cb5fba11a155277"
+    },
+    "reproduce": {
+      "args": [
+        "reproduce",
+        "saved investigation/investigation.json",
+        "--json"
+      ],
+      "check": "reproduced difference",
+      "command": "reproduce",
+      "exit": 0,
+      "sha256": "e9eaef62d2b8a9cfa097d48de570a80a10b6b646d9363e03e03b1e88174e2335"
+    },
+    "response": {
+      "args": [
+        "@arguments.rsp"
+      ],
+      "check": "response file JSON",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "7c5f98098014bc84a44cbd5b774cd6f34fc7412dc1e693cde708fb7a3e65b617"
+    },
+    "run-parity": {
+      "args": [
+        "run",
+        "parity.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "2c70df83234c3bc29df1002863e2e217274425725853d01d0f937e8f21a0ba9e"
+    },
+    "run-select": {
+      "args": [
+        "run",
+        "select.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "2c70df83234c3bc29df1002863e2e217274425725853d01d0f937e8f21a0ba9e"
+    },
+    "stage": {
+      "args": [
+        "-S",
+        "bell.llq",
+        "-o",
+        "saved bell.llqir"
+      ],
+      "check": "saved bell.llqir bytes",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "a3e2eb28e645d71d722cdaf30cfc98f27cc1322ccc75ad05be62ad3f1f3f7748"
+    },
+    "step-limit": {
+      "args": [
+        "run",
+        "first-hit-v2.llqir",
+        "--inputs",
+        "{\"want\":true}",
+        "--max-steps",
+        "0",
+        "--json"
+      ],
+      "check": "paused observation",
+      "command": "run",
+      "exit": 3,
+      "sha256": "1cc18a48e209c5acad66c9e509888875bb66ef1eb12e41f88a5d118df2790d66"
+    },
+    "stripped": {
+      "args": [
+        "qsize",
+        "small.oq",
+        "--json"
+      ],
+      "check": "debug bytes after stripping",
+      "command": "qsize",
+      "exit": 0,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    "syntax": {
+      "args": [
+        "-fsyntax-only",
+        "parity.llc"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+    },
+    "typed-failure": {
+      "args": [
+        "run",
+        "typed.llc"
+      ],
+      "check": "diagnostic containing deliberate failure",
+      "command": "run",
+      "exit": 1,
+      "sha256": "dd130b8689e2dd64f1d963c4baaa1adde8fcba803b4964d0e0761c4f96294d20"
+    },
+    "verify-build": {
+      "args": [
+        "verify-build",
+        "record.json",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "verify-build",
+      "exit": 0,
+      "sha256": "aeee9b5f99b10f474cc82d658cdd974d4e6a4ffb88d563c6f0c9f51a4b16dc2f"
+    },
+    "verify-control": {
+      "args": [
+        "verify",
+        "parity-v2.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ffb6351d769a62ef4fcd215e85cb56c0d2c4d4e37a385c50ea90b7ec65334dc1"
+    },
+    "verify-imported": {
+      "args": [
+        "verify",
+        "closed.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    },
+    "verify-parity": {
+      "args": [
+        "verify",
+        "parity.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    },
+    "verify-select": {
+      "args": [
+        "verify",
+        "select.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    }
+  },
+  "files": {
+    "Helper.lean": "607e7da2ca1824ea8d8f682e17c2a221440fc97431cbad04247901fd3a82c85c",
+    "Imported.llc": "1d56161819914de2deacbfbc3d3cf2b4be417d36e9338fbf58ed053bc7d9b401",
+    "adaptive.llq": "747ed4de3670f5f57110732d5b07950f42db9b2aa885bdc631e3026af3e34fde",
+    "arguments.rsp": "e3ca1da0ef558ad8a7583a401c4b9952eb6f06fe919da48ab5bbbd46b6799769",
+    "bell.llq": "f89c36fdc301c66ad530876179c66d355ce870c648166dc113b6f72c7b345532",
+    "changed parity.llc": "87f6381ca9b00333afdd48222edc2ab9e8f41bd647a7078b586ca04cf8d53d4e",
+    "changed select.llc": "3ea3990c7d465f613eec04d81d1900ed4416d52f2a210cca575366a0e04d1e4c",
+    "device/bell.llq": "ca131d999065170cabc4211f38770f59f571dcb2ad824e9f3106437fb8aa1a27",
+    "first-hit-v2.llq": "71685cce3bc43b10f91231c06ef8d47c5b8e4daa7633e893b7560020cbd28ed9",
+    "first-hit-v2.llqir": "5f3bf3d469e1d4771fc977b462d2fe2cd10f72041c2ad4dd5cd22739d958503a",
+    "hidden.llc": "d8560aadb100377c4f9cb7a591e09718b4e3e1a62552e72448c50fd8063ceba5",
+    "levels.llq": "3abec8b5031ff454dead1aca25fc9d1acf0d214f45a853aeb6f006c228e0ca5b",
+    "ordered.llc": "b737f56f4cf13b0b6ec5cf135a6fd117115577210c19bcaabfa5ba0d6e5bf72c",
+    "parity-v2.llcir": "770ebd1bd2355964e3a2894f6d0a180b70e340fc07c952710e2753df78c43e6e",
+    "parity.llc": "53e26cf1fe7716cf59ba456c03851a5d3d1869a1b0fa4020fb87f9cb806b0352",
+    "physical.qasm": "d5597d38387b21f410c0eb90ee9961504428f83a3521ad036e7544f1ff4c8e59",
+    "previous.llcir": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+    "readout.llc": "5d332bc091a09d53b887e4a57ec9664599fb034674337edffc15817648e5efb2",
+    "runtime-family.llq": "aa99ffd4a3cac96584e30416ecb777eb509ea2628d506e0313d76bd029865a16",
+    "select.llc": "504412dfc5121f292565868d07c9cc04d752126cf0a12d6f4b6066db6eaeba29",
+    "typed.llc": "f6bb1e1d89c69c5399c8994a2001ff4df5d989eaf27511bdcdd862f1344408f9"
+  },
+  "reference": {
+    "revision": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+    "sourceSha256": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+    "version": "0.1.3"
+  },
+  "schema": "llvqm.cli-compatibility/1"
+}

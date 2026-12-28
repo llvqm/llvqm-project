@@ -5,7 +5,7 @@ import tempfile
 
 from .artifacts import Artifacts
 from .build import _device, _estimate
-from .core import ROOT, Error, UnknownCapability
+from .core import ROOT, Error, UnknownCapability, conflicts
 from .driver import report
 from .profiles import DEVICES
 from .search import CODECS
@@ -33,9 +33,9 @@ def default_output(arch):
 def check_output(files, output):
     if str(output) == "-" or output.suffix.lower() in (".llq", ".llc", ".lean", ".oq", ".aq", ".olean", ".llqir", ".llcir"):
         raise Error("expected a named device output, use -S for intermediate representations")
-    if output.is_dir() or any(output.resolve() == p.resolve() for p in files):
+    if output.is_dir() or conflicts(output, files):
         raise Error(f"device output conflicts with a directory or input: {output}")
-    if output.resolve() in {(ROOT/"profiles"/(name + ".json")).resolve() for name in DEVICES}:
+    if conflicts(output, (ROOT/"profiles"/(name + ".json") for name in DEVICES)):
         raise Error("cannot overwrite a pinned device profile")
 
 

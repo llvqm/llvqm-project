@@ -253,8 +253,9 @@ theorem replace_sound {s t : State} {u : Entry} {rest : List Entry} {step : Step
       cis (Exact.value step.phase) • Exact.matrix n step.new := by
     rw [← eq]
     simp [product, ops, Exact.matrix]
-  have input : ops (step.new.map (Entry.mk · u.source) ++ rest) = step.new ++ ops rest := by
-    simp [ops, Function.comp_def]
+  have input : ops (step.new.map (replacement u ((s.tape.take step.depth).filter (inside step.wires))) ++ rest)
+      = step.new ++ ops rest := by
+    simp [ops, Function.comp_def, replacement]
   have head : ops (u :: rest) = u.op :: ops rest := rfl
   rw [input, head, Exact.matrix_append, Exact.matrix]
   unfold Exact.value at window ⊢

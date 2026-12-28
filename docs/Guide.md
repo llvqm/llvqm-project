@@ -69,7 +69,10 @@ With the example's index and rule, `false` returns `Flag.on` (bit 1) and
 
 The `.llc` frontend checks the whole file, including unused declarations,
 unselected branches, referenced instances and declarations after `#run`.
-It follows dependencies into imported helpers. An unrelated quantum
+It follows dependencies into imported helpers. User definitions named
+`ctorIdx` undergo the same checks as other definitions. LLC 2 and LLQ 2
+host calls also follow possible local compiler replacements in imported
+code using the [qJIT rule](QJIT.md). An unrelated quantum
 definition in an imported module is fine. Quantum allocation, gates
 (including zero-wire `gphase`), measurement, reset, barriers and direct
 quantum circuit constructors are forbidden. The selected entry is held
@@ -110,7 +113,10 @@ branches and loops. Compile [parity](../examples/parity-v2.llc) with
 [host call](ClassicalControl.md#the-host-boundary) with
 `bin/llvqm inspect examples/host-v2.llc`. Use `run` for a live Lean
 session or [link the program](HostLink.md#link-a-version-2-program)
-to run it on its own.
+to run it on its own. For a program with host calls, `run` loads the
+SDK's compiled stepper in the Lean process that owns the callbacks.
+Older SDKs without the shared library use the interpreter for every
+step. Link an executable for repeated runs without source elaboration.
 
 The CLI can also [verify LLQIR 2 and LLCIR 2 data](ClassicalControl.md#verify-version-2-data)
 with typed inputs, block parameters and loops. [Execute classical IR 2](ClassicalControl.md#run-and-resume-classical-ir)
@@ -202,7 +208,10 @@ without any source, objects, LLVQM, Python, Lean or LLVM tools.
 
 Each invocation starts with one shot and prints the public bits in register
 order. Use `--shots N` for one line per shot. A fixed `--seed N` repeats
-the sequence on the same C runtime. To replay a measurement path across
+the sequence for a given executable. Version 1 executables now use one
+SplitMix64 stream per invocation. Earlier releases used the platform's C
+random number generator and can give different results for the same seed.
+To replay a measurement path across
 backends, use `--samples X,Y,...` with values in [0,1) for a single shot
 without a seed. The Bell and rotation examples above give `11` and `1`
 on their supplied samples. Use `--json` for the `bits`, `measurements`
@@ -390,8 +399,12 @@ build knows which objects to make first.
 | `-MT TARGET`, `-MQ TARGET` | Override the left side of a single rule. Repeat to set several targets. `-MT` accepts Make syntax verbatim and `-MQ` quotes a literal name. |
 | `-MP` | Add empty rules for secondary prerequisites so that removing an import and its file together does not leave Make with a missing rule. |
 
-The driver quotes default filenames for Make and replaces depfiles only
-after successful generation. Temporary objects used by `-S` or a direct
+Use `--` before an input whose name starts with a dash. All remaining
+arguments are filenames. The driver quotes default filenames for Make
+and replaces depfiles only after successful generation. Use filenames
+without `=`, `;` or `|` when generating Make rules. The driver rejects
+these characters in literal names because Make can interpret them as
+part of the rule syntax. Temporary objects used by `-S` or a direct
 link appear as their original sources. For instance,
 `llvqm -MD Bell.llq Prepare.llq -o app` writes
 `app: Bell.llq Prepare.llq` to `app.d`.
@@ -454,11 +467,12 @@ Use `llvqm -S --stage qir Bell.llqir` to generate QIR or
 
 Both `llvqm` and `qlink` accept a single `.llqir` or `.llcir` as the entire
 link input. The installed LLVQM kernel rechecks the data. Version 1 needs
-Python, LLVM and the system C toolchain. Version 2 compiles a Lean driver
+LLVM and the system C toolchain. Version 2 compiles a Lean driver
 with the embedded data. Neither needs the original modules.
 The program is already selected, so omit `--entry`. For a saved `.llqir`
 main program, each [`--stage FILE.llqir`](LogicalLTO.md) prepends a saved
-coherent circuit of the same version. Bind any remaining angles with
+coherent circuit. A version 2 entry accepts both version 1 and version 2
+stages. A version 1 entry takes version 1 stages only. Bind any remaining angles with
 `--bind` and set the simulator limit with `--max-qubits` as usual.
 
 ### Inspect compilation stages
@@ -748,10 +762,10 @@ The last level on the command line wins. The table shows results for
 | --- | --- | ---: | ---: | ---: |
 | `-O0` (driver default) | Keep the input operations. | 7 | 9 | 2 |
 | `-O1`, `-O` | Cancel adjacent inverse gates, including pairs exposed by cancellation. | 5 | 7 | 2 |
-| `-O2` | Also fuse adjacent Rz gates on the same wire, drop exact zero rotations and retry exposed pairs. | 4 | 6 | 2 |
+| `-O2` | Also merge Rz gates, fold exact phases and rotations and cancel nested inverse pairs. | 4 | 6 | 2 |
 | `-O3` | Also group independent gates and compare the resulting circuits. | 2 | 4 | 0 |
 | `-Og` | Preserve the order and identity of every checked IR stop. | 7 | 9 | 2 |
-| `-Os` | Try adjacent cancellations and rotation fusion to reduce static size. | 4 | 6 | 2 |
+| `-Os` | Apply the same local folds and cancellations as `-O2` to reduce static size. | 4 | 6 | 2 |
 | `-Oz` | Start at the `-Os` result and try grouping to expose further size reductions. | 2 | 4 | 0 |
 
 ```sh
@@ -851,6 +865,18 @@ An individual pass flag such as `-fx`, `-fno-cancel-x`, `-fmerge-rz` or
 flag for a given rule wins. For instance, `-O0 -fmerge-rz` fuses the
 rotations on lines 13 and 14 while keeping the two X operations.
 `-Og` skips stop-changing overrides and reports the reason.
+
+`-O2`, `-O3`, `-Os` and `-Oz` run `fold-phase`, `fold-rotations` and
+`fold-nested` after the cancellation and Rz passes when the coefficient
+model permits them. Use `-ffold-nested` to request the combined pass at a
+lower level. Disabling a rule also disables implicit folds that include it.
+For example, `-fno-cancel-x` suppresses the implicit nested pass.
+
+With unbound dyadic parameters, `opt` and the level presets defer these
+folds and `merge-rz`. The saved IR retains each operand's stage constraints.
+Supply all bindings before explicitly requesting these rules with
+`--passes`. A device build validates the original operands with its
+bindings before accepting a folded circuit.
 
 `--passes` selects an ordered kernel pipeline and conflicts with both
 level and individual flags. With `run`, choose a level or individual flags.
@@ -1110,7 +1136,10 @@ values, in time proportional to its length. Start with an empty `Array Bool`,
 append every measured value in order and read the array only in the vector
 that you return. Loops can be nested or follow each other. Gates, resets, new
 qubits, conditions on loop indices and calls to helper functions can stand
-between the observations.
+between the observations. Reducible abbreviations for `Bool`, `Array Bool`
+and `Vector Bool n` work here. A mutable loop counter can supply a wire
+index even when Lean's generated bound proof mentions the accumulator,
+provided the bound can be checked independently of the collected bits.
 
 ```lean
 def parity (a b s : Qubit) : Circuit Unit := do
@@ -1364,7 +1393,9 @@ reports the same JSON on both commands. Plain `verify` still validates only the 
 
 A QPY file must contain one Qiskit circuit with all parameters bound. Import checks the top-level circuit header before loading. Both directions limit the top-level circuit to 100,000 qubits and classical bits combined.
 
-On Linux, Qiskit loads and converts QPY in a separate process with an address-space limit of 1 GiB or the inherited limit if lower. This includes allocation for nested circuits. A large valid file can also reach this limit. On other platforms only the top-level header is checked before loading. Nested QPY data from an untrusted source can exhaust memory there. Use a memory-limited environment for such files.
+The native CLI reads [QPY](../Driver/QpyRead.lean) directly and writes
+[version 13](../Driver/QpyWrite.lean). The Python API uses Qiskit.
+On Linux, the Python API loads and converts QPY in a separate process with an address-space limit of 1 GiB or the inherited limit if lower. This includes allocation for nested circuits. A large valid file can also reach this limit. On other platforms only the top-level header is checked before loading. Nested QPY data from an untrusted source can exhaust memory there. Use a memory-limited environment for such files.
 
 The writer assigns private bits densely, even when the IR measurement IDs have gaps. A single block that returns each measurement exactly once measures directly into the requested output order, so Aer can sample terminal measurements in a batch. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
 
@@ -1406,7 +1437,8 @@ The other inverse rules use only ring operations. The checks for using a
 gate in the source still apply. For example, a T gate also requires
 the stated cyclotomic root. Requesting an unavailable pass explicitly
 fails even when there is no matching window. Use `p.defaultPasses` in Lean
-or `llvqm.kernel(ir, "passes")` in Python to see the available subset.
+for the rules supported by the model and `p.safePasses` or
+`llvqm.kernel(ir, "passes")` for those available before binding.
 
 `fold-phase` uses `cyclotomic` and `phase`. It sums adjacent `z`, `s`, `sdg`,
 `t`, `tdg` and `p` angles on the same wire. It emits a named gate when

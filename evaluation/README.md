@@ -120,7 +120,10 @@ retained test logs and the agent’s Linux decision. It never executes the binar
 The recheck selects the records, logs and review using the version in the
 Linux archive name. Both archives must match those records. Only v0.1.0
 uses the external layout. Later versions require the embedded inventory
-and third-party notices. Inspection hashes the payload in chunks and
+and third-party notices. Each embedded bundle needs a complete smoke log.
+The assessment requires the host and portable version 2 link results,
+the qJIT stream and the Rust linker checks when the bundle ships the
+corresponding components. Inspection hashes the payload in chunks and
 limits members to 256 MiB each, the expanded archive to 512 MiB and inventories
 to 4 MiB. It refuses links and extension records without reading them.
 

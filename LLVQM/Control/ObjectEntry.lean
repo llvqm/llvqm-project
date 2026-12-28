@@ -26,16 +26,7 @@ private def natural (e : Lean.Expr) : Option Nat := do
   n.rawNatLit?
 
 private def many (xs : Lean.Expr) (read : Lean.Expr → Option α) : Option (List α) := do
-  let mut tail := xs
-  let mut items := []
-  repeat
-    match_expr (meta := false) tail with
-    | List.nil _ => return items.reverse
-    | List.cons _ x xs =>
-      items := (← read x) :: items
-      tail := xs
-    | _ => failure
-  failure
+  (← Inspect.listTerms xs).mapM read
 
 private def optional (e : Lean.Expr) (read : Lean.Expr → Option α) : Option (Option α) := do
   match_expr (meta := false) e with
@@ -146,6 +137,7 @@ private partial def statement (e : Lean.Expr) : Option Stmt := do
   | Stmt.branch c yes no => return .branch (← expression c) (← many yes statement) (← many no statement)
   | Stmt.loop c body qs =>
     return .loop (← optional c expression) (← many body statement) (← optional qs (many · string))
+  | Stmt.angleParam n => return .angleParam (← string n)
   | Stmt.staticFor n d body => return .staticFor (← string n) (← domain d) (← many body statement)
   | Stmt.exitLoop => return .exitLoop
   | Stmt.next => return .next

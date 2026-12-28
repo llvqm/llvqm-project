@@ -84,8 +84,10 @@ llvqm inspect parity-v2.oq --entry 'parity (input Nat "count")'
 The runs print `1`, `0` and `1`. `parity.llcir` stores the evaluated LLC 1
 constant. `parity-v2.llcir` keeps a checked LLC 2 loop with a `Nat` input.
 Changing only the latter source's header to `llq 2` and its extension to
-`.llq` produces the same graph. Linking language versions 1 and 2 together
-is rejected. A plain `.lean` helper can be shared between versions.
+`.llq` produces the same graph. Keep each import graph in one language
+version. A plain `.lean` helper can be shared between versions. At link time,
+an [LLQ 1 stage](LogicalLTO.md#reuse-an-llq-1-stage-in-llq-2) can prepare
+the wires for an independent LLQ 2 entry.
 
 For a controller that uses a Lean function, try the
 [measurement loop](../examples/qlink/host/Hit.llq) and its

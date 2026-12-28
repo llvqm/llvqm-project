@@ -1,3 +1,4 @@
+import Driver.Native
 import LLVQM.Control.Frontend
 import LLVQM.Control.ObjectEntry
 import LLVQM.Warnings
@@ -336,7 +337,7 @@ private def assist (input : String) : LLVQM.Result String := do
     let some capacity := r.capacity | throw "missing capacity"
     let some device := r.device | throw "missing device"
     let q ← p.optimize (r.passes.getD [])
-    let merged := if r.rules.getD Routing.currentRules ≥ 3 then Target.Check.mergedResiduals
+    let merged := if r.rules.getD Routing.currentRules ≥ 3 then Target.Check.mergedResiduals (r.rules.getD Routing.currentRules)
       else fun _ _ => []
     return (← Target.Phase.preview q r.bindings device capacity
       (r.initialZero.getD false) r.placement merged).compress
@@ -360,7 +361,8 @@ private def assist (input : String) : LLVQM.Result String := do
     let positions ← p.flow.blocks.mapM fun b =>
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
     return (toJson positions).compress
-  | "passes" => return (toJson p.defaultPasses).compress
+  | "passes" => return (toJson p.safePasses).compress
+  | "availablePasses" => return (toJson p.defaultPasses).compress
   | "projectivePreview" => return (← Target.Projective.preview p r.bindings (r.projectivePrefix.getD 0)).compress
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "runMany" =>
@@ -375,17 +377,6 @@ private def assist (input : String) : LLVQM.Result String := do
     let shot ← p.simulate (fun i => samples[i]?.getD (0.0 / 0.0)) r.bindings r.maxQubits
     return shot.json.compress
   | _ => throw "unknown driver operation"
-
-private def pythonCommand (root : System.FilePath) : IO String := do
-  if let some py ← IO.getEnv "LLVQM_PYTHON" then return py
-  let localPy := root / ".venv" / "bin" / "python"
-  -- A relocated virtualenv may still have an executable but no standard library.
-  if ← localPy.pathExists then
-    try
-      let check ← IO.Process.output { cmd := localPy.toString, args := #["-I", "-S", "-c", "pass"] }
-      if check.exitCode == 0 then return localPy.toString
-    catch _ => pure ()
-  return "python3"
 
 def main (args : List String) : IO UInt32 := do
   try
@@ -480,11 +471,7 @@ def main (args : List String) : IO UInt32 := do
     | ["--assist"] =>
       IO.println (← IO.ofExcept (assist (← (← IO.getStdin).readToEnd)))
       return 0
-    | _ =>
-      let root := (← IO.appPath).parent.get!.parent.get!.parent.get!.parent.get!
-      let py ← pythonCommand root
-      let child ← IO.Process.spawn { cmd := py, args := #[toString (root / "python" / "cli.py")] ++ args.toArray }
-      child.wait
+    | _ => CLI.main args
   catch e =>
     IO.eprintln e.toString
     return 1

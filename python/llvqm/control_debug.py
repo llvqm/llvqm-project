@@ -27,7 +27,7 @@ def _event(b, i, hosts):
     return dict(kind="compute", op=kind, out=op["out"])
 
 
-def _recorded(path, entry, blocks, events):
+def _recorded(path, ir, blocks, events):
     # A --session stream is cumulative. Inspect the last observation only.
     with Path(path).open("rb") as f:
         last = None
@@ -37,12 +37,24 @@ def _recorded(path, entry, blocks, events):
     result = strict_json(last or b"{}")
     if not isinstance(result, dict) or not isinstance(result.get("events"), list) or not result["events"]:
         raise Error("expected a shot observation with --trace-limit N")
-    key = (entry, 0)
+    # The recorded plan contains the kernel's binary64 realizations. Keep
+    # symbolic expressions for display, but compare the exact recorded text
+    # against that same lowering, once per build even on a cyclic trace.
+    numeric = {}
+    if any(e.get("angles") for e in events.values()):
+        from .control_opt import gate_kernel
+        lowered = gate_kernel(ir, "lower")
+        numeric = {(b["id"], i): op["angles"]
+                   for b, lowered_block in zip(ir["blocks"], lowered["blocks"], strict=True)
+                   for i, op in enumerate(lowered_block["ops"]) if op["angles"]}
+    key = (ir["entry"], 0)
     for index, actual in enumerate(result["events"]):
         if not isinstance(actual, dict) or key not in events:
             raise Error(f"unexpected recorded event at step {index}")
         event = events[key]
         expected = dict(event, index=index)
+        if key in numeric:
+            expected["angles"] = numeric[key]
         if event["kind"] == "host":
             del expected["name"]  # Recovered from the checked index via out.
         if any(actual.get(k) != v for k, v in expected.items()):
@@ -113,7 +125,7 @@ def stop(a):
     if a.events:
         if a.inputs or a.samples is not None or a.bind or a.max_steps is not None:
             raise Error("--events already specifies the recorded execution path")
-        trace = list(_recorded(a.events, ir["entry"], blocks, events))
+        trace = list(_recorded(a.events, ir, blocks, events))
         for i, event in enumerate(trace):
             if i >= a.step and (event["block"], event["instruction"]) in matches:
                 remaining -= 1

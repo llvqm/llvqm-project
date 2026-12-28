@@ -67,7 +67,10 @@ def restore(ir, result):
 
 def gate_edits(before, after):
     """Only send replacement gate runs to a process holding actual Lean callbacks."""
-    if len(before["blocks"]) != len(after["blocks"]) or dict(before, blocks=after["blocks"]) != after:
+    header = dict(before, blocks=after["blocks"])
+    if before["format"] == "llvqm.host-layout/1" and not after["params"]:
+        header["params"] = []
+    if len(before["blocks"]) != len(after["blocks"]) or header != after:
         raise Error("unexpected control program change during gate optimization")
     edits = []
     for b, updated in zip(before["blocks"], after["blocks"], strict=True):

@@ -84,9 +84,11 @@ even when the original text is unavailable.
 Use [`qstrip -o COPY INPUT`](Binutils.md) to prepare a copy for distribution.
 
 The debugger checks the output and companion and validates the saved
-circuit in the kernel. A mismatch stops debugging. Rebuild with `-g` to
-refresh the pair. A successful rebuild without `-g` retires an intact
-companion belonging to the previous output. Checksums detect accidental
+circuit in the kernel. A mismatch stops debugging. `-g` replaces only an
+intact companion that belongs to the previous output. If a different file
+occupies that path, move it aside or choose a new output name. A successful
+rebuild without `-g`, including `replay -o`, retires an intact companion
+belonging to the previous output. Checksums detect accidental
 changes and provide no publisher authentication.
 
 For executables, replay simulates the lowered logical circuit, including

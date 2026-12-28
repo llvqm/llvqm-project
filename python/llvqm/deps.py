@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from .core import ROOT, Error, scan_dependencies
+from .core import ROOT, Error, conflicts, scan_dependencies
 
 
 def staged_dependencies(dependencies, outputs):
@@ -15,7 +15,7 @@ def staged_dependencies(dependencies, outputs):
 def quote(path, *, target=False):
     """Quote one literal Make word. Backslashes before whitespace also need quoting."""
     text = str(path)
-    if not text or any(c in text for c in "\r\n\0"):
+    if not text or any(c in text for c in "\r\n\0=;|"):
         raise Error(f"invalid Make path: {text!r}")
     result = []
     slashes = 0
@@ -120,7 +120,7 @@ class Dependencies:
             if str(file) == "-":
                 continue
             path = file.resolve()
-            if (path in protected or path in parents or file.is_dir()
+            if (path in protected or path in parents or file.is_dir() or conflicts(file, protected)
                     or any(parent in protected for parent in path.parents)):
                 raise Error(f"dependency file would overwrite an input or output: {file}")
             if file.parent.exists() and not file.parent.is_dir():

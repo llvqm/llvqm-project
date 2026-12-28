@@ -1,6 +1,13 @@
 # Checking a device file
 
-`Artifacts.stage` gives each candidate a private file on the destination
+The [native CLI](../Driver/DeviceFile.lean) pairs immutable file bytes with
+their readback receipt. It writes the selected image only after checking
+the target and the reconstructed instructions. `verify-build` reads the
+installed file and checks the name, digest, target, readback and receipt.
+It also [rebuilds the candidate search](../Driver/VerifyDevice.lean).
+
+In the [Python API](../python/llvqm/artifacts.py), `Artifacts.stage`
+gives each candidate a private file on the destination
 filesystem. A codec supplies the writer, a projection of the exact target
 program, an independent reader and device checks. Write and projection
 receive separate copies of the program. The reader receives only the bytes
@@ -21,15 +28,20 @@ device revision or a changed file with identical decoded instructions.
 
 ## Build manifest versions
 
-Current builds write `llvqm.build/3`. The verifier also accepts
-`llvqm.build/2` of v0.1.2, and `llvqm.build/1` with the full phase evidence
-introduced in v0.1.1. The schema selects the rules that the release used:
-the default passes, the structure of Kingston conditionals, and the pulses
-for a zero phase debt, which v0.1.1 wrote out. An older rule only changes
+Current builds write `llvqm.build/4`. The verifier also accepts
+`llvqm.build/3` of v0.1.3, `llvqm.build/2` of v0.1.2 and `llvqm.build/1`
+with the full phase evidence introduced in v0.1.1. The schema selects
+the original rules for optimization passes, Kingston conditionals, pulse
+joins, phase-wire previews and corrections for zero phase debt. An older rule only changes
 which proposal is rebuilt. Every proposal passes the same kernel checks.
 Use the v0.1.0 `verify-build` command for a v0.1.0 manifest and its
 original artifacts. That version recorded no phase contract. The report
 reader can display both formats without reconstructing missing evidence.
+
+An exact circuit angle whose numerator or denominator exceeds 4,096
+decimal digits, or a lower limit set by the Python runtime, exceeds the
+local reader's processing limit. A build reports this as unverified
+(status 3) and suggests splitting the rotation.
 
 ## What rounding covers
 
@@ -90,7 +102,9 @@ file. A file with the same content but other spacing is rejected.
 ## Kingston OpenQASM
 
 [Native.md](Native.md#physical-openqasm-30) describes the statements, the two
-registers and the order of the public bits. The Python reader parses the file
+registers and the order of the public bits. The native CLI uses the
+[physical OpenQASM reader](../Driver/PhysicalRead.lean) and checks the
+[reconstructed branches](../Driver/Kingston.lean). The Python reader parses the file
 with `openqasm3`, rebuilds the branch graph and passes each statement to the
 check of the device constraints.
 
@@ -102,7 +116,9 @@ angle. From the target it derives the register layout and the nested
 conditionals, and writes the expected text with only those decimals inserted.
 It compares this text with the file character by character. No OpenQASM parser
 takes part, so an extra statement, a comment or an exchanged branch cannot pass
-unnoticed. A wrong decimal in the list, or one that is not in the file, fails.
+unnoticed. Each angle in the target needs a decimal. For repeated angles the
+last pair wins. The checker validates every remaining pair, including those
+for unused angles. A valid extra pair has no effect on the expected text.
 
 [`Kingston.File.check_sound`](../proofs/LLVQMProofs/KingstonFile.lean) proves
 the following for an accepted text.
@@ -128,12 +144,12 @@ the schema of its manifest records them. The theorem holds for every version of
 these rules. The checker refuses a version that it does not know, and a file
 whose structure belongs to another version.
 
-These parts remain outside Lean.
+These parts remain outside the proof.
 
 - **Device constraints.** The coupling map and the limits on conditionals are
-  checked on the statements that `openqasm3` and the Python reader extract.
-- **Transfer.** Python passes the target program and the text to the checker,
-  and the JSON request is decoded.
+  checked on the statements extracted by the native or Python reader.
+- **Transfer.** The driver passes the target program and text to the
+  checker, which decodes the JSON request.
 - **Meaning.** `Document.run` states how LLVQM understands OpenQASM 3.0 and the
   gates `x`, `sx`, `rz` and `cz` of `stdgates.inc`. That IBM's importer and
   the device agree with it is an assumption.
@@ -155,14 +171,24 @@ output labels and one return. It decodes gate operands, binary64 radians,
 result addresses, true and false edges and public outputs from the actual
 instructions. The reader ignores comments and never executes the file.
 
-Each receipt distinguishes LLVM verification, QIR version, the pinned
-[Quantinuum validator](https://pypi.org/project/quantinuum-qircheck/0.9.0/),
-the H2 profile check and agreement with the exact graph after rounding.
-The imported validator must match the distribution and version named by
-the frozen H2 profile. A missing or mismatched validator leaves H2
-unverified. The receipt's `tools` field in `devices.h2.artifact` records
-`quantinuum-qircheck`, `llvm-as`, `opt` and `llvm-dis` versions. They
-are bound to the winning candidate. A different installed LLVM version
+Each receipt distinguishes LLVM verification, QIR version, H2 profile
+checks and agreement with the exact graph after rounding. The
+`devices.h2.artifact.tools` field identifies the validator used at build
+time. Both paths bind `llvm-as`, `opt` and `llvm-dis` versions to the
+winning candidate.
+
+- The [native reader](../Driver/H2Read.lean) and [profile checks](../Driver/H2.lean)
+  run without Python. Their receipts record `llvqm-h2-readback` version 1
+  and `quantinuum-qircheck-profile` version 0.9.0. The CLI applies the same
+  native checks when replaying older receipts. It checks the recorded
+  validator version against the profile without invoking the Python package.
+- The Python API runs the pinned
+  [Quantinuum validator](https://pypi.org/project/quantinuum-qircheck/0.9.0/).
+  Its receipts record `quantinuum-qircheck` version 0.9.0. A missing or
+  mismatched package leaves H2 unverified in Python. To run this independent
+  check on a CLI build, call `llvqm.recheck_build` with the adapters installed.
+
+A different installed LLVM version
 leaves the artifact unverified (exit 3) and reports both versions before
 decoding. Changed bytes or a receipt inconsistent with the winning
 candidate still fail verification (exit 1).
@@ -196,17 +222,17 @@ for an accepted text.
 - A written angle differs from the exact one by at most the bound of a
   [Kingston angle](#what-lean-checks-in-a-kingston-file).
 
-These parts remain outside Lean.
+These parts remain outside the proof.
 
 - **LLVM.** `llvm-as` has to translate the text faithfully, including the
   rounding of each decimal to binary64. A repeated run cannot reveal an error
   that `llvm-as` makes both times.
-- **Transfer.** Python passes the target program and the text to the checker,
-  the JSON request is decoded, and Python compares the bytes.
+- **Transfer.** The driver passes the target program and text to the checker,
+  the JSON request is decoded, and the driver compares the bytes.
 - **Meaning.** `Module.run` states how LLVQM understands the QIR intrinsics.
   That the compiler and the device of Quantinuum agree with it is an assumption.
-- **Device constraints.** The H2 profile and `quantinuum-qircheck` are checked
-  outside Lean.
+- **Device constraints.** The native profile checks and the Python API's
+  Quantinuum validator are outside the theorem.
 
 `llvm-dis` and the Python reader are not needed for this argument. They stay as
 an independent comparison, and the Python reader requires the nearest binary64

@@ -10,8 +10,8 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices, family_info
-from .core import Error, digest, run
+from .build import RULES, aggregate, devices, family_info
+from .core import Error, digest, run, same_file
 from .debug import Debugger
 from .metrics import static_size
 
@@ -92,7 +92,7 @@ def _artifact(receipt):
 
 def report_data(build, records=(), *, paths=(), max_qubits=20):
     """Project the saved verdicts without reranking or filtering devices by path."""
-    if (not isinstance(build, dict) or build.get("schema") not in (BUILD_SCHEMA, LEGACY_SCHEMA)
+    if (not isinstance(build, dict) or not isinstance(build.get("schema"), str) or build["schema"] not in RULES
             or not isinstance(build.get("devices"), dict)
             or not isinstance(build.get("input", {}), dict)):
         raise Error("expected a build result")
@@ -168,7 +168,8 @@ def _hash(text):
 
 def render_report(build, records=(), *, paths=(), max_qubits=20):
     data = report_data(build, records, paths=paths, max_qubits=max_qubits)
-    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    # A shared key order keeps saved reports reproducible across the two readers.
+    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
     # A JSON script element still ends at a literal closing script tag.
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     js, css = [(WEB/name).read_text(encoding="utf-8") for name in ("report.js", "report.css")]
@@ -184,7 +185,7 @@ def write_report(build, path, records=(), *, paths=(), max_qubits=20):
         raise Error("report path must end in .html or .htm")
     html = render_report(build, records, paths=paths, max_qubits=max_qubits)
     src = build.get("input", {}).get("name")
-    if src and dest.resolve() == Path(src).resolve():
+    if src and same_file(dest, src):
         raise Error("cannot replace the input with a report")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:

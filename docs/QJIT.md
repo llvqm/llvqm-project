@@ -135,9 +135,10 @@ Source and imported modules must be trusted. They execute with the user's
 permissions. Lean checks executable definitions after erasure. The host
 also rejects reachable partial, unsafe, foreign, `initialize` and `implemented_by`
 producer definitions outside trusted runtime and compiler infrastructure.
-It follows `@[csimp]` replacements to the code that runs. Without looking
-for the attribute, it treats every theorem `@f = @g` outside `Init`, `Lean`
-and `Std` as a replacement of `f` by `g`. The proofs of the producer may
+It follows `@[csimp]` replacements for the producer and for the generated
+call to `Host.serve`. Local rules can disappear from the attribute map,
+so it treats every declaration of type `@f = @g` outside `Init`, `Lean`
+and `Std` as a possible replacement of `f` by `g`. The proofs of the producer may
 depend on `propext`, `Classical.choice` and `Quot.sound` only. This rules
 out `sorry`, `native_decide` and axioms of your own. Lean's warnings about
 the source go to standard error. These checks do not sandbox elaboration

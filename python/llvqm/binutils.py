@@ -7,8 +7,8 @@ import shutil
 import tempfile
 
 from . import archive, executable, objects
-from .core import Error, load
-from .debug_info import _previous_map, publish, sidecar
+from .core import Error, load, same_file
+from .debug_info import check_companion, publish, sidecar
 from .diagnostics import diagnostic_input
 from .metrics import static_size
 from .source import bit_value
@@ -178,14 +178,9 @@ def _describe(doc, command):
             yield json.dumps(row["index"], ensure_ascii=False, indent=2)
 
 
-def _conflict(path, other):
-    return (path.resolve() == other.resolve() or
-            (path.exists() and other.exists() and path.samefile(other)))
-
-
 def _strip(path, output):
     kind = _kind(path)
-    if any(_conflict(a, b) for a in (path, sidecar(path)) for b in (output, sidecar(output))):
+    if any(same_file(a, b) for a in (path, sidecar(path)) for b in (output, sidecar(output))):
         raise Error("qstrip requires a separate output. Keep the input and its debug information.")
     if str(output) == "-" or output.is_symlink() or output.exists() and not output.is_file():
         raise Error(f"expected a regular output file: {output}")
@@ -193,9 +188,7 @@ def _strip(path, output):
         raise Error(f"keep the {path.suffix} suffix on the output copy")
     if kind == "executable" and output.suffix.lower() in (".llq", ".llc", ".lean", ".olean", ".oq", ".aq", *_IR):
         raise Error("expected an executable output name")
-    companion = sidecar(output)
-    if companion.is_symlink() or companion.exists() and not _previous_map(output, companion):
-        raise Error(f"unrelated debug file at destination: {companion}")
+    check_companion(output)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:

@@ -112,15 +112,52 @@ def inspect_app(path, target, flags, *, portable=False):
     return dict(index=index, image=image, bytes=path.stat().st_size, sha256=digest(path))
 
 
+def mac_paths(applications=Path("/Applications")):
+    return [ROOT, Path.home()/".elan", applications/"Xcode.app",
+            *sorted(applications.glob("Xcode*.app")), Path("/Library/Developer"),
+            Path("/opt/homebrew"), Path("/usr/local")]
+
+
+def probe_path(root):
+    """Pick an existing regular file without following links out of the tree."""
+    if root.is_file():
+        return root
+    for folder, _, files in os.walk(root):
+        for name in sorted(files):
+            path = Path(folder)/name
+            if not path.is_symlink() and path.is_file():
+                return path
+    return root  # Even an empty directory must deny metadata reads.
+
+
+def mac_isolation(paths):
+    blocked = sorted({path for root in paths for path in (root, root.resolve())})
+    rules = " ".join(f"(subpath {json.dumps(str(p), ensure_ascii=False)})" for p in blocked)
+    policy = f"(version 1)(allow default)(deny network*)(deny file-read* {rules})"
+    wrapper = ["/usr/bin/sandbox-exec", "-p", policy]
+
+    def probe(prefix, path):
+        return subprocess.run([*prefix, "/usr/bin/stat", "-f", "%z", str(path)], cwd="/",
+                              env={"LC_ALL": "C"}, capture_output=True, text=True, timeout=10)
+
+    require(probe(wrapper, "/usr/bin/stat").returncode == 0, "cannot start sandbox probe")
+    for root in blocked:
+        if not root.exists():
+            continue
+        path = probe_path(root)
+        require(probe([], path).returncode == 0, f"cannot check sandbox rule for {root}")
+        result = probe(wrapper, path)
+        require(result.returncode == 1 and result.stderr.strip().endswith(
+            ("Operation not permitted", "Permission denied")), f"sandbox did not deny reads under {root}")
+        print(f"Verified sandbox read denial under {root}", flush=True)
+    return wrapper
+
+
 def isolation(target):
     if target in MAC:
         # Apple's policy also blocks the source checkout and build tools. The
         # binary is executed from a separate directory outside those paths.
-        blocked = [ROOT, Path.home()/".elan", Path("/Applications/Xcode.app"),
-                   Path("/Library/Developer"), Path("/opt/homebrew"), Path("/usr/local")]
-        rules = " ".join(f"(subpath {json.dumps(str(p))})" for p in blocked)
-        policy = f"(version 1)(allow default)(deny network*)(deny file-read* {rules})"
-        return "sandbox-exec", ["/usr/bin/sandbox-exec", "-p", policy]
+        return "sandbox-exec", mac_isolation(mac_paths())
     # The CI invocation enters a fresh network namespace and drops root first.
     interfaces = {name for _,name in socket.if_nameindex()}
     require(os.geteuid() != 0 and interfaces == {"lo"}, "run in an isolated Linux network namespace as non-root")
@@ -293,7 +330,7 @@ def reconcile(paths, output):
         require(route not in table, f"duplicate route {route}")
         build = doc["build"]
         selected = build.get("linker", "python")
-        require(selected in ("python", "rust") and linker in (None, selected), "mixed or unknown host linkers")
+        require(selected in ("python", "lean", "rust") and linker in (None, selected), "mixed or unknown host linkers")
         linker = selected
         source = source or build["identity"]
         require(source == build["identity"], "mixed source revisions")
@@ -336,7 +373,8 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     b = sub.add_parser("build", help="build all target combinations on this developer machine")
     b.add_argument("--cross-sdk", type=Path, help="other Mac architecture's Lean SDK")
-    b.add_argument("--linker", choices=("python", "rust"), default="python", help="host linker for every route")
+    b.add_argument("--linker", choices=("lean", "rust", "python"), default="lean",
+                   help="host linker for every route (python is a legacy spelling of lean)")
     b.add_argument("--output", type=Path, required=True, help="new directory for transfer packages")
     r = sub.add_parser("run", help="run one trusted transfer package on its native target")
     r.add_argument("source", type=Path)

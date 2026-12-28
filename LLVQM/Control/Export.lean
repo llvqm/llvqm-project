@@ -1,5 +1,6 @@
 import LLVQM.Control.Values
 import LLVQM.Optimize
+import Std.Data.TreeMap.Basic
 
 /-! Export keeps the cyclic graph. Finite-width consumers require an
     inductive upper bound at each block parameter, including on back edges. -/
@@ -180,14 +181,34 @@ private def widen (visits old value : Nat) : Nat :=
   else if value < maxNat then maxNat - 1
   else maxNat
 
+/-- Reverse postorder is topological on an acyclic graph. Use an explicit
+    stack so that long paths and sparse labels need no recursion limit. -/
+private def priorities (index : Std.HashMap Nat Block) (entry : Nat) :
+    Result (Std.HashMap Nat Nat) := do
+  let mut stack := [(entry, false)]
+  let mut seen : Std.HashSet Nat := {}
+  let mut rank : Std.HashMap Nat Nat := {}
+  while let (id, finish) :: rest := stack do
+    stack := rest
+    if finish then
+      rank := rank.insert id (index.size - rank.size - 1)
+    else if !seen.contains id then
+      let some b := index[id]? | throw "missing block"
+      seen := seen.insert id
+      stack := (id, true) :: stack
+      for edge in b.term.edges do
+        stack := (edge.target, false) :: stack
+  return rank
+
 private def propose (p : Program) (initial : List Nat) : Result Table := do
   let index := p.blocks.foldl (fun m b => m.insert b.id b) ({} : Std.HashMap Nat Block)
+  let rank ← priorities index p.entry
   let mut limits : Table := ({} : Table).insert p.entry ⟨p.inputs, initial, []⟩
   let mut visits : Std.HashMap Nat Nat := {}
-  let mut work := [p.entry]
+  let mut work := ({} : Std.TreeMap Nat Nat compare).insert rank[p.entry]! p.entry
   let mut budget := 8000000
-  while let id :: rest := work do
-    work := rest
+  while let some (priority, id) := work.minEntry? do
+    work := work.erase priority
     let some b := index[id]? | throw "missing block"
     let row := limits.getD id {}
     let cost := (1 + b.ops.length) * (1 + row.facts.length) + b.params.length +
@@ -198,7 +219,10 @@ private def propose (p : Program) (initial : List Nat) : Result Table := do
       let some target := index[e.target]? | throw "missing block"
       let args := e.args.map (operand s.caps)
       for x in args, i in [:args.length] do within x s!"block {id}, edge to {e.target}, argument {i}"
-      let n := visits.getD e.target 0
+      -- A large join is not a loop. Only feedback can force widening.
+      let next := rank[e.target]!
+      let back := next ≤ priority
+      let n := if back then visits.getD e.target 0 else 0
       let old := limits[e.target]?
       let caps := match old with
         | none => args
@@ -213,8 +237,8 @@ private def propose (p : Program) (initial : List Nat) : Result Table := do
       let joint : Row := ⟨target.params, caps, facts⟩
       if old != some joint then
         limits := limits.insert e.target joint
-        visits := visits.insert e.target (n+1)
-        work := e.target :: work
+        if back then visits := visits.insert e.target (n+1)
+        work := work.insert next e.target
   return limits
 
 /-- Only independently checked tables can cross the export boundary. -/

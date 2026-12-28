@@ -181,6 +181,85 @@ def pairGate : Circuit Bool := do
         self.assertEqual(self.span(header["locations"][0]), ("Bad.llc", 1, 1, 1, 8))
         self.assertEqual(self.files(), before)
 
+    def test_control_namespace_resolution(self):
+        root = "control def flag : Bool := do\n  return false\n"
+        library = "namespace A\ncontrol def flag : Bool := do\n  return true\n"
+        use = "control def top : Bool := do\n  let x ← flag\n  return x\n"
+        src = self.write("Scope.llc", "llc 2\n" + root + library + "namespace B\n" + use +
+                         "end B\nend A\n#run A.B.top\n")
+        self.cli("-fsyntax-only", src)
+        self.cli("-c", src)
+        for name in (src, "Scope.oq"):
+            self.assertEqual(self.cli("run", name).stdout, "1\n")
+        self.write(src, "llc 2\n" + library + "end A\nopen A\n" + use + "#run top\n")
+        self.assertEqual(self.cli("run", src).stdout, "1\n")
+        self.write(src, "llc 2\n" + root + library + "end A\nopen A\n" + use + "#run top\n")
+        for action in ("run", "-fsyntax-only", "-c"):
+            self.cli(action, src, error="ambiguous control declaration 'flag'")
+
+    def test_dotted_local_never_uses_a_global(self):
+        header = ("llc 2\ndef n : Nat := 5\ndef same (k : Nat) := k\n"
+                  "control def six (n : Nat) : Bool := do\n")
+        end = '#run six (input Nat "n")\n'
+        for body in ("  return n.succ == 6\n", "  let x ← host same n.succ\n  return x == 6\n"):
+            src = self.write("Dot.llc", header + body + end)
+            self.cli("run", src, "--inputs", '{"n":"7"}', error="unknown field 'succ'")
+            self.cli("-fsyntax-only", src, error="unknown field 'succ'")
+        self.write(src, header + "  return n + 1 == 6\n" + end)
+        self.assertEqual(self.cli("run", src, "--inputs", '{"n":"7"}').stdout, "0\n")
+
+    def test_control_type_error_ranges(self):
+        header = "llc 2\n\ndef earlier (x : Nat) := x\n\n"
+        src = self.write("TypeError.llc", header +
+                         "control def bad (x : Float) : Bool := do\n  return false\n#run bad 1\n")
+        issue = self.sarif("-fsyntax-only", src)[0]
+        self.assertEqual(self.span(issue["locations"][0])[1:], (5, 22, 5, 27))
+        self.write(src, header + 'def table := [1, 2]\ncontrol def bad : Bool := do\n'
+                   '  let y := table\n  return false\n#run bad\n')
+        issue = self.sarif("-fsyntax-only", src)[0]
+        self.assertEqual(self.span(issue["locations"][0])[1:], (7, 12, 7, 17))
+
+    def test_control_gate_and_counter_diagnostics(self):
+        for op, reason in [('applyGate .rz [q] ["pi/3x"]', "invalid or undeclared angle"),
+                           ("cx q q", "repeated operand")]:
+            src = self.write("BadGate.llq", "llq 2\n\ncontrol def bad : Bool := do\n  let q ← qubit\n"
+                             f"  {op}\n  let r ← measure q\n  return r\n#run bad\n")
+            for action in ("verify", "-fsyntax-only"):
+                result = self.cli(action, src, error=reason)
+                self.assertIn("BadGate.llq:5:3:", result.stderr)
+        src = self.write("BadNat.llq", """llq 2
+control def count (n : Nat) : Bool := do
+  let q ← qubit
+  let mut x := n
+  x := x + 1
+  gate .h q
+  let m ← measure q
+  return x == 1 && m
+#run count (input Nat "n")
+""")
+        values = '{"n":"18446744073709551615"}'
+        for args in (["run", src, "--jit", "--inputs", values],
+                     ["export", src, "--to", "qir", "--inputs", values],
+                     ["qjit", src, "--request", values]):
+            issue, = self.sarif(*args)
+            self.assertEqual(self.span(issue["locations"][0])[1:], (5, 3, 5, 13))
+            self.assertIn("cannot prove Nat", issue["message"]["text"])
+
+    def test_long_control_blocks(self):
+        gates = "  gate .x q\n" * 301
+        src = self.write("Many.llq", "llq 2\ncontrol def many : Bool := do\n  let q ← qubit\n" +
+                         gates + "  let m ← measure q\n  return m\n#run many\n")
+        self.cli("-fsyntax-only", src)
+        self.cli("-c", src)
+        self.assertEqual(self.cli("run", "Many.oq", "--samples", ".25").stdout, "1\n")
+        for n, body in [(300, "  x := x + 1\n" * 300),
+                        (150, "".join(f"  if x == {i} then x := x + 1\n" for i in range(150)))]:
+            src = self.write("Long.llc", "llc 2\ncontrol def long (start : Nat) : Bool := do\n"
+                             "  let mut x := start\n" + body +
+                             f'  return x == {n}\n#run long (input Nat "v")\n')
+            self.cli("compile", src, "-o", "long.llcir")
+            self.assertEqual(self.cli("run", "long.llcir", "--inputs", '{"v":"0"}').stdout, "1\n")
+
     def test_control_layouts_and_repeated_definition(self):
         src = self.write("Shapes.llc", """llc 2
 abbrev Size := Nat
@@ -254,6 +333,21 @@ control def capture (n : Nat) : Bool := do
                 before = self.files()
                 self.cli("-fsyntax-only", src, error=fragment)
                 self.assertEqual(self.files(), before)
+
+    def test_sarif_preserves_driver_error_after_warnings(self):
+        results = self.sarif("-S", "-Wall", "-Wextra", EX/"warnings.llq", EX/"levels.llq",
+                             "-o", "out.llqir", status=2)
+        self.assertIn("warning", [r["level"] for r in results])
+        error, = [r for r in results if r["level"] == "error"]
+        self.assertIn("multiple outputs", error["message"]["text"])
+        self.assertFalse((self.root/"out.llqir").exists())
+
+    def test_invalid_diagnostic_flags(self):
+        for flag, reason in (("-fdiagnostics-color=other", "color"),
+                             ("-fdiagnostics-format=other", "format"),
+                             ("-Wnope", "unknown warning"), ("-Werror=nope", "unknown warning")):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.cli("-S", EX/"bell.llq", flag, error=reason).returncode, 2)
 
     def test_unicode_color_and_range(self):
         src = self.write("日本 語.llc", "llc 2\ncontrol def «判定» : Bool := do\n  /- 日本語 -/ return 10\n#run «判定»\n")
@@ -419,6 +513,11 @@ def feedback : Circuit (Bool × Bool) := do
         issue, = self.sarif(*args)
         self.assertNotIn("locations", issue)
         self.assertEqual([issue["properties"][k] for k in ("stage", "block", "instruction")], ["input", 0, 1])
+        ir["blocks"][0]["ops"][:0] = [instruction("x", 0), instruction("x", 0)]
+        self.write("Unknown.llqir", json.dumps(ir))
+        self.cli(*args, "-O3", error="stage input, block 0, instruction 3")
+        issue, = self.sarif(*args, "-O3")
+        self.assertEqual([issue["properties"][k] for k in ("stage", "block", "instruction")], ["input", 0, 3])
         issue, = self.sarif("build", "Merged.llqir", "--target", "forte", "--budget", "1")
         self.assertEqual([self.span(loc)[1] for loc in issue["locations"]+issue["relatedLocations"]], [7, 8])
 

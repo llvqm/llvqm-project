@@ -205,6 +205,18 @@ private structure State where
 
 private abbrev TranslateM := ReaderT Context <| StateRefT State MetaM
 
+/-- Normalize type abbreviations throughout the elaborated term, including
+    implicit bind arguments and accumulator types. Leave values opaque. -/
+private def readoutTypes (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun x => do
+    if let .const n _ := x.getAppFn then
+      if (← isReducible n) && (← getConstInfo n).type.getForallBody.isSort &&
+          (← inferType x).isSort then
+        let t ← whnfR x
+        if t.isConstOf ``Bool || t.isAppOf ``Vector || t.isAppOf ``Array then
+          return .continue (some t)
+    return .continue)
+
 private def vector? (α : Expr) : Option Expr := do
   guard (α.isAppOfArity ``Vector 2 && α.appFn!.appArg!.isConstOf ``Bool)
   return α.appArg!
@@ -227,6 +239,40 @@ private def literal (value type : Expr) : TranslateM Expr := do
   let e ← mkFreshExprMVarAt ctx.lctx ctx.insts type
   modify fun s => {s with literals := s.literals.push (e,value)}
   return e
+
+/-- Lean may abstract a bound proof over the entire tuple of mutable
+    variables, even if only the loop counter occurs in the proposition.
+    Reapply such a lemma to the same counters and empty readout buffers.
+    This is used only inside proofs with the original, definitionally equal
+    proposition. The generic term and its specialization are checked below. -/
+private partial def proofState (x t : Expr) : Expr := Id.run do
+  let bool := Lean.mkConst ``Bool
+  if t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Bool then
+    return mkApp (.const ``Array.empty [0]) bool
+  if let some n := vector? t then
+    return mkApp3 (.const ``Vector.replicate [0]) bool n (Lean.mkConst ``Bool.false)
+  if t.isAppOfArity ``Prod 2 then
+    let a := t.appFn!.appArg!
+    let b := t.appArg!
+    let left := proofState (.proj ``Prod 0 x) a
+    let right := proofState (.proj ``Prod 1 x) b
+    return mkApp4 (.const ``Prod.mk t.getAppFn.constLevels!) a b left right
+  return x
+
+private def proofArgument? (a : Expr) : TranslateM (Option Expr) := do
+  unless ← isProof a do return none
+  let moved := (← get).moved
+  unless a.hasAnyFVar moved.contains do return some a
+  let lctx ← getLCtx
+  let candidate := a.replace fun e => do
+    let .fvar id := e | none
+    guard (moved.contains id)
+    let t := (← lctx.find? id).type
+    guard (t.isAppOf ``Prod)
+    return proofState e t
+  if candidate != a && (← isDefEq (← inferType candidate) (← inferType a)) then
+    return some candidate
+  return none
 
 mutual
 
@@ -277,9 +323,7 @@ private partial def application (circuit : Bool) (f : Expr) (args : Array Expr) 
   | _ => call (← translate circuit f)
 where
   argument (a : Expr) : TranslateM Expr := do
-    -- A proof is kept, unless it speaks about a translated variable.
-    let moved := (← get).moved
-    if !a.hasAnyFVar moved.contains && (← isProof a) then return a
+    if let some proof ← proofArgument? a then return proof
     translate circuit a
   mentionsCircuit (type : Expr) : MetaM Bool :=
     return mentions ``Circuit type ||
@@ -395,17 +439,19 @@ private def startsWithLoop : Expr → Bool
 
 private def optimize (self : Option Name) (e α : Expr) : MetaM Expr := do
   let e := discards e
+  let original := e
+  let some (e, α) ← attempt (do return (← readoutTypes e, ← readoutTypes α)) | return original
   let loops := (e.find? collects).isSome
-  unless loops || boundBits e ≥ 8 do return e
+  unless loops || boundBits e ≥ 8 do return original
   if let some r ← attempt (recordBlock self e α) then return r
-  unless loops do return e
+  unless loops do return original
   -- The end of a block can still be a loop that only collects.
   let rest ← attempt <| Meta.transform e (pre := fun e => do
     if startsWithLoop e then
       if let some α ← circuit? (← inferType e) then
         if let some r ← attempt (recordBlock self e α) then return .done r
     return .continue)
-  return rest.getD e
+  return rest.getD original
 
 /-- Set while a block is elaborated. Blocks inside it are rewritten with it,
     and no block is elaborated more than twice. -/

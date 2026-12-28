@@ -11,7 +11,8 @@ import re
 import subprocess
 import tempfile
 
-from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program
+from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program, same_file
+from .control_runtime import runtime_options
 
 _MARKER = "llvqm.control/2 "
 
@@ -50,6 +51,7 @@ class ControlSource:
 
     diagnostic = None
     _transform = None
+    _host_bindings = ()
 
     def __init__(self, source, filename, paths, classical):
         if not classical and Path(filename).suffix == ".llc":
@@ -83,7 +85,8 @@ class ControlSource:
             env["LLVQM_CONTROL_RUN"] = "1"
         if build:
             env["LLVQM_CONTROL_BUILD"] = "1"
-        child = subprocess.Popen(["lean", "--json", "-DElab.async=false", *self._options(driver.parent),
+        runtime = runtime_options() if execute else []
+        child = subprocess.Popen(["lean", "--json", "-DElab.async=false", *runtime, *self._options(driver.parent),
                                   "--run", driver], env=env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, encoding="utf-8")
@@ -113,8 +116,11 @@ class ControlSource:
         info["mode"] = "host-only" if info["hosts"] else "portable"
         return info
 
-    def compile(self):
-        return self.portable(self.inspect())
+    def compile(self, *, locations=None):
+        details = self.inspect(build=locations is not None)
+        if locations is not None:
+            locations.update(self.locations(details))
+        return self.portable(details)
 
     @staticmethod
     def portable(info):
@@ -128,10 +134,13 @@ class ControlSource:
         edits = gate_edits(original, selected)
         return _compact(edits) if edits else ""
 
-    def optimized(self, transform):
+    def optimized(self, transform, *, host_bindings=()):
         """Run the optimizer in the same lowering request that owns the callbacks."""
         result = copy(self)
         result._transform = transform
+        # The Lean process validates the original symbolic definition before
+        # accepting the optimizer's replacements for individual gate runs.
+        result._host_bindings = tuple(host_bindings)
         return result
 
     def locations(self, info):
@@ -375,6 +384,8 @@ class ControlSession:
             driver = Path(self._directory.name)/"Control.lean"
             info, self._child = program.start(driver, execute=True)
             if self._child is not None:
+                if program._host_bindings:
+                    self._bindings = list(program._host_bindings)
                 self._host = (program.filename, driver)
                 self._legacy = False
                 return ""
@@ -507,7 +518,7 @@ class ControlSession:
             raise Error("checkpoint requires portable IR 2 without qJIT, profiling or host callbacks")
         if self._status["status"] != "running":
             raise Error("checkpoint requires a running shot")
-        if isinstance(self._program, (str, Path)) and Path(self._program).resolve() == Path(path).resolve():
+        if isinstance(self._program, (str, Path)) and same_file(self._program, path):
             raise Error("checkpoint must not overwrite the program")
 
         def get(command):

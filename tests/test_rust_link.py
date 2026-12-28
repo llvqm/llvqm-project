@@ -114,11 +114,21 @@ class RustDriver(Project):
             self.assertNotIn("llvqm-link", log)
         self.assertEqual(list(self.root.iterdir()), [])
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS SDK selection")
     def test_target_sdk_preview_and_checks(self):
         native = executable.Target.select().cpu
-        other = "x86_64" if native == "arm64" else "arm64"
         sdk = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())
+        if sys.platform != "darwin":
+            args = ["--linker=rust", "-arch", native, "-fhost-lto", PORTABLE, "-o", "app"]
+            for flags in (["--lean-sdk", sdk], ["-mmacosx-version-min=15.0"]):
+                self.cli(*args, *flags, error="requires macOS")
+                self.cli("-###", *args, *flags, error="requires macOS")
+            log = self.cli("-###", *args).stderr
+            self.assertIn("llvqm-link preview control/2", log)
+            self.assertNotIn("xcrun", log)
+            self.assertEqual(list(self.root.iterdir()), [])
+            return
+
+        other = "x86_64" if native == "arm64" else "arm64"
         args = ["--linker=rust", "-arch", other, "-mmacosx-version-min=15.0", "-fhost-lto", PORTABLE, "-o", "app"]
         self.cli(*args, error="missing target Lean SDK")
         self.cli(*args, "--lean-sdk", sdk, error=f"expected macOS SDK for {other}")
@@ -140,8 +150,8 @@ class RustDriver(Project):
 
     def test_failures_preserve_public_outputs(self):
         args = ["--linker=rust", "-v", "-g", "-MD", "-save-temps", PORTABLE, "-o", "app"]
-        for name in ("app", "app.debug.json", "app.d"):
-            (self.root/name).write_text("old")
+        self.cli("--linker=rust", "-g", PORTABLE, "-o", "app")
+        (self.root/"app.d").write_text("old")
         (self.root/"app.temps").mkdir()
         (self.root/"app.temps/previous").write_text("old")
         leanc = self.root/"leanc"
@@ -273,25 +283,37 @@ class Replay(unittest.TestCase):
         self.assertTrue(snapshot(self.work/"pair.temps") == snapshot(self.saved))
         self.assert_program(self.work/"pair")
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS cross-CPU QIR")
     def test_cross_cpu_qir(self):
-        cpu = "x86_64" if self.index["target"]["cpu"] == "arm64" else "arm64"
+        other = "x86_64" if self.index["target"]["cpu"] == "arm64" else "arm64"
         env = dict(os.environ, LLVQM_RUST_LINKER=str(HELPER))
+        app = self.work/"app"
+        args = ["-flto", "-save-temps", "Prepare.oq", "Read.oq", "--stage", "prep",
+                "--entry", "outputPair", "-o", app]
+        if sys.platform == "darwin":
+            target = dict(os="macos", cpu=other, minimum="15.0")
+            flags = ["-mmacosx-version-min=15.0"]
+        else:
+            # A foreign CPU must not silently fall back to a native link.
+            rejected = subprocess.run([LINK, "--linker=rust", "-arch", other, *args],
+                                      cwd=self.root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("requires macOS", rejected.stderr)
+            self.assertEqual(list(self.work.iterdir()), [])
+            target = self.index["target"]
+            flags = []
         for full in (False, True):
-            app = self.work/"app"
-            subprocess.run([LINK, "--linker=rust", "-arch", cpu, "-mmacosx-version-min=15.0",
-                            "-flto", "-fhost-lto" if full else "-fno-host-lto", "-save-temps",
-                            "Prepare.oq", "Read.oq", "--stage", "prep", "--entry", "outputPair", "-o", app],
+            subprocess.run([LINK, "--linker=rust", "-arch", target["cpu"], *flags,
+                            "-fhost-lto" if full else "-fno-host-lto", *args],
                            cwd=self.root, check=True, env=env)
             index = executable.read_index(app)
-            self.assertEqual(index["target"], dict(os="macos", cpu=cpu, minimum="15.0"))
+            self.assertEqual(index["target"], target)
             self.assertEqual(index["optimization"]["hostLto"], full)
             self.assertTrue(index["optimization"]["lto"])
             receipt = self.work/"app.temps/host-lto.json"
             self.assertEqual(receipt.exists(), full)
             if full:
                 data = json.loads(receipt.read_bytes())
-                self.assertEqual(data["cpu"], cpu)
+                self.assertEqual(data["cpu"], target["cpu"])
                 self.assertEqual([x["module"] for x in data["inputs"]], ["host.c", "part0.qir"])
 
     def assert_program(self, program=None):

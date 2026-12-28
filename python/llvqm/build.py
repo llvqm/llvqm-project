@@ -4,7 +4,7 @@ import secrets
 
 from . import control_device, kingston
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import (Error, FOLD_PASSES, check, default_passes, digest, kernel, read_program,
+from .core import (Error, FOLD_PASSES, check, default_passes, digest, kernel, read_program, same_file,
                    replay, samples_for, trace, trace_steps)
 from .metrics import Compilation, device_metrics, metrics
 from .native import contract, lower, realization, residual_scalar, theorem_for
@@ -13,10 +13,10 @@ from .search import (CODECS, DEFAULT_BUDGET, TRANSFORMATION, check_capacity, dia
                      options, proposals, rank, ranking_order, search, transformation_fields)
 
 
-BUILD_SCHEMA = "llvqm.build/3"
+BUILD_SCHEMA = "llvqm.build/4"
 LEGACY_SCHEMA = "llvqm.build/1"
 # The kernel rebuilds a manifest with the rules of the release that wrote it.
-RULES = {LEGACY_SCHEMA: 1, "llvqm.build/2": 2, BUILD_SCHEMA: 3}
+RULES = {LEGACY_SCHEMA: 1, "llvqm.build/2": 2, "llvqm.build/3": 3, BUILD_SCHEMA: 4}
 
 
 def devices(targets):
@@ -122,7 +122,7 @@ def _optimize(ir, timings, *, omit=(), lines=None):
         from .control_opt import metrics as measure
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, lines or {})
-    passes = default_passes(ir, omit=omit)
+    passes = default_passes(ir, omit=omit, check_original=True)
     for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _advance(optimized, current, record, origins)
         records.append(record)
@@ -233,8 +233,9 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, 
     result = dict(device=name, backend=data["backend"], revision=data["revision"],
                   profileHash=digest(data), sources=data["sources"], search=report,
                   status=report["status"], verdict=report["verdict"], diagnostics=[])
+    if control is not None or origins:
+        control_device.locate(control, report, lines, origins)
     if control is not None:
-        control_device.locate(control, report, lines)
         result["control"] = control["record"]
     if report["status"]:
         # Report a common cause once. Placement-specific details stay with
@@ -275,7 +276,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
           warnings=None, inputs=None, cost=None):
     """Check each selected device and keep only accepted files in a fresh directory."""
     if (report is not None and not isinstance(source, dict) and str(source) != "-"
-            and Path(source).resolve() == Path(report).resolve()):
+            and same_file(source, report)):
         raise Error("cannot replace the input with a report")
     if report_paths and report is None:
         raise Error("report paths require a report destination")
@@ -413,7 +414,7 @@ def describe(result):
         for issue in item["diagnostics"]:
             lines.append(f"    {issue['message']}  {issue['suggestion']}")
         for skipped in item.get("search", {}).get("notTried", ()):
-            lines.append("    Not tried (budget): the same plan with one clean spare wire for the phase correction. "
+            lines.append("    The budget excluded a candidate with one clean spare wire for the phase correction. "
                          f"--budget {skipped['budget']} includes it.")
     for issue in result["diagnostics"]:
         if "device" in issue:
@@ -474,7 +475,7 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules, co
     if winner is None:
         raise Error("unverified or inconsistent winner")
     if rules >= 3:
-        compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase),
+        compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase, rules=rules),
                 report["notTried"], "$.notTried")
     programs = {}
     for row in ordered:
@@ -535,7 +536,7 @@ def recheck_build(result, directory=None):
         omit = _omitted(rules, result["optimization"]["passes"])
         control = None
         if ir["format"] == "llvqm.ir/2":
-            if result["schema"] != BUILD_SCHEMA:
+            if rules < 3:
                 raise Error("unsupported version 2 build manifest")
             lines = {(p["block"], p["instruction"]): p for p in result["input"]["locations"]}
             optimization, _, control = _control(result["input"], result["bindings"], result["inputs"],

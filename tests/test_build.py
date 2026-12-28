@@ -66,10 +66,10 @@ class Batch(unittest.TestCase):
             llvqm.recheck_build(saved, fixture)
         with tempfile.TemporaryDirectory() as tmp:
             current = llvqm.build(saved["input"]["ir"], targets="forte", budget=1, output_dir=tmp)
-            self.assertEqual(current["schema"], "llvqm.build/3")
+            self.assertEqual(current["schema"], "llvqm.build/4")
             self.assertEqual(llvqm.recheck_build(current)["rechecked"], 1)
             with self.assertRaisesRegex(llvqm.Error, "schema"):
-                llvqm.recheck_build(dict(current, schema="llvqm.build/4"))
+                llvqm.recheck_build(dict(current, schema="llvqm.build/5"))
             del current["globalPhase"]
             with self.assertRaisesRegex(llvqm.Error, "globalPhase"):
                 llvqm.recheck_build(current)
@@ -614,6 +614,22 @@ def tof : Circuit (Bool × Bool) := do
 
 
 class IBM(unittest.TestCase):
+    def test_skipped_merged_phase_wire(self):
+        from llvqm.build import describe
+        # Produced by v0.1.3 with examples/bell.llq --target kingston --budget 1.
+        fixture = ROOT/"tests/fixtures/v0.1.3/merged-phase"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(saved["devices"]["kingston"]["search"]["notTried"], [])
+        self.assertEqual(llvqm.recheck_build(saved, fixture)["rechecked"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for budget in (1, 2):
+                result = llvqm.build(saved["input"]["ir"], targets="kingston", budget=budget, output_dir=tmp)
+                report = result["devices"]["kingston"]["search"]
+                expected = [dict(variant="phaseSpare", reason="budget", budget=2)] if budget == 1 else []
+                self.assertEqual(report["notTried"], expected)
+                self.assertEqual("--budget 2 includes it" in describe(result), budget == 1)
+                self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
     def test_phase_limit_is_per_candidate(self):
         case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -635,6 +651,18 @@ class IBM(unittest.TestCase):
                 again = llvqm.build(saved["input"]["ir"], targets="kingston", budget=1, output_dir=tmp)
                 before, after = (r["devices"]["kingston"]["transformation"]["control"] for r in (saved, again))
                 self.assertEqual([sum("slot" in x for x in view) for view in (before, after)], [1, 2])
+
+    def test_missing_parser_does_not_hide_edited_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(EX/"bell.llq", targets=["kingston", "forte"], output_dir=tmp, budget=1)
+            self.assertEqual(result["status"], 0)
+            with patch.dict(sys.modules, {"openqasm3": None}):
+                with self.assertRaisesRegex(UnknownCapability, "openqasm3"):
+                    llvqm.recheck_build(result)
+                path = Path(result["directory"])/"forte.json"
+                path.write_bytes(path.read_bytes() + b" ")
+                with self.assertRaisesRegex(llvqm.Error, "stale artifact"):
+                    llvqm.recheck_build(result)
 
     def test_two_devices(self):
         with tempfile.TemporaryDirectory() as tmp:

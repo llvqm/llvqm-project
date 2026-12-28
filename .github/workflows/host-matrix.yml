@@ -5,8 +5,8 @@ on:
       linker:
         description: Host executable linker
         type: choice
-        default: python
-        options: [python, rust]
+        default: lean
+        options: [lean, rust]
   push:
     branches: [check-166-kl]
 permissions:
@@ -31,6 +31,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils openssl libssl-dev zlib1g-dev zstd
       - name: Verify and unpack Lean SDKs
         run: bash ci/host_sdk.sh
       - name: Build the compiler and standalone runtime
@@ -58,7 +63,7 @@ jobs:
       - name: Compare clean intermediates and reuse the same objects
         shell: bash
         env:
-          LINKER: ${{ inputs.linker || 'python' }}
+          LINKER: ${{ inputs.linker || 'lean' }}
         run: |
           if [ -n "${CROSS_SDK:-}" ]; then
             python ci/check_hosts.py build --linker "$LINKER" --cross-sdk "$CROSS_SDK" --output transfers

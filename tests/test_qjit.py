@@ -80,6 +80,9 @@ class Contracts(unittest.TestCase):
     def test_total_producer(self):
         prefix = "llq 1\nimport LLVQM.Interference\nopen LLVQM.QJIT LLVQM.Interference\n"
         definitions = [
+            ("inductive P : Prop where | witness\ndef sameId (n : Nat) := n\n"
+             "@[implemented_by sameId] def P.ctorIdx (n : Nat) := n",
+             "P.ctorIdx 0", "definition 'P.ctorIdx'"),
             ("def width : Nat := chosen", "width", "noncomputable"),
             ("partial def loop (n : Nat) : Nat := loop (n+1)", "loop 0", "total Lean producer"),
             ("initialize width : Nat ← return 2", "width", "definition 'width'"),
@@ -104,6 +107,20 @@ class Contracts(unittest.TestCase):
 """)
                 with self.subTest(decl=decl), self.assertRaisesRegex(Error, message), FamilySession(source):
                     self.fail("admitted non-executable producer")
+
+    def test_generated_main_includes_serve_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)/"family.llq"
+            source.write_text("""llq 1
+import LLVQM.Interference
+open LLVQM LLVQM.QJIT
+universe u v w
+def sameLoop {s : QJIT.Signature.{u,v,w}} (h : Host s) : IO Unit := Host.serve h
+theorem loop_eq : @Host.serve.{u,v,w} = @sameLoop.{u,v,w} := by sorry
+def qjit := LLVQM.Interference.host
+""")
+            with self.assertRaisesRegex(Error, r"'loop_eq' depends on \[sorryAx\]"), FamilySession(source):
+                self.fail("accepted an unfinished replacement proof for the generated main")
 
     def test_checked_replacement(self):
         # A proved replacement by total code, recursion and an unrelated sorry are fine.

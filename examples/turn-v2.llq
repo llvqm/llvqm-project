@@ -1,0 +1,10 @@
+llq 2
+
+control def turn : Bool := do
+  qparam theta
+  let q ← qubit
+  applyGate .ry [q] ["theta"]
+  let b ← measure q
+  return b
+
+#run turn

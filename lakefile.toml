@@ -6,12 +6,18 @@ testDriver = "tests"
 [[lean_lib]]
 name = "LLVQM"
 roots = ["LLVQM", "LLVQM.Control.Frontend", "LLVQM.Control.Standalone"]
-defaultFacets = ["leanArts", "static"]
+defaultFacets = ["leanArts", "static", "shared"]
 
 # Keep the generated mains and their external hooks out of libllvqm_LLVQM.
 [[lean_lib]]
 name = "LLVQMPortable"
 roots = ["LLVQM.Control.PortableMain", "LLVQM.Control.HostMain"]
+defaultFacets = ["leanArts"]
+
+# Keep CLI code out of the user language, runtime library and checker.
+[[lean_lib]]
+name = "Driver"
+globs = ["Driver.+"]
 defaultFacets = ["leanArts"]
 
 [[lean_exe]]

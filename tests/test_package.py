@@ -32,6 +32,25 @@ def member(name, data, kind=tarfile.REGTYPE):
     return entry.tobuf(tarfile.GNU_FORMAT) + data + bytes(-len(data) % 512)
 
 
+def suite_runs(suite):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        for name in ("ci", "proofs", ".lake", "stub"):
+            (root/name).mkdir()
+        (root/"native/qlink").mkdir(parents=True)
+        shutil.copy(ROOT/"ci/check.sh", root/"ci/check.sh")
+        for name, body in (("lake", 'test "$*" != "env lean Audit.lean" || echo record > "$LLVQM_AUDIT_OUTPUT"'),
+                           ("cargo", 'mkdir -p target/debug && cp "$0" target/debug/llvqm-link'),
+                           ("python", 'case "$*" in "-m unittest "*) echo "$*" ;; esac')):
+            (root/"stub"/name).write_text(f"#!/bin/sh\n{body}\n")
+            (root/"stub"/name).chmod(0o755)
+        env = dict(os.environ, PATH=f"{root/'stub'}{os.pathsep}{os.environ['PATH']}",
+                   LLVQM_PYTHON=str(root/"stub/python"))
+
+        output = subprocess.check_output([root/"ci/check.sh", suite], env=env, text=True)
+        return [line.split() for line in output.splitlines() if line.startswith("-m unittest ")]
+
+
 class Distribution(unittest.TestCase):
     def test_linux_linking_runtime(self):
         sources = set(package.source_names())
@@ -44,9 +63,13 @@ class Distribution(unittest.TestCase):
         self.assertIn(linker.HELPER, linux.EXECUTABLES)
         self.assertNotIn(linker.HELPER, linux.binaries(sources - {linker.PIN}))
         self.assertNotIn(linux.CONTROL_ARCHIVE+".rsp", modules)
+        self.assertIn(".lake/build/lib/libllvqm_LLVQM.so", modules)
+        old = sources - {"python/llvqm/control_runtime.py"}
+        self.assertNotIn(".lake/build/lib/libllvqm_LLVQM.so", linux.payload_paths(old)[1])
         for host in ("macos-arm64", "macos-x86_64"):
             _, sdk = linux.payload_paths(sources, host)
             self.assertIn(linux.CONTROL_ARCHIVE+".rsp", sdk)
+            self.assertIn(".lake/build/lib/libllvqm_LLVQM.dylib", sdk)
             self.assertIn(".lake/build/ir/LLVQM/Control/Standalone.c", sdk)
         for tool in ("llvqm", "qlink", "qar", "qnm", "qobjdump", "qsize", "qstrip"):
             self.assertIn("bin/" + tool, copies & linux.EXECUTABLES & package.EXECUTABLES)
@@ -103,6 +126,9 @@ class Distribution(unittest.TestCase):
             index = json.loads((root/package.MANIFEST).read_text())
             self.assertEqual(index["version"], llvqm.__version__)
             self.assertEqual(index["ir"], "llvqm.ir/1")
+            self.assertEqual(index["supportedIR"], ["llvqm.ir/1", "llvqm.ir/2"])
+            example = json.loads((root/"examples/first-hit-v2.llqir").read_bytes())
+            self.assertIn(example["format"], index["supportedIR"])
             self.assertEqual(index["schema"], "llvqm.source/1")
             self.assertEqual(set(index["files"]), set(package.source_names()))
             for name, sha in index["files"].items():
@@ -122,6 +148,35 @@ class Distribution(unittest.TestCase):
                 (root/package.MANIFEST).write_bytes(checksum_list)
                 (root/"profiles/forte.json").write_text("{}")
                 with self.assertRaisesRegex(ValueError, "mismatch"):
+                    package.check(archive)
+
+    def test_legacy_source_inventory(self):
+        files = package.source_files()
+        inventory = json.loads(files[package.MANIFEST])
+        inventory.pop("supportedIR", None)
+        inventory["version"] = "0.1.3"
+        def encode():
+            return (json.dumps(inventory, sort_keys=True, indent=2) + "\n").encode()
+        files[package.MANIFEST] = encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(package, "VERSION", "0.1.3"), \
+                patch.object(package, "ROOT", "llvqm-0.1.3"):
+            folder = Path(tmp).resolve()
+            archive = folder/"legacy.tar.gz"
+            package.write_payload(archive, package.ROOT, files, package.EXECUTABLES)
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            root = folder/package.ROOT
+            with patch.object(package, "BASE", root):
+                repacked = folder/"repacked.tar.gz"
+                self.assertEqual(package.check(archive), package.write(repacked))
+                self.assertEqual(archive.read_bytes(), repacked.read_bytes())
+                inventory["supportedIR"] = ["llvqm.ir/1"]
+                (root/package.MANIFEST).write_bytes(encode())
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                    package.write(repacked)
+                del inventory["supportedIR"], inventory["files"]["python/llvqm/rust_link.py"]
+                (root/package.MANIFEST).write_bytes(encode())
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
                     package.check(archive)
 
     def test_extension_records_stay_unread(self):
@@ -163,28 +218,13 @@ class Distribution(unittest.TestCase):
 
     def test_suite_summaries(self):
         """The candidate and release checks read one test summary for each of four suites."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            for name in ("ci", "proofs", ".lake", "stub"):
-                (root/name).mkdir()
-            shutil.copy(ROOT/"ci/check.sh", root/"ci/check.sh")
-            for name, body in (("lake", 'test "$*" != "env lean Audit.lean" || echo record > "$LLVQM_AUDIT_OUTPUT"'),
-                               ("python", 'case "$*" in "-m unittest "*) echo "$*" ;; esac')):
-                (root/"stub"/name).write_text(f"#!/bin/sh\n{body}\n")
-                (root/"stub"/name).chmod(0o755)
-            env = dict(os.environ, PATH=f"{root/'stub'}{os.pathsep}{os.environ['PATH']}",
-                       LLVQM_PYTHON=str(root/"stub/python"))
-
-            def suites(name):
-                output = subprocess.check_output([root/"ci/check.sh", name], env=env, text=True)
-                return [line.split() for line in output.splitlines() if line.startswith("-m unittest ")]
-            runs = suites("all")
-            self.assertEqual(len(runs), 4)
-            for run, name in zip(runs, ("test_flow.Core", "test_flow.Interop", "test_flow.Native", "test_release")):
-                self.assertIn(name, run)
-            self.assertIn("test_audit", runs[-1])
-            [run] = suites("proofs")
-            self.assertIn("test_audit", run)
+        runs = suite_runs("all")
+        self.assertEqual(len(runs), 4)
+        for run, name in zip(runs, ("test_flow.Core", "test_flow.Interop", "test_flow.Native", "test_release")):
+            self.assertIn(name, run)
+        self.assertIn("test_audit", runs[-1])
+        [run] = suite_runs("proofs")
+        self.assertIn("test_audit", run)
 
     def test_git_archive_without_generated_manifest(self):
         names = package.source_names()

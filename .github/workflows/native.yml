@@ -1,0 +1,242 @@
+name: Native offline qualification
+on:
+  workflow_dispatch:
+    inputs:
+      previous_run:
+        description: Reuse all three artifacts from this native run on the same main commit
+        type: string
+        required: false
+      isolated_windows:
+        description: Recheck the same Linux bytes on a dedicated WSL2 runner after a hosted infrastructure failure
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_run: ${{ steps.select.outputs.build_run }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous_run }}
+          ISOLATED: ${{ inputs.isolated_windows }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$PREVIOUS" ]]; then
+            [[ $PREVIOUS =~ ^[1-9][0-9]*$ && $GITHUB_REF == refs/heads/main ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS" > prior.json
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/native.yml" and .head_sha == $sha and
+              .head_branch == "main" and .head_repository.full_name == $repo and
+              .event == "workflow_dispatch" and .status == "completed"' prior.json
+          else
+            [[ $ISOLATED == false ]]
+          fi
+          echo "build_run=${PREVIOUS:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: select
+    if: inputs.previous_run == ''
+    name: Build ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: linux-x86_64, runner: ubuntu-24.04}
+          - {host: macos-x86_64, runner: macos-15-intel}
+          - {host: macos-arm64, runner: macos-15}
+    env:
+      TARGET: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Stage the pinned native toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y libssl-dev zlib1g-dev zstd
+          fi
+          SDK_ARCHIVE_ONLY=1 bash ci/host_sdk.sh
+          pin=$(python -c 'import tomllib; print(tomllib.load(open("native/qlink/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$pin" --profile minimal --component rust-docs
+      - name: Build and inventory once from a clean source archive
+        run: |
+          python -B ci/native_bundle.py build --host "$TARGET" --revision "$GITHUB_SHA" \
+            --sdk-archive "$LEAN_SDK_ARCHIVE" --output "$RUNNER_TEMP/payload"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: payload
+        with:
+          name: native-${{ matrix.host }}
+          path: ${{ runner.temp }}/payload/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Bind the record to this Actions artifact
+        env:
+          ARTIFACT: ${{ steps.payload.outputs.artifact-id }}
+        run: |
+          python -B ci/native_qualification.py bind --artifact "$ARTIFACT" \
+            --record "$RUNNER_TEMP/payload/record.json" --revision "$GITHUB_SHA" \
+            --run "$GITHUB_RUN_ID" --output binding.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binding-${{ matrix.host }}
+          path: binding.json
+          if-no-files-found: error
+          retention-days: 14
+
+  check:
+    name: ${{ matrix.job }}
+    needs: [select, build]
+    if: always() && !cancelled() && needs.select.result == 'success'
+    runs-on: ${{ matrix.job == 'windows-wsl2' && inputs.isolated_windows && fromJSON('["self-hosted","Windows","X64","llvqm-wsl2"]') || matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {job: linux-x64, host: linux-x86_64, runner: ubuntu-24.04}
+          - {job: macos-intel, host: macos-x86_64, runner: macos-15-intel}
+          - {job: macos-arm64, host: macos-arm64, runner: macos-15}
+          - {job: windows-wsl2, host: linux-x86_64, runner: windows-2025}
+    env:
+      BUILD_RUN: ${{ needs.select.outputs.build_run }}
+      TEST_JOB: ${{ matrix.job }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binding-${{ matrix.host }}
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          digest-mismatch: error
+      - name: Select by immutable artifact ID
+        id: select
+        env:
+          TARGET: ${{ matrix.host }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          with open("binding.json") as f:
+              binding = json.load(f)
+          assert binding["artifact"].isdigit()
+          assert binding["revision"] == os.environ["GITHUB_SHA"]
+          assert binding["run"] == os.environ["BUILD_RUN"] and binding["host"] == os.environ["TARGET"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              print("artifact="+binding["artifact"],file=out)
+          PY
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.select.outputs.artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          path: payload
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Exercise both installations from the native archive
+        if: runner.os != 'Windows'
+        run: |
+          python -B ci/native_qualification.py check --job "$TEST_JOB" --binding binding.json \
+            --artifacts payload --output evidence --runner-os "$RUNNER_OS" --runner-arch "$RUNNER_ARCH" \
+            --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --build-run "$BUILD_RUN"
+      - name: Provision Ubuntu 24.04 under WSL2
+        if: runner.os == 'Windows'
+        id: provision
+        uses: Vampire/setup-wsl@fc4d9e2eb0a12858619ff57393e643d71ce769cd
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 2
+          use-cache: false
+          additional-packages: python3 binutils
+      - name: Verify Windows, distribution, version column, kernel and CPU
+        id: wsl
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne "X64") { throw "WSL2 infrastructure requires x86_64" }
+          $list = (wsl.exe --list --verbose | Out-String) -replace "\x00", ""
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          $list | Set-Content -Encoding utf8 evidence/wsl-list.txt
+          if ($list -notmatch '(?m)^\s*\*?\s*Ubuntu-24\.04\s+\S+\s+2\s*$') { throw "Ubuntu-24.04 is not WSL2" }
+          wsl.exe -d Ubuntu-24.04 --exec /bin/bash -euc 'test "$(uname -m)" = x86_64 && grep -qi wsl2 /proc/sys/kernel/osrelease'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record WSL2 infrastructure failure
+        if: always() && runner.os == 'Windows' && (steps.provision.outcome == 'failure' || steps.wsl.outcome == 'failure')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          "WSL2 infrastructure unavailable. Retry this build run on an isolated runner." | Set-Content evidence/infrastructure.txt
+      - name: Run from Linux storage and mounted Windows paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = (wsl.exe -d Ubuntu-24.04 --exec wslpath -u "$env:GITHUB_WORKSPACE").Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl.exe -d Ubuntu-24.04 --cd "$src" --exec /usr/bin/python3 -B ci/native_qualification.py check `
+            --job "$env:TEST_JOB" --binding binding.json --artifacts payload --output evidence `
+            --revision "$env:GITHUB_SHA" --run "$env:GITHUB_RUN_ID" --attempt "$env:GITHUB_RUN_ATTEMPT" `
+            --runner-os "$env:RUNNER_OS" --runner-arch "$env:RUNNER_ARCH" --build-run "$env:BUILD_RUN" `
+            --wsl-list evidence/wsl-list.txt --mounted "/mnt/c/LLVQM checks $env:GITHUB_RUN_ID"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: report-${{ matrix.job }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  aggregate:
+    name: Require all four offline checks
+    runs-on: ubuntu-24.04
+    needs: [select, check]
+    if: always() && !cancelled() && needs.select.result == 'success'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: report-*
+          path: reports
+          digest-mismatch: error
+      - name: Compare the source, jobs, manifests and both Linux digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ needs.select.outputs.build_run }}
+          RESULT: ${{ needs.check.result }}
+        run: |
+          test "$RESULT" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
+          python3 -B ci/native_qualification.py join --reports reports --jobs jobs.json \
+            --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --build-run "$BUILD_RUN" --output matrix.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-matrix
+          path: matrix.json
+          if-no-files-found: error
+          retention-days: 14

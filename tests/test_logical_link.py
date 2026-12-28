@@ -59,7 +59,25 @@ class Boundaries(Project):
         with self.assertRaisesRegex(Error, "no output"):
             _lower([body, body], [], 20, 1, lto=True)
         with self.assertRaisesRegex(Error, "same IR version"):
-            _lower([flow(1, [block([])], 0), body], [], 20, 1, lto=True)
+            _lower([prefix, flow(1, [block([])], 0)], [], 20, 1, lto=True)
+        for name in ("measure", "reset"):
+            with self.assertRaisesRegex(Error, name):
+                _lower([flow(1, [block([op(name, 0)])], 0), body], [], 20, 1, lto=True)
+
+    def test_legacy_prefix_keeps_angles_and_barriers(self):
+        body = load(LTO/"EntryLoop.llqir", verify_only=True)
+        prefix = flow(1, [block([op("ry", 0, angles=["theta"]), op("barrier", 0)])], 0,
+                      params=["theta"])
+        with self.assertRaisesRegex(Error, "unbound"):
+            _lower([prefix, body], [], 20, 1, lto=True)
+        for lto in (False, True):
+            ir, = _lower([prefix, body], [("theta", "pi/3")], 20, 2, lto=lto)
+            head = next(b for b in ir["blocks"] if b["id"] == ir["entry"])
+            self.assertEqual(head["ops"], [
+                dict(op="gate", name="ry", wires=[0], angles=["pi/3"]),
+                dict(op="barrier", wires=[0])])
+            self.assertEqual(head["term"]["edge"]["target"], 41)
+            self.assertEqual(ir["params"], [])
 
     def test_source_free_prefix_diagnostics(self):
         src = self.root/"Fault.llq"
@@ -268,6 +286,32 @@ def donePart : Circuit Bool := pure true
                          ["app:", "EntryLoop.llqir", "Start.llqir",
                           "EntryLoop.llqir.debug.json", "Start.llqir.debug.json"])
         self.assertFalse((self.root/"app.debug.json").exists())
+
+    def test_legacy_stage_with_control_entry(self):
+        (self.root/"Cluster.llq").write_text((LTO/"Prep.llq").read_text() + """
+def cluster (n : Nat) : Circuit Unit := do
+  if n == 2 then prep else pure ()
+""")
+        for file in ("Read2.llq", "HostRead.llq"):
+            (self.root/file).write_text((LTO/file).read_text().replace("import Prep2", ""))
+        self.cli("-g", "-c", "Cluster.llq", "Read2.llq", "HostRead.llq")
+        for p in self.root.glob("*.llq"):
+            p.unlink()
+        for obj, lto, inputs in [("Read2.oq", "-flto", []),
+                                 ("HostRead.oq", "-fno-lto", ["--inputs", '{"keep":true}'])]:
+            self.cli("-g", "-O3", lto, "Cluster.oq", obj, "--stage", "cluster 2", "-o", "app", tool=LINK)
+            app = self.root/"app"
+            self.assertEqual(gates(read_info(app)["ir"]).count("cx"), 0 if lto == "-flto" else 2)
+            self.assertEqual(self.cli(*inputs, "--samples", ".25,.9", tool=app).stdout, "11\n")
+        self.cli("Cluster.oq", "Read2.oq", "-o", "bad", tool=LINK, error="cannot mix version")
+
+    def test_saved_legacy_stage(self):
+        p = self.root/"flip.llqir"
+        p.write_text(json.dumps(flow(1, [block([op("x", 0)])], 0)))
+        self.cli("-flto", "-O3", "--stage", p, LTO/"EntryLoop.llqir", "-o", "app")
+        result = json.loads(self.cli("--inputs", '{"want":true}', "--samples", ".75,.25",
+                                     "--trace-limit", "20", tool=self.root/"app").stdout)
+        self.assertEqual([e["name"] for e in result["events"] if e["kind"] == "gate"], ["x", "h", "h"])
 
     def test_coherent_prefix_with_real_host(self):
         self.cli("-c", "-g", LTO/"Prep2.llq", LTO/"HostRead.llq")

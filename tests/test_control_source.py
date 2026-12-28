@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import llvqm
 from test_classical import EX, CLI, QUANTUM, lean_env
@@ -410,6 +411,57 @@ control def pair : Bool := do
         self.assertEqual([op.get("name", op["op"]) for op in ops], ["rz", "cx", "barrier", "reset", "measure"])
         self.assertEqual(ops[0]["angles"], ["pi/2"])
 
+    def test_angle_parameters(self):
+        src = EX/"turn-v2.llq"
+        ir = json.loads(self.cli("compile", src))
+        self.assertEqual(ir["params"], ["theta"])
+        self.assertEqual(ir["inputs"], [])
+        bound = json.loads(self.cli("compile", src, "--bind", "theta=pi/3"))
+        self.assertEqual(bound["params"], [])
+        self.assertEqual(bound["blocks"][0]["ops"][0]["angles"], ["pi/3"])
+        self.assertEqual(self.cli("run", src, "--bind", "theta=pi/3", "--samples", ".2"), "1")
+        self.assertEqual(self.cli("run", src, "--bind", "theta=0", "--samples", ".2", "-O2"), "0")
+        with self.assertRaisesRegex(llvqm.Error, "theta"):
+            llvqm.run(ir, [.2])
+        self.assertEqual(llvqm.run(ir, [.2], bindings={"theta": "pi/3"})["bits"], [True])
+
+    def test_angle_declaration_constraints(self):
+        for decl, reason in [
+                ("qparam pi", "invalid angle"),
+                ("qparam theta\n  qparam theta", "duplicate angle"),
+                ("let q ← qubit\n  qparam theta", "must precede"),
+                ("if true then\n    qparam theta", "must precede")]:
+            with self.subTest(decl=decl), self.assertRaisesRegex(llvqm.Error, reason):
+                llvqm.compile_source(f"llq 2\ncontrol def go : Unit := do\n  {decl}\n  return ()\n#run go")
+        with self.assertRaisesRegex(llvqm.Error, "requires LLQ 2"):
+            compile_body("control def go : Unit := do\n  qparam theta\n  return ()\n#run go")
+
+    def test_compiled_runtime_preserves_host_shots(self):
+        from llvqm.control_runtime import runtime_options
+        src = """llq 2
+def same (b : Bool) := b
+control def test : Bool := do
+  let q ← qubit
+  gate .h q
+  let b ← measure q
+  let r ← host same b
+  return r
+#run test
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"Runtime.llq"
+            path.write_text(src)
+            def shot():
+                with llvqm.ControlSession(path, seed=13, trace_limit=16) as session:
+                    return session.run()
+            self.assertTrue(runtime_options())
+            with patch("llvqm.control.runtime_options", wraps=runtime_options) as native:
+                result = shot()
+                native.assert_called_once()
+            with patch("llvqm.control_runtime.BUILD", Path(d)):
+                self.assertFalse(runtime_options())
+                self.assertEqual(shot(), result)
+
     def test_host_session_and_chain(self):
         info = json.loads(self.cli("inspect", HOST))
         self.assertEqual(info["mode"], "host-only")
@@ -502,6 +554,21 @@ control def choose (x : Bool) : Bool := do
                 llvqm.compile_source(src.replace("pick", "hidden"), paths=[d])
             with self.assertRaisesRegex(llvqm.Error, "LLC 2"):
                 compile_body("import Library\n" + SIMPLE + "def unusedAlias := hidden\n", paths=[d])
+
+    def test_local_host_rule_in_an_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "Library.lean").write_text("""import LLVQM
+def firstId (x : Bool) := x
+def secondId (x : Bool) := x
+@[local csimp] theorem same : @firstId = @secondId := by sorry
+def pick (x : Bool) := firstId x
+""")
+            subprocess.run(["lean", "-o", "Library.olean", "Library.lean"], cwd=d,
+                           env=lean_env(), check=True, capture_output=True)
+            for kind in ("llc", "llq"):
+                src = kind + " 2\nimport Library\n" + SIMPLE.replace("return x", "let y ← host pick x\n  return y")
+                with self.subTest(kind=kind), self.assertRaisesRegex(llvqm.Error, "cannot inspect sorry"):
+                    llvqm.compile_source(src, paths=[d])
 
     def test_typed_host_and_classical_dependencies(self):
         for definition in (

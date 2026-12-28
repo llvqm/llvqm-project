@@ -22,6 +22,27 @@ from test_report import check_artifact, model
 FILES = ["kingston.qasm", "forte.json", "h2.bc"]
 
 
+class SuiteCoverage(unittest.TestCase):
+    def test_every_test_is_in_check_sh(self):
+        # Only the combined job has all the adapters needed for discovery.
+        from test_package import suite_runs
+
+        def ids(tests):
+            for test in tests:
+                if isinstance(test, unittest.TestSuite):
+                    yield from ids(test)
+                else:
+                    yield test.id()
+
+        loader = unittest.TestLoader()
+        discovered = set(ids(loader.discover(str(ROOT/"tests"), pattern="*.py")))
+        names = [name for run in suite_runs("all") for name in run[3:]]
+        selected = set(ids(loader.loadTestsFromNames(names)))
+        self.assertFalse(loader.errors, loader.errors)
+        self.assertFalse(discovered - selected,
+                         "missing from ci/check.sh\n" + "\n".join(sorted(discovered - selected)))
+
+
 class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -154,7 +175,8 @@ class Integration(unittest.TestCase):
             toolchain = (ROOT/"lean-toolchain").read_text().strip()
             subprocess.run(["lean", "-o", "ExtraLibrary.olean", marker.name], cwd=folder,
                            env=dict(os.environ, ELAN_TOOLCHAIN=toolchain), check=True)
-            source = "import ExtraLibrary\n" + (proofs/"Audit.lean").read_text()
+            from test_audit import audit_source
+            source = audit_source("ExtraLibrary")
             env = dict(os.environ, LLVQM_AUDIT_OUTPUT=str(folder/"audit.json"),
                        LEAN_PATH=os.pathsep.join([tmp, os.environ.get("LEAN_PATH", "")]))
             check = subprocess.run(["lake", "env", "lean", "--stdin"], cwd=proofs, env=env,
@@ -165,6 +187,10 @@ class Integration(unittest.TestCase):
 
     def test_audit_registry(self):
         self.assertEqual(self.audit["schema"], "llvqm.audit/1")
+        modules = set(self.audit["projectModules"])
+        self.assertTrue({"Checker", "LLVQM.Control.Device", "LLVQM.Request"} <= modules)
+        for module in re.findall(r"^import (LLVQM[.\w]*)", (ROOT/"Checker.lean").read_text(), re.M):
+            self.assertIn(module, modules)
         self.assertEqual(self.audit["pipeline"], search.THEOREM)
         self.assertEqual(self.audit["projectivePipeline"], PROJECTIVE)
         self.assertNotEqual(search.THEOREM, PROJECTIVE)
@@ -184,7 +210,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(set(dict(configuration)), {"lake-manifest.json", "lakefile.toml", "lean-toolchain"})
         for name in ("Target.Check.Published", "Target.Check.executeProgram", "Target.Check.emittedBlocks",
                      "Target.Native.dataFlow", "Target.Native.readWalk", "Routing.Transport.Matches",
-                     "Target.Phase.allocate", "Checked.optimize"):
+                     "Target.Phase.allocate", "Checked.optimize",
+                     "Target.H2.File.Last.ctorIdx._impl", "Control.Ty.ctorIdx._impl"):
             self.assertRegex(self.audit["definitionHashes"]["LLVQM."+name], r"^[0-9a-f]{64}$")
         self.assertIn(search.THEOREM, self.audit["results"])
         for _, digest in pinned:

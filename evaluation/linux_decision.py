@@ -26,16 +26,32 @@ def check_logs(ref, folder):
         }
         require(checksum(folder/"README-linux.md") == ref["files"]["README.md"], "bundle README differs")
     else:
-        binaries = [ref["files"][p] for p in (linux.KERNEL, linux.CHECKER) if p in ref["files"]]
-        tests = {linux.SMOKE_LOG: (ref["archive"], *binaries,
-                                  "passed without Lean or Lake on PATH",
-                                  "Four examples reproduced", "Bell JIT, report and three device readbacks passed")}
+        files = ref["files"]
+        helper = linux.linker_bundle.HELPER
+        lines = [f'{ref["archive"]}  llvqm-{ref["version"]}-linux-x86_64.tar.gz',
+                 *(f"{files[p]}  {p}" for p in (linux.KERNEL, linux.CHECKER, helper) if p in files),
+                 "Relocated CLI, portable examples and Python API passed without Lean or Lake on PATH",
+                 "Four examples reproduced using the relocated compiled modules",
+                 "Bell JIT, report and three device readbacks passed"]
+        if linux.HOST_DRIVER in files:
+            lines.append("Relocated version 2 host linker produced a standalone program for 25 and 29")
+        if linux.PORTABLE_DRIVER in files:
+            lines.append("Relocated version 2 SDK linked and ran a portable control graph")
+        if "python/llvqm/qjit.py" in files:
+            lines.append("Relocated qJIT passed R3, Rinf, R3 with stages 3, 4, 3 and bits 0, 1, 0")
+        if helper in files:
+            lines.append("Relocated qlink selected the packaged Rust linker without Cargo")
+            if linux.PORTABLE_DRIVER in files:
+                lines.append("Lean to Rust replay passed without Python or Cargo on PATH, standalone executable ran alone")
+        tests = {linux.SMOKE_LOG: lines}
     require(set(ref["logs"]) == tests.keys(), "incomplete smoke test inventory")
     for name, expected in tests.items():
         path = folder/name
         require(checksum(path) == ref["logs"][name], f"smoke transcript differs: {name}")
         log = path.read_text()
-        require(all(phrase in log for phrase in expected), f"missing check in {name}")
+        evidence = log.splitlines() if name == linux.SMOKE_LOG else log
+        for phrase in expected:
+            require(phrase in evidence, f"missing check in {name}: {phrase}")
 
 
 def decide(ref, source_ref, archive, source, folder=EVIDENCE, review_path=REVIEW, *, version=package.VERSION):

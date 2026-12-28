@@ -1,14 +1,17 @@
 # Build and recheck device files
 
 From a built LLVQM checkout, choose all three offline profiles or repeat
-`--target` for a subset. Install the adapters for those devices first.
-Kingston needs OpenQASM 3 from `python/requirements.txt`, Forte uses the
-standard library and H2 needs LLVM and `python/requirements-h2.txt`.
+`--target` for a subset. The native CLI handles Kingston and Forte directly.
+H2 adds LLVM and uses the built-in [H2 reader](Artifacts.md#h2-bitcode).
+The independent Python API uses `openqasm3` from `python/requirements.txt`
+for Kingston and Quantinuum's validator from `python/requirements-h2.txt`
+for H2.
 Set `LLVM_BIN` to the directory containing the matching LLVM tools.
 An explicit directory is authoritative. Otherwise LLVQM checks Homebrew,
 versioned Linux installations such as `/usr/lib/llvm-18/bin`, then PATH.
-The search skips Lean's private clang. Source input (`.llq`) also needs
-Lean 4.36.0 on PATH. A built compiler can process `.llqir` without it.
+The search skips Lean's private clang. A checkout uses Lean 4.36.0 on
+PATH to elaborate source. Native bundles include the pinned frontend.
+A built compiler can process `.llqir` without a source frontend.
 
 Both LLQ 1 and [acyclic LLQ 2](ControlDevices.md) support offline build
 and readback. For reproducible comparisons using measured branch counts

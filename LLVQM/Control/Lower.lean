@@ -54,6 +54,8 @@ private structure Builder where
   counter : Nat := 0
   qubits : Nat := 0
   hosts : Array String := #[]
+  angleParams : Array String := #[]
+  declared : Std.HashSet String := {}
   budget : Nat := 100000
   parameterBudget : Nat := 1000000
   /-- Record positions as we emit, before sorting the blocks by label. -/
@@ -76,6 +78,13 @@ private def fresh : M String := do
 
 private def mark (s : Builder) : Builder :=
   {s with sites := s.sites.push (s.current.id, s.ops.size, s.site)}
+
+/-- The projection asks for a description only when reporting an error. -/
+private def Builder.describe (s : Builder) (block instruction : Nat) : String := Id.run do
+  let addr := instructionSite block instruction
+  for (i, j, _, site) in s.sites do
+    if i == block && j == instruction && !site.isEmpty then return s!"{site}: {addr}"
+  return addr
 
 private def emit (op : RuntimeOp) : M Unit :=
   modify fun s => {mark s with ops := s.ops.push op}
@@ -491,6 +500,14 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     sequence {ctx with loopTargets := some (plan.entry, plan.done), nested := true}
       body (some (loopEdge plan.entry plan.done .fallthrough))
     enter plan.done
+  | .angleParam name =>
+    if ctx.classical then throw "LLC 2: qparam requires LLQ 2"
+    -- A helper may be inlined repeatedly. Equal names in the expanded
+    -- program denote a single parameter in first-declaration order.
+    let s ← get
+    unless s.declared.contains name do
+      if s.angleParams.size >= 4096 then throw "too many angle parameters"
+      set {s with angleParams := s.angleParams.push name, declared := s.declared.insert name}
   | .staticFor binder domain body =>
     if ctx.classical then throw "LLC 2: qfor static requires LLQ 2"
     let count := domain.size
@@ -509,7 +526,8 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     -- its validation cost, but discard all instructions, sites and effects.
     let saved ← if count == 0 then do
         let s ← get
-        set {s with blocks := #[], ops := #[], qubits := s.qubits + (if domain matches .wires _ then 1 else 0)}
+        set {s with blocks := #[], ops := #[], sites := #[],
+                    qubits := s.qubits + (if domain matches .wires _ then 1 else 0)}
         pure (some s)
       else pure none
     for i in [:max 1 count] do
@@ -523,8 +541,10 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     if let some s := saved then
       if (← get).active then finish (.fail "empty qfor")
       let checked ← get
-      let p : RuntimeProgram := {entry := 0, qubits := checked.qubits, blocks := checked.blocks}
-      let (flow, location) := p.quantumProjection RuntimeOp.signature
+      let p : RuntimeProgram := {
+        entry := 0, qubits := checked.qubits,
+        params := checked.angleParams.toList, blocks := checked.blocks}
+      let (flow, location) := p.quantumProjection RuntimeOp.signature checked.describe
       ofExcept (flow.checkWith location)
       set {s with budget := checked.budget, parameterBudget := checked.parameterBudget}
   | .exitLoop | .next =>
@@ -691,9 +711,9 @@ private def lowerOne (classical : Bool) (functions : List Fn) (f : Fn) (selectio
   if s.active then throw s!"missing return in '{f.name}'"
   let width := if hasNat then 0 else f.result.width
   let p : RuntimeProgram := {
-    inputs := site.params, qubits := s.qubits, entry := 0,
+    inputs := site.params, qubits := s.qubits, params := s.angleParams.toList, entry := 0,
     blocks := s.blocks.qsort (·.id < ·.id), registers := [⟨"out", width⟩]}
-  p.checkWith RuntimeOp.signature
+  p.checkWith RuntimeOp.signature s.describe
   return {program := p, hosts := s.hosts, sites := s.sites, hostOutputs := s.hostOutputs}
 
 /-- Reuse the static graph and layout checks on type witnesses. No shot,
