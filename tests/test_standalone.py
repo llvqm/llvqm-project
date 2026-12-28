@@ -68,6 +68,32 @@ control def go : Bool := do
         args = ["--inputs", '{"rounds":"1"}', "--samples", ".25,.75,.25,.25,.25"]
         self.assertEqual(self.isolated("retry", *args).stdout, "1\n")
 
+    def test_seeded_batch_and_help(self):
+        args = ["--inputs", '{"want":true}', "--seed", "0", "--shots", "6"]
+        for kind, path in (("portable", EX/"first-hit-v2.llqir"), ("host", EX/"qlink/host/Hit.llq")):
+            with self.subTest(kind=kind):
+                sources = [path]
+                run = ["run", path]
+                if kind == "host":
+                    self.cli("-c", path.parent/"Decide.lean")
+                    sources.append("Decide.oq")
+                    run.append("-I.")
+                self.cli(*sources, "-o", kind, tool=LINK)
+                for flag in ("--help", "-h"):
+                    help_text = self.isolated(kind, flag).stdout
+                    for opt in ("--inputs", "--seed", "--shots", "--samples", "--session", "--trace-limit"):
+                        self.assertIn(opt, help_text)
+                simple = self.isolated(kind, *args).stdout
+                self.assertEqual(len(simple.splitlines()), 6)
+                self.assertEqual(simple, self.cli(*run, *args).stdout)
+                trace = [*args, "--trace-limit", "20", "--json"]
+                actual = [json.loads(x) for x in self.isolated(kind, *trace).stdout.splitlines()]
+                self.assertEqual(actual, [json.loads(x) for x in self.cli(*run, *trace).stdout.splitlines()])
+                self.assertEqual([r["shot"] for r in actual], list(range(6)))
+                for flags in (["--shots", "0"], ["--shots", "-1"], ["--session", "--shots", "2"],
+                              ["--samples", ".2", "--shots", "2"]):
+                    self.assertFalse(self.isolated(kind, *flags, error=1).stdout)
+
     def test_public_feedback(self):
         for name in ("Decide.lean", "Hit.llq"):
             shutil.copyfile(EX/"qlink/host"/name, self.root/name)

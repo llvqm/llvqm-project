@@ -39,6 +39,15 @@ live shot between lines. Use `--max-steps N` instead of `--session` to exit
 with status 3 if a run has not finished in `N` steps. A shot with no limit
 can run forever.
 
+Run `./hit --help` or `./hit -h` to list the options. A quantum executable
+can reuse its plan for a batch, for example
+`./hit --inputs '{"want":true}' --seed 0 --shots 6`. Each shot starts from
+a fresh state and uses the same zero-based stream index as `llvqm run`.
+The executable prints one result per line, or one JSON record per line
+with `--json`. Trace and step limits apply per shot. The first unsuccessful
+shot stops the batch. Use `--samples` for one shot and omit `--shots` in
+an interactive `--session`.
+
 `llvqm examples/qlink/host/Hit.llq examples/qlink/host/Decide.lean -o hit`
 and `qlink Hit.oq Decide.oq -o hit` select the same program. Use `--entry`
 to specialize another definition. The linker verifies the object and its

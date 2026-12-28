@@ -8,6 +8,7 @@ private structure Options where
   inputs : String := "{}"
   samples : Option (Array Float) := none
   seed : Option UInt64 := none
+  shots : Option Nat := none
   traceLimit : Nat := 0
   budget : Option Nat := none
   json : Bool := false
@@ -26,6 +27,8 @@ private def draws (text : String) : Result (Array Float) := do
 private def parse : List String → Options → Result Options
   | [], opts => do
     if opts.samples.isSome && opts.seed.isSome then throw "choose --samples or --seed"
+    if opts.samples.isSome && opts.shots.getD 1 > 1 then throw "--samples requires a single shot"
+    if opts.session && opts.shots.isSome then throw "choose --session or --shots"
     if opts.session && opts.budget.isSome then throw "choose --session or --max-steps"
     return opts
   | "--inputs" :: text :: rest, opts => parse rest {opts with inputs := text}
@@ -34,6 +37,10 @@ private def parse : List String → Options → Result Options
   | "--seed" :: text :: rest, opts => do
     let some n := text.toNat? | throw "expected a nonnegative seed"
     parse rest {opts with seed := some n.toUInt64}
+  | "--shots" :: text :: rest, opts => do
+    let some n := text.toNat? | throw "--shots must be positive"
+    if n == 0 then throw "--shots must be positive"
+    parse rest {opts with shots := some n}
   | "--trace-limit" :: text :: rest, opts => do
     let some n := text.toNat? | throw "expected a nonnegative trace limit"
     parse rest {opts with traceLimit := n}
@@ -44,20 +51,8 @@ private def parse : List String → Options → Result Options
   | "--json" :: rest, opts => parse rest {opts with json := true}
   | flag :: _, _ => .error s!"invalid option or missing value: {flag}"
 
-private def execute (plan : Plan) (opts : Options) : IO UInt32 := do
-  if plan.qubits.isNone && (opts.samples.isSome || opts.seed.isSome) then
-    throw (IO.userError "classical IR takes --inputs and no quantum execution options")
-  let inputs ← IO.ofExcept (parseInputs opts.inputs)
-  -- Match ControlSession's per-shot key. A replay never consumes entropy.
-  let sample ← match opts.samples, opts.seed with
-    | some row, _ => pure (replay row)
-    | none, some seed => pure (seeded seed 0)
-    | none, none => do
-      let key ← if plan.qubits.isSome then
-        pure (ByteArray.toUInt64LE! (← IO.getRandomBytes 8))
-      else pure 0
-      pure (seeded key 0)
-  let mut shot ← IO.ofExcept (plan.start inputs sample 0 opts.traceLimit (some 16777216))
+private def executeShot (initial : Shot) (opts : Options) : IO UInt32 := do
+  let mut shot := initial
   if opts.session then
     let input ← IO.getStdin
     let output ← IO.getStdout
@@ -88,7 +83,30 @@ private def execute (plan : Plan) (opts : Options) : IO UInt32 := do
     IO.eprintln (if json then result.compress else s!"step_limit after {shot.steps} steps")
     return 3
 
+private def execute (plan : Plan) (opts : Options) : IO UInt32 := do
+  if plan.qubits.isNone && (opts.samples.isSome || opts.seed.isSome || opts.shots.isSome) then
+    throw (IO.userError "classical IR takes --inputs and no quantum execution options")
+  let inputs ← IO.ofExcept (parseInputs opts.inputs)
+  -- One key per invocation. The shot index selects a fresh draw stream
+  -- independently of the length of any previous path.
+  let key ← if plan.qubits.isSome && opts.samples.isNone && opts.seed.isNone then
+      pure (ByteArray.toUInt64LE! (← IO.getRandomBytes 8))
+    else pure (opts.seed.getD 0)
+  for i in [:opts.shots.getD 1] do
+    let sample := match opts.samples with
+      | some row => replay row
+      | none => seeded key i
+    let shot ← IO.ofExcept (plan.start inputs sample i opts.traceLimit (some 16777216))
+    let status ← executeShot shot opts
+    if status != 0 then return status
+  return 0
+
 private def launch (plan : Result Plan) (args : List String) : IO UInt32 := do
+  if args == ["-h"] || args == ["--help"] then
+    IO.println "Usage: PROGRAM [--inputs JSON] [--json] [--trace-limit N] [--max-steps N | --session]"
+    IO.println "Quantum options: [--seed N | --samples X,Y,...] [--shots N]"
+    IO.println "Use --samples for a single shot. A session advances one shot from stdin."
+    return 0
   try
     let opts ← IO.ofExcept (parse args {})
     execute (← IO.ofExcept plan) opts
