@@ -93,7 +93,7 @@ private def jump (cuda : Bool) (blocks : Array Json) (ids : Std.HashMap Nat Nat)
     statements := statements.push s!"{dest} = t{i}_{j};"
   return statements.push s!"pc = {literal cuda (toJson i)};"
 
-private def operation (cuda : Bool) (symbols names : Names) (op : Json) : IO (Array String) := do
+private def operation (cuda qpy : Bool) (symbols names : Names) (op : Json) : IO (Array String) := do
   let name := string op "op"
   if name == "measure" then
     let q := number op "wire"
@@ -109,6 +109,10 @@ private def operation (cuda : Bool) (symbols names : Names) (op : Json) : IO (Ar
       return ← Cuda.gate op true
     let wires := (nums op "wires").map fun q => s!"q[{q}]"
     if name == "barrier" then return #["barrier " ++ String.intercalate ", " wires.toList ++ ";"]
+    if qpy then
+      let args := strings op "angles"
+      let params := if args.isEmpty then "" else "(" ++ String.intercalate ", " args.toList ++ ")"
+      return #[string op "name" ++ params ++ " " ++ String.intercalate ", " wires.toList ++ ";"]
     return ← Qasm.emitGate (string op "name") (strings op "angles") wires symbols
   let dest := names[string op "out"]!
   let args := (array op "args").map (operand cuda names)
@@ -184,7 +188,7 @@ def render (ir inputs : Json) (bits : Option Nat) (version : String) : IO String
     let indent := pad ++ "    "
     body := body.push (pad ++ "  if (at == " ++ literal cuda (toJson i) ++ ") {")
     for op in array block "ops" do
-      for line in ← operation cuda symbols names op do body := body.push (indent ++ line)
+      for line in ← operation cuda (string ir "format" == "qpy") symbols names op do body := body.push (indent ++ line)
     let term := field block "term"
     let transfer := fun key => jump cuda blocks ids names frames (field term key)
     match string term "op" with

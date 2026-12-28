@@ -72,9 +72,12 @@ Driver/QasmExpr.lean
 Driver/QasmGate.lean
 Driver/QasmRead.lean
 Driver/Qpy.lean
+Driver/QpyBytes.lean
+Driver/QpyControl.lean
 Driver/QpyHeader.lean
 Driver/QpyOperation.lean
 Driver/QpyRead.lean
+Driver/QpyWrite.lean
 Driver/Quantize.lean
 Driver/Reduction.lean
 Driver/Rewrites.lean

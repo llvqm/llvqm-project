@@ -130,7 +130,7 @@ def emitGate (name : String) (angles operands : Array String) (symbols : Control
   let params := if args.isEmpty then "" else "(" ++ String.intercalate ", " args.toList ++ ")"
   return #[name ++ params ++ (if qs.isEmpty then "" else " " ++ qs) ++ ";"]
 
-private def direct (ir : Json) : Option (Std.HashMap Nat Nat) := do
+def direct (ir : Json) : Option (Std.HashMap Nat Nat) := do
   let #[block] := array ir "blocks" | none
   let observed := ((array block "ops").filter (opName · == "measure")).map (number · "slot")
   let bits ← (block.getObjValAs? (Array Nat) "output").toOption

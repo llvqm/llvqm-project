@@ -3,7 +3,7 @@ import Driver.Warnings
 import Driver.Checkpoint
 import Driver.QIRRead
 import Driver.DSLExport
-import Driver.ControlText
+import Driver.QpyControl
 
 namespace LLVQM.CLI
 open Lean System
@@ -79,16 +79,21 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
     fail "target, consumer and version require OpenQASM output (use --to qasm)"
   if p.control && (a.has "--target" || a.value "--consumer" "standard" != "standard") then
     fail "version 2 control requires a general consumer without a device target"
-  if p.control && ["qir","ll","qasm","cudaq"].contains fmt then
+  if p.control && ["qir","ll","qasm","cudaq","qpy"].contains fmt then
     let inputs ← inputsFor a
     let width ← if a.has "--input-bits" then do pure (some (← a.natural "--input-bits")) else pure none
     let target := if fmt == "ll" then "qir" else fmt
     let plan ← ControlIR.plan r ir target bindings inputs width
-    let text ← if target == "qir" then ControlIR.render plan inputs else ControlText.render plan inputs width ver
-    publishTool r a text.toUTF8 ir info level fmt
+    let data ← if target == "qpy" then Qpy.control plan inputs width else do
+      let text ← if target == "qir" then ControlIR.render plan inputs else ControlText.render plan inputs width ver
+      pure text.toUTF8
+    publishTool r a data ir info level fmt
     return 0
   if a.any ["--inputs", "--input-bits"] then
     fail "--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output"
+  if !p.control && fmt == "qpy" then
+    publishTool r a (← Qpy.legacy r ir bindings) ir info level fmt
+    return 0
   if !p.control && ["llq","qasm","cudaq"].contains fmt then
     let text ← match fmt with
       | "llq" => do DSLExport.render (← Gate.bind r ir bindings)
