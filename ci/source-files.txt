@@ -49,6 +49,7 @@ Driver/Modules.lean
 Driver/Native.lean
 Driver/ORC.lean
 Driver/Object.lean
+Driver/OpenQasm.lean
 Driver/OptLog.lean
 Driver/Optimize.lean
 Driver/PlacementCost.lean
@@ -58,6 +59,10 @@ Driver/QIR.lean
 Driver/QIRRead.lean
 Driver/QJIT.lean
 Driver/Qasm.lean
+Driver/QasmExpand.lean
+Driver/QasmExpr.lean
+Driver/QasmGate.lean
+Driver/QasmRead.lean
 Driver/Quantize.lean
 Driver/Reduction.lean
 Driver/Rewrites.lean

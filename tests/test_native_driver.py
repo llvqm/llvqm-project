@@ -98,6 +98,26 @@ class NativeDriver(unittest.TestCase):
         self.invoke("export", EX/"bell.llq", "-o", "output.cpp", status=2)
         self.assertFalse((self.root/"output.cpp").exists())
 
+    def test_static_openqasm(self):
+        src = """OPENQASM 3.0;
+include "stdgates.inc";
+const int n = 3;
+gate rotate(t) a { rx(t) a; }
+qubit[n] q;
+for int i in [0:n-2] { inv @ rotate(pi) q[i]; }
+ctrl(2) @ x q[0], q[1], q[2];
+bit[n] data = measure q;
+output bit[2] value;
+value[0] = data[2];
+if (data[0]) { value[1] = data[0]; } else { value[1] = 0; }
+"""
+        self.assertEqual(self.invoke("run", "-", "--from", "qasm", "--seed", "2", text=src), "11\n")
+        out = self.invoke("compile", "-", "--from", "qasm", text=src)
+        self.assertEqual(json.loads(out)["registers"], [{"name": "value", "width": 2}])
+        for bad in ("bit c; qubit q; if (c) x q;", "qubit q; gate r a { r a; } r q;",
+                    "qubit q; rx(1.0e3000) q;", "qubit q; for int i in [0:200000] { x q; }"):
+            self.invoke("verify", "-", "--from", "qasm", text=bad, status=1)
+
     def test_live_control(self):
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")
