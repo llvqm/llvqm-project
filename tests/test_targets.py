@@ -191,6 +191,30 @@ for int i in [0:12] { c[i] = measure q[i]; if (c[i]) { o = c[i]; } }
             with self.assertRaisesRegex(l.Error, "invalid QPY"):
                 _decode(payload, "private", "public")
 
+    def test_native_qpy_reader(self):
+        from qiskit import qpy
+        from llvqm.core import DRIVER
+
+        samples = [("qpy", l.export(all_gates(), "qpy")),
+                   ("qpy", l.export(feedback_chain(5), "qpy")),
+                   ("qpy-ir2", l.export(json.loads((ROOT/"examples/parity-v2.llcir").read_text()),
+                                       "qpy", input_bits=64))]
+        for fmt, payload in samples:
+            circuit, = qpy.load(io.BytesIO(payload))
+            cmd = [DRIVER, "--native-cli", "compile", "-", "--from", fmt]
+            for version in sorted({13, qpy.common.QPY_VERSION}):
+                with self.subTest(version=version, fmt=fmt):
+                    data = io.BytesIO()
+                    qpy.dump(circuit, data, version=version)
+                    src = data.getvalue()
+                    expected = l.import_control(src, "qpy") if fmt == "qpy-ir2" else l.kernel(read(src, fmt))
+                    proc = subprocess.run(cmd, input=src, capture_output=True, timeout=30)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(json.loads(proc.stdout), expected)
+                    bad = subprocess.run(cmd, input=src[:-1], capture_output=True, timeout=30)
+                    self.assertEqual((bad.returncode, bad.stdout), (1, b""))
+                    self.assertIn(b"QPY", bad.stderr)
+
     def test_qpy_worker(self):
         from unittest.mock import patch
         from llvqm.qpy import _decode, _isolated, _limit_memory
