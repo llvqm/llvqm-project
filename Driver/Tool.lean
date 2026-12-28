@@ -1,5 +1,7 @@
 import Driver.Optimize
+import Driver.Warnings
 import Driver.Run
+import Driver.QIRRead
 
 namespace LLVQM.CLI
 open Lean System
@@ -16,17 +18,10 @@ def verify (p : Program) : IO UInt32 := do
   else IO.println (coordinate p.ir)
   return 0
 
-def resultSlots (ir : Json) : Nat := Id.run do
-  let mut n := 0
-  for b in array ir "blocks" do
-    for op in array b "ops" do
-      if string op "name" == "measure" then n := max n (1 + number op "slot")
-  return n
-
 def inspectProgram (a : Arguments) (p : Program) : IO UInt32 := do
   let ir := p.ir
   let mut doc := (costOf ir).metrics ir
-  if legacyIR ir then doc := doc.setObjVal! "result_slots" (toJson (resultSlots ir))
+  if legacyIR ir then doc := doc.setObjVal! "result_slots" (toJson (slots ir))
   else
     let mode := if p.hosted then "host-only" else "portable"
     if let .ok rows := p.details.getObj? then
@@ -77,6 +72,12 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
       !["llcir", "llqir", "json", "ir"].contains fmt) && ["compile", "export"].contains a.command then
     usage "use verify for LLCIR 1 or compile LLC 1 to classical IR"
   let bindings ← a.bindings
+  if !p.control && ["qir","ll"].contains fmt then
+    let graph ← r.kernel ir "lower" [("bindings", toJson bindings)]
+    let text ← QIR.render graph
+    QIR.verifyGenerated graph text
+    publishTool r a text.toUTF8 graph info level fmt
+    return 0
   if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unsupported export to '{fmt}'"
   if a.any ["--inputs", "--input-bits"] then
     fail "--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output"
@@ -100,6 +101,7 @@ def validateOriginal (r : Runtime) (ir : Json) (bindings : IR.Bindings) (limit :
 
 def operate (r : Runtime) (d : Diagnostics) (a : Arguments) (policy : Policy) (p : Program)
     (c : Option Channel) : IO UInt32 := do
+  warnPrograms r d a #[p]
   if a.command == "verify" then return ← verify p
   if p.hosted && !["inspect", "run"].contains a.command then discard <| p.portable
   if a.command == "run" && a.any ["--save-checkpoint","--restore-checkpoint"] then

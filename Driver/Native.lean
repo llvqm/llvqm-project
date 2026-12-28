@@ -1,4 +1,5 @@
 import Driver.Tool
+import Driver.Stages
 import Driver.Libraries
 import Driver.Binutils
 
@@ -41,6 +42,9 @@ def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
     return ← b.withObjects inputs (a.value? "--entry") (a.command == "run" && !a.has "--jit") consume
   if ["llc", "llq"].contains fmt then return ← withSource r d a fmt consume
   if a.has "--entry" then fail "--entry requires Lean DSL input"
+  if ["qir","ll"].contains fmt then
+    let (ir, sites) ← QIR.readIR (← readText a.input) a.input true
+    return ← consume {ir := ← r.kernel ir, sites := .arr sites, owner := a.input} none
   if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unknown input format '{fmt}'"
   let text ← readText a.input
   discard <| ABI.parseStrict text
@@ -63,9 +67,11 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     IO.println s!"usage: llvqm {a.command} INPUT [options]"
     return 0
   d.input.set a.input
+  discard <| a.warningPolicy
   a.banner
   if Binutils.commands.contains a.command then return ← Binutils.run r d a
   if a.command == "qar" then return ← AQ.qar r a
+  if ["driver","qlink"].contains a.command then a.checkDriver
   AQ.withLibraries r a fun r => do
     if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
     if ["driver", "qlink"].contains a.command then
@@ -75,6 +81,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
       if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
       Make.validate a
       if a.scan then return ← Make.scan (← Build.create r d a)
+      if a.has "-S" then return ← (← Build.create r d a).emitStages
       if a.has "-c" then return ← compileObjects (← Build.create r d a)
       if a.has "--check-abi" then return ← ABI.checkObjects r a
     if toolCommands.contains a.command then return ← tool r d a

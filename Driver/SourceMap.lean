@@ -247,6 +247,7 @@ def readInfo (r : Runtime) (file : String) (expected : Option Json := none) (con
 
 def start (r : Runtime) (p : Program) (saved := true) : IO SourceMap := do
   if p.source.isSome then return ← fromProgram p
+  if let .arr rows := p.sites then return fromRows rows
   if saved && !p.owner.isEmpty && p.owner != "-" then
     if let some doc ← readInfo r p.owner (some p.ir) then
       return fromRows (array doc "locations") (array doc "changes")

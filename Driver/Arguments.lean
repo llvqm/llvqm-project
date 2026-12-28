@@ -159,7 +159,7 @@ def destination (a : Arguments) : IO String := do
   checkOption (ext != some "oq" || fmt == "oq") s!".oq output conflicts with --to {fmt}"
   return fmt
 
-private def valued := ["-o", "-I", "-L", "-l", "--from", "--to", "--bind", "--root", "--entry",
+private def valued := ["-W", "-o", "-I", "-L", "-l", "--from", "--to", "--bind", "--root", "--entry",
   "--inputs", "--seed", "--samples", "--samples-file", "--shots", "--max-steps", "--max-qubits",
   "--trace-limit", "--save-checkpoint", "--restore-checkpoint", "--passes", "--trace", "--target",
   "--isa", "--consumer", "--qasm-version", "--global-phase", "--input-bits", "--stage", "--request",

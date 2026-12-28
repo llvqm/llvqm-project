@@ -170,6 +170,21 @@ class NativeDriver(unittest.TestCase):
                                                              "-o", "small.llqir", status=1))
         self.assertEqual(read_info(self.root/"small.llqir")["ir"], expected)
 
+    def test_stage_round_trip_without_llvm(self):
+        from llvqm import export, load
+        self.env["LLVM_BIN"] = str(self.root)
+        self.invoke("-S", "--stage", "checked", "--stage", "qir", "-MD", EX/"feedback.llq")
+        qir = self.root/"feedback.qir"
+        self.assertEqual(qir.read_bytes(), export(load(EX/"feedback.llq"), "qir"))
+        self.assertEqual((self.root/"feedback.qir.d").read_text(), f"feedback.qir: {EX/'feedback.llq'}\n")
+        for draws in (".25,.75", ".75,.25"):
+            self.assertEqual(self.invoke("run", qir, "--samples", draws),
+                             self.invoke("run", "feedback.checked.llqir", "--samples", draws))
+        previous = qir.read_bytes()
+        self.assertIn("LLVM tool clang not found",
+                      self.invoke("-S", "--stage", "all", EX/"feedback.llq", status=1))
+        self.assertEqual(qir.read_bytes(), previous)
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')

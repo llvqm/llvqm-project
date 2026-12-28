@@ -79,6 +79,9 @@ def Issue.render (issue : Issue) (color : Bool) : String := Id.run do
   let place := fun (p : Point) =>
     if p.line == 0 || p.file == "--entry" then p.file else s!"{p.file}:{p.line}:{p.column}"
   let name := (issue.points[0]?.map place).getD (string issue.context "input" "llvqm")
+  let name := if issue.points.isEmpty && (issue.context.getObjVal? "block").isOk then
+      name ++ s!": block {number issue.context "block"}, instruction {number issue.context "instruction"}"
+    else name
   let shade := if issue.level == "warning" then "35" else if issue.level == "error" then "31" else "36"
   let mut lines := #[paint name "37" ++ ": " ++ paint issue.level shade ++ ": " ++ issue.message]
   for p in issue.points, i in [:issue.points.size] do

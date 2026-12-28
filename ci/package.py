@@ -86,9 +86,10 @@ REQUIRED = V013_REQUIRED | {
     *("Driver/"+name+".lean" for name in (
         "ABI", "Archive", "Arguments", "Binutils", "Circuit", "Companion", "Compile",
         "ControlPass", "Dependencies", "Diagnostics", "Executable", "Hash", "Inputs",
-        "Inspection", "Libraries", "Manifest", "Modules", "Native", "Object",
-        "OptLog", "Optimize", "Policy", "Profile", "Rewrites", "Run", "Runtime",
-        "Sampling", "Selection", "Source", "SourceMap", "Temps", "Tool", "Zip",
+        "Inspection", "LLVM", "Libraries", "Manifest", "Modules", "Native", "Object",
+        "OptLog", "Optimize", "Policy", "Profile", "QIR", "QIRRead", "Rewrites",
+        "Run", "Runtime", "Sampling", "Selection", "Source", "SourceMap", "Stages",
+        "Temps", "Tool", "Warnings", "Zip",
     )),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",

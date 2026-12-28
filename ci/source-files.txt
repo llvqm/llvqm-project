@@ -18,6 +18,7 @@ Driver/Hash.lean
 Driver/Help.txt
 Driver/Inputs.lean
 Driver/Inspection.lean
+Driver/LLVM.lean
 Driver/Libraries.lean
 Driver/Manifest.lean
 Driver/Modules.lean
@@ -27,6 +28,8 @@ Driver/OptLog.lean
 Driver/Optimize.lean
 Driver/Policy.lean
 Driver/Profile.lean
+Driver/QIR.lean
+Driver/QIRRead.lean
 Driver/Rewrites.lean
 Driver/Run.lean
 Driver/Runtime.lean
@@ -34,8 +37,10 @@ Driver/Sampling.lean
 Driver/Selection.lean
 Driver/Source.lean
 Driver/SourceMap.lean
+Driver/Stages.lean
 Driver/Temps.lean
 Driver/Tool.lean
+Driver/Warnings.lean
 Driver/Zip.lean
 LICENSE
 LLVQM.lean
