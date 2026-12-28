@@ -44,7 +44,9 @@ def Build.lowerPrograms (b : Build) (original : Array Program) (policy : Policy)
   let kind := if device then a.arch else if legacy then "qir" else "control/2"
   for ir in programs, args in bindings, i in [:programs.size] do
     b.traceCmd ["qlink",s!"part{i}",policy.label,"lower",kind]
-    if device then discard <| Gate.request r ir "expand" [("bindings", toJson args)]
+    if device then
+      if legacy || i+1 == programs.size then Device.validateInput b ir args maps[i]!
+      else discard <| Gate.request r ir "expand" [("bindings", toJson args)]
     else validateOriginal r ir args limit
   if lto then b.traceCmd ["logical-lto", toString programs.size,"parts","check","bind","compose",policy.label]
   if multiple && (lto || !legacy) then

@@ -50,7 +50,8 @@ private def Point.location (p : Point) (role : String) : Json := Id.run do
 def Issue.sarif (issue : Issue) : Json := Id.run do
   let hint := if issue.hint.isEmpty then "" else "\nHelp: " ++ issue.hint
   let props := if hint.isEmpty then issue.context else issue.context.setObjVal! "suggestion" (.str issue.hint)
-  let mut result := Json.mkObj [("ruleId", .str issue.code), ("level", .str issue.level),
+  let level := if issue.level == "unverified" then "warning" else issue.level
+  let mut result := Json.mkObj [("ruleId", .str issue.code), ("level", .str level),
     ("message", Json.mkObj [("text", .str (issue.message ++ hint))]), ("properties", props)]
   let mut other := #[]
   for p in issue.points, i in [:issue.points.size] do
@@ -150,6 +151,7 @@ def Diagnostics.finish (d : Diagnostics) (args : List String) : IO Unit := do
 
 def Diagnostics.error (d : Diagnostics) (e : IO.Error) : IO UInt32 := do
   let msg := e.toString
+  if msg.isEmpty && (← d.issues.get).back?.any (·.level == "unverified") then return 3
   let invalid := msg.startsWith "llvqm: error: "
   if !msg.isEmpty then
     d.emit {message := (msg.dropPrefix "llvqm: ").copy}

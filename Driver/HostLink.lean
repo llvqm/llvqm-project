@@ -9,6 +9,9 @@ def Build.linkInputs (b : Build) (output : String) : IO (Array String) := do
   let a := b.args
   let extra := if a.savedInput then a.all "--stage" else #[]
   let mut inputs := a.files ++ extra ++ b.runtime.libraries
+  if !a.arch.isEmpty then
+    Device.checkOutput b output
+    inputs := inputs ++ (← PlacementCost.paths a)
   for file in inputs do
     if ["llqir","llcir"].contains (extension file) then
       let info := Companion.sidecar file
@@ -23,7 +26,9 @@ def Build.linkInputs (b : Build) (output : String) : IO (Array String) := do
     require (!(← inputs.anyM fun path : String => CLI.aliases path dest)) "debug output conflicts with a linker input"
     require (!(← (FilePath.mk dest).isDir)) s!"output is a directory: {dest}"
     if !a.has "-###" then Companion.check b.runtime output
-  Make.checkOutputs a #[output] false (inputs.extract a.files.size)
+  let protectedFiles := if a.arch.isEmpty then inputs else
+    inputs ++ Device.names.toArray.map (fun name => (b.runtime.project / "profiles" / (name ++ ".json")).toString)
+  Make.checkOutputs a #[output] false (protectedFiles.extract a.files.size)
   return ← b.additionalInputs extra (!a.arch.isEmpty)
 
 def Build.previewLink (b : Build) (policy : Policy) (output : String) (t : LinkTarget)
@@ -63,13 +68,47 @@ def Build.commitLink (b : Build) (work : FilePath) (output : String) (policy : P
   b.withDeps #[output] (extra := extra) do
     Companion.publish r image output companion a.verbose
 
+private def Build.linkDevice (b : Build) (policy : Policy) (output : String) (extra : Array String) : IO UInt32 := do
+  let r := b.runtime
+  let a := b.args
+  let stages := a.all "--stage"
+  if a.has "-###" then
+    discard <| b.previewOwners false
+    report ["qlink",policy.label,"lower",a.arch]
+    if a.enabled "lto" then report ["logical-lto",toString (stages.size+1),"parts","check","bind","compose",policy.label]
+    Device.reportSelection b policy
+    report ["write",output]
+    if a.debug then report ["write", Companion.sidecar output]
+    if let some mode := a.value? "-save-temps" then report ["save-temps",defaultTemp output mode]
+    if a.deps then report ["dependencies",Make.pathFor a output]
+    return 0
+  let programs ← b.programs stages
+  let unit ← b.lowerPrograms programs policy
+  let mut source := programs.back!.ir
+  let mut bindings ← a.bindings
+  if programs.size > 1 && a.has "--profile-use" then
+    let raw := programs.map Program.ir
+    let args ← distributeBindings raw bindings
+    let mut parts := #[]
+    for ir in raw, params in args do
+      parts := parts.push (← Gate.bind r ir params)
+    source := (← LogicalLink.join r (← LogicalLink.liftStages r parts)).1
+    bindings := []
+  let (bytes,files) ← Device.emit b unit.ir unit.info policy source bindings
+  for (name,data) in files do b.save name data
+  ensureParent output
+  adjacentTemp output fun tmp => do
+    newFile (tmp / "program") bytes
+    b.commitLink tmp output policy unit extra
+  return 0
+
 def Build.link (b : Build) : IO UInt32 := do
   let r := b.runtime
   let a := b.args
   let policy ← a.policy
   let output := a.value "-o" ("a." ++ deviceSuffix a.arch)
   let extra ← b.linkInputs output
-  if !a.arch.isEmpty then fail "device emission requires a target profile"
+  if !a.arch.isEmpty then return ← b.linkDevice policy output extra
   let t ← LinkTarget.select a
   let helper ← RustLink.select b
   if a.has "-###" then return ← b.previewLink policy output t helper

@@ -2,16 +2,13 @@ import Driver.Inputs
 import Driver.LLVM
 import Driver.Optimize
 import Driver.Warnings
+import Driver.DeviceDriver
 
 /-! Stage emission is a single transaction. Compute all requested
 representations from one specialization per entry, then stage the entire
 batch and its optional companions before replacing any output. -/
 namespace LLVQM.CLI
 open Lean System
-
-def Arguments.arch (a : Arguments) :=
-  let name := a.value "-march" "generic"
-  if name == "generic" then "" else name
 
 def Arguments.enabled (a : Arguments) (name : String) : Bool :=
   let positive := "-f" ++ name
@@ -31,7 +28,9 @@ def Build.additionalInputs (b : Build) (staged : Array String) (device : Bool) :
       if !["llqir","llcir"].contains (extension path) then continue
       let file := Companion.sidecar path
       if (← (FilePath.mk file).metadata.toBaseIO).toOption.any (·.type == .file) then inputs := inputs.push file
-  if device then inputs := inputs.push (b.runtime.project / "profiles" / (a.arch ++ ".json")).toString
+  if device then
+    inputs := inputs.push (b.runtime.project / "profiles" / (a.arch ++ ".json")).toString
+    inputs := inputs ++ (← PlacementCost.paths a)
   return inputs
 
 def Arguments.checkDriver (a : Arguments) : IO Unit := do
@@ -47,7 +46,16 @@ def Arguments.checkDriver (a : Arguments) : IO Unit := do
   discard <| a.natural "--max-qubits"
   let linking := !a.any ["--check-abi","--abi-profile","-c","-E","-fsyntax-only","-S","-M","-MM"]
   let nativeLink := linking && a.arch.isEmpty
-  checkOption (["","kingston","forte","h2"].contains a.arch) s!"unknown -march: {a.arch}"
+  a.choice "-march" ("generic" :: Device.names)
+  a.choice "-mtune" ("generic" :: Device.names)
+  let stages := a.all "--stage"
+  let device := !a.arch.isEmpty && (linking || a.has "-S" && (stages.contains "device" || stages.contains "all"))
+  checkOption (!linking || a.arch.isEmpty || !a.has "--max-qubits")
+    "--max-qubits is a local simulator limit, -march uses the device capacity"
+  let paths ← PlacementCost.paths a
+  checkOption (device || !a.has "--inputs" && paths.isEmpty)
+    "--inputs and placement profiles require a device output. Choose -march and emit a device file."
+  discard <| a.deviceInputs
   checkOption (!a.has "--linker" || nativeLink) "--linker requires a host executable link"
   checkOption (!a.enabled "host-lto" || nativeLink)
     "-fhost-lto requires a host executable link. Omit it for a device file or intermediate output."
@@ -178,6 +186,7 @@ def Build.previewStages (b : Build) (policy : Policy) (stages : Array String) : 
         report ["kernel","opt",policy.label]
     if stages.any (fun s => (LLVM.hostStages ++ ["lowered","qir"]).contains s) then report ["kernel","lower"]
     if stages.any LLVM.hostStages.contains then LLVM.preview 1 stages false
+    if stages.contains "device" then Device.reportSelection b policy
     let mut deps := #[]
     for stage in stages do
       let base := stagePath name stage a.arch
@@ -208,6 +217,7 @@ def Build.stageProducts (b : Build) (p : Program) (policy : Policy) (params : IR
   let r := b.runtime
   let track := a.debug || policy.reporting || policy.requested || a.has "-save-temps" || stages.contains "device"
   let info ← if track then SourceMap.start r p else pure {}
+  if stages.contains "device" then Device.validateInput b p.ir params info
   let ir ← p.portable
   if p.control then
     require (stages.all (["checked","bound","llqir","device"].contains ·))
@@ -222,12 +232,19 @@ def Build.stageProducts (b : Build) (p : Program) (policy : Policy) (params : IR
     let base := stagePath p.owner stage a.arch
     let name := a.value "-o" base
     let graph := c.graph stage
+    let mut deviceFiles : Files := {}
+    let mut image := ByteArray.empty
+    if stage == "device" then
+      if name != "-" then Device.checkOutput b name
+      let (bytes, files) ← Device.emit b graph c.info policy ir params
+      image := bytes
+      deviceFiles := files
     let data ← if LLVM.hostStages.contains stage then pure (generated.get! stage)
       else if stage == "qir" then do
         let text ← QIR.render graph
         QIR.verifyGenerated graph text
         pure text.toUTF8
-      else if stage == "device" then fail "device emission requires a target profile"
+      else if stage == "device" then pure image
       else pure (irText graph).toUTF8
     if extension name == "llcir" then
       checkOption (irStages.contains stage) "an .llcir output requires a classical IR stage"
@@ -238,7 +255,7 @@ def Build.stageProducts (b : Build) (p : Program) (policy : Policy) (params : IR
     if a.debug then debug := some (← (c.debugMap stage).encode r graph data stage policy.numeric root)
     if a.has "-save-temps" then
       let extra := if stage == "qir" then (∅ : Files).insert "circuit.qir" data
-        else if LLVM.hostStages.contains stage then kept else {}
+        else if LLVM.hostStages.contains stage then kept else deviceFiles
       b.queue (if name == "-" then base else name) (← c.snapshot r stage root extra)
     products := products.push {name, owner := p.owner, data, debug}
   return products
@@ -255,6 +272,9 @@ private def Build.publishStages (b : Build) (products : Array Product) (stages :
     return ← writeBytes "-" products[0]!.data
   for output in outputs do
     checkInput a output
+    for file in ← PlacementCost.paths a do
+      checkOption (!(← CLI.aliases file output)) "-S cannot overwrite an input"
+      if a.debug then checkOption (!(← CLI.aliases file (Companion.sidecar output))) "debug output conflicts with an input"
     if a.debug then
       let dest := Companion.sidecar output
       checkOption (!(← a.files.anyM fun s : String => CLI.aliases s dest)) "debug output conflicts with an input"
@@ -294,6 +314,7 @@ def Build.emitStages (b : Build) : IO UInt32 := do
     checkOption (stages.size == 1) "-S cannot use -o with multiple outputs, select a single --stage"
     checkOption (out != "-" || !a.deps) "-MD and -MMD need a named IR output"
     checkOption (out != "-" || !a.debug) "-g needs a named output"
+    if stages == #["device"] && out != "-" then Device.checkOutput b out
     checkInput a out
   if a.has "-###" then return ← b.previewStages policy stages
   let programs ← b.programs (collect := true)
