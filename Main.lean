@@ -484,7 +484,9 @@ def main (args : List String) : IO UInt32 := do
       IO.println (← IO.ofExcept (assist (← (← IO.getStdin).readToEnd)))
       return 0
     | _ =>
-      let root := (← IO.appPath).parent.get!.parent.get!.parent.get!.parent.get!
+      let build := (← IO.appPath).parent.get!.parent.get!
+      unless ← CLI.Runtime.development build do return ← CLI.main args
+      let root := build.parent.get!.parent.get!
       let py ← pythonCommand root
       let child ← IO.Process.spawn { cmd := py, args := #[toString (root / "python" / "cli.py")] ++ args.toArray }
       child.wait

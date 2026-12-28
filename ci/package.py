@@ -80,7 +80,8 @@ V013_REQUIRED = TOP | EXECUTABLES | {
     *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
 }
 REQUIRED = V013_REQUIRED | {
-    "Driver/Help.txt", "tests/test_native_driver.py",
+    "ci/native_smoke.sh", "tests/test_native_bundle.py",
+    "Driver/Help.txt", "tests/test_native_driver.py", "ci/native_bundle.py", "native/inventory.c",
     *("Driver/"+name+".lean" for name in ("Runtime", "Arguments", "Diagnostics", "Source", "Sampling", "Run", "Native")),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
@@ -92,6 +93,7 @@ REQUIRED = V013_REQUIRED | {
 
 
 TOP.add(".github/workflows/macos-rehearsal.yml")
+EXECUTABLES.add("ci/native_smoke.sh")
 
 
 def sha(data):

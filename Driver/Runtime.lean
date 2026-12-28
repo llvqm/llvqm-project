@@ -78,23 +78,62 @@ structure Runtime where
   root : FilePath
   modules : FilePath
   bundle : Option Json := none
+  shared : Option FilePath := none
+
+def Runtime.development (root : FilePath) : IO Bool := do
+  if ← (root / "BUNDLE.json").pathExists then return false
+  return root.fileName == some "build" && root.parent.bind (·.fileName) == some ".lake" &&
+    (← (root.parent.get!.parent.get! / "lakefile.toml").pathExists)
+
+private def inventoryText (table : Json) : IO String := do
+  let files ← IO.ofExcept (field table "files").getObj?
+  let mut text := ""
+  for (path, row) in files do
+    require (!path.toList.any (fun c => c.toNat < 32)) "invalid path in installed inventory"
+    text := text ++ s!"{path}\t{number row "mode"}\t{number row "bytes"}\t{string row "sha256"}\n"
+  return text
+
+private def verifyInstallation (root : FilePath) (bundle : Json) : IO FilePath := do
+  let layout := string bundle "layout"
+  let embedded := layout == "embedded"
+  require (layout == "standalone" || embedded) "invalid installation layout"
+  if embedded then
+    require (root.fileName == some "llvqm" && root.parent.bind (·.fileName) == some "libexec")
+      "invalid embedded LLVQM location"
+  let common := field bundle "common"
+  let component := field bundle "component"
+  let id := field bundle "identity"
+  let rel := if embedded then "../../lean" else "lean"
+  require (string common "path" == rel && string component "path" == "." &&
+      string id "version" == version && string id "leanCommit" == Lean.githash &&
+      string id "leanPin" == leanPin && string id "leanTarget" == System.Platform.target &&
+      string id "sharedSha256" == string common "sha256")
+    "wrong backend, host or shared Lean identity"
+  let helper := (root / "bin" / "llvqm-inventory").toString
+  let digest ← checkedOutput {cmd := helper, args := #["sha256"], inheritEnv := false} id.compress
+  let build := digest.trimAscii.copy
+  require (build == string bundle "buildId") "changed build identity"
+  let expected := (← inventoryText common) ++ (← inventoryText component)
+  let actual ← checkedOutput {
+    cmd := helper, args := #["verify", root.toString, layout, build], inheritEnv := false
+  } expected
+  require (actual == string common "sha256" ++ "\n" ++ string component "sha256" ++ "\n" ++ build ++ "\n")
+    "installed files differ from the selected bundle"
+  return if embedded then root.parent.get!.parent.get! / "lean" else root / "lean"
 
 def Runtime.locate : IO Runtime := do
   let exe ← IO.FS.realPath (← IO.appPath)
   let root := exe.parent.get!.parent.get!
   let modules := root / "lib" / "lean"
-  if root.fileName == some "build" && root.parent.bind (·.fileName) == some ".lake" &&
-      (← (root.parent.get!.parent.get! / "lakefile.toml").pathExists) then
+  if ← development root then
     return {exe, root, modules}
   let manifest := root / "BUNDLE.json"
   require (← manifest.pathExists) "missing LLVQM installation manifest, reinstall the complete bundle"
   let bundle ← parse (← IO.FS.readFile manifest)
   require (string bundle "schema" == "llvqm.native-bundle/1" && string bundle "version" == version)
     "incompatible native LLVQM bundle"
-  discard <| checkedOutput {
-    cmd := (root / "bin" / "llvqm-inventory").toString,
-    args := #["verify", root.toString], inheritEnv := false}
-  return {exe, root, modules, bundle := some bundle}
+  let shared ← verifyInstallation root bundle
+  return {exe, root, modules, bundle := some bundle, shared := some shared}
 
 def Runtime.checker (r : Runtime) (args : Array String) (input : String) : IO Json := do
   let cmd := (r.exe.parent.get! / "llvqm-checker").toString
@@ -126,7 +165,7 @@ structure Frontend where
   includes : Array FilePath
 
 def Runtime.frontend (r : Runtime) (includes : Array FilePath := #[]) : IO Frontend := do
-  let sysroot ← if r.bundle.isSome then pure (r.root / "lean") else do
+  let sysroot ← if let some shared := r.shared then pure shared else do
     let result ← checkedOutput {
       cmd := "lean", args := #["--print-prefix"],
       env := #[("ELAN_TOOLCHAIN", some leanPin), ("LEAN_SYSROOT", none), ("LEAN_PATH", none)]}

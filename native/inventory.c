@@ -1,0 +1,232 @@
+/*
+ * The installed driver sends its two inventories on stdin. Check the real
+ * installed trees, including modes and unexpected files, before elaboration.
+ * Also provide SHA-256 to the object and IR codecs. Never load inspected code.
+ */
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifdef __APPLE__
+#include <CommonCrypto/CommonDigest.h>
+typedef CC_SHA256_CTX Hash;
+static int begin(Hash *h) { return CC_SHA256_Init(h); }
+static int update(Hash *h, const void *p, size_t n) {
+    return n <= UINT32_MAX && CC_SHA256_Update(h, p, (CC_LONG)n);
+}
+static int finish(Hash *h, unsigned char *out) { return CC_SHA256_Final(out, h); }
+#else
+#include <openssl/evp.h>
+typedef EVP_MD_CTX *Hash;
+static int begin(Hash *h) {
+    *h = EVP_MD_CTX_new();
+    return *h && EVP_DigestInit_ex(*h, EVP_sha256(), NULL);
+}
+static int update(Hash *h, const void *p, size_t n) {
+    return EVP_DigestUpdate(*h, p, n);
+}
+static int finish(Hash *h, unsigned char *out) {
+    unsigned int len = 0;
+    int ok = EVP_DigestFinal_ex(*h, out, &len);
+    EVP_MD_CTX_free(*h);
+    return ok && len == 32;
+}
+#endif
+
+#ifndef LLVQM_LEAN_ID
+#define LLVQM_LEAN_ID ""
+#endif
+#ifndef LLVQM_COMPONENT_ID
+#define LLVQM_COMPONENT_ID ""
+#endif
+#ifndef LLVQM_BUILD_ID
+#define LLVQM_BUILD_ID ""
+#endif
+
+static void require(int ok, const char *why, const char *file) {
+    if (!ok) {
+        fprintf(stderr, "llvqm-inventory: %s%s%s\n", why, file ? ": " : "", file ? file : "");
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void hex_digest(Hash *h, char out[65]) {
+    unsigned char digest[32];
+    require(finish(h, digest), "SHA-256 finalization failed", NULL);
+    for (size_t i = 0; i < sizeof(digest); i++)
+        snprintf(out + i * 2, 3, "%02x", digest[i]);
+}
+
+static void hash_fd(int fd, const char *name, char out[65]) {
+    unsigned char buf[131072];
+    Hash hash;
+    require(begin(&hash), "SHA-256 initialization failed", NULL);
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n < 0 && errno == EINTR) continue;
+        require(n >= 0, "cannot read", name);
+        if (n == 0) break;
+        require(update(&hash, buf, (size_t)n), "SHA-256 update failed", name);
+    }
+    hex_digest(&hash, out);
+}
+
+static int open_directory(int dir, const char *name) {
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    require(fd >= 0, "missing or redirected directory", name);
+    return fd;
+}
+
+/* A standalone toolchain and the descriptor itself are handled separately.
+ * Do not skip those names in nested directories or in the shared SDK. */
+static size_t file_count(int fd, int top, bool embedded) {
+    int copy = dup(fd);
+    DIR *dir = copy < 0 ? NULL : fdopendir(copy);
+    require(dir != NULL, "cannot inspect directory", NULL);
+    size_t count = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            require(errno == 0, "directory read failed", NULL);
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        struct stat st;
+        require(fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0, "missing entry", name);
+        if (top && strcmp(name, "lean") == 0) {
+            require(!embedded && S_ISDIR(st.st_mode), "duplicate or invalid toolchain", name);
+            continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            int sub = open_directory(fd, name);
+            count += file_count(sub, 0, embedded);
+            close(sub);
+        } else {
+            require(S_ISREG(st.st_mode) && st.st_nlink == 1, "expected a regular, unlinked file", name);
+            if (!(top && strcmp(name, "BUNDLE.json") == 0)) count++;
+        }
+    }
+    closedir(dir);
+    return count;
+}
+
+static bool relative(const char *path) {
+    for (;;) {
+        size_t n = strcspn(path, "/");
+        if (n == 0 || (n == 1 && path[0] == '.') ||
+            (n == 2 && path[0] == '.' && path[1] == '.')) return false;
+        if (path[n] == '\0') return true;
+        path += n + 1;
+    }
+}
+
+static void verify_file(int dir, char *line, bool common) {
+    char *tab = strchr(line, '\t');
+    require(tab != NULL, "invalid inventory line", NULL);
+    *tab++ = '\0';
+    require(relative(line) && !strpbrk(line, "\r\n\\") &&
+            (common || (strcmp(line, "BUNDLE.json") && strncmp(line, "lean/", 5))),
+            "invalid relative name", line);
+    int fd = openat(dir, line, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    struct stat st;
+    require(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1,
+            "missing or redirected file", line);
+    char value[65], actual[128];
+    hash_fd(fd, line, value);
+    close(fd);
+    snprintf(actual, sizeof actual, "%u\t%" PRIdMAX "\t%s", (unsigned)(st.st_mode & 07777),
+             (intmax_t)st.st_size, value);
+    require(!strcmp(actual, tab), "installed mode, size or SHA-256 differs", line);
+}
+
+static void verify_table(int dir, size_t count, bool common) {
+    Hash hash, core;
+    char *line = NULL, *last = NULL;
+    size_t capacity = 0;
+    require(count && begin(&hash), "empty or invalid inventory", NULL);
+    require(begin(&core), "SHA-256 initialization failed", NULL);
+    for (size_t i = 0; i < count; i++) {
+        ssize_t n = getline(&line, &capacity, stdin);
+        require(n > 1 && n < 16384 && line[n-1] == '\n' && strlen(line) == (size_t)n,
+                "inventory file count differs", NULL);
+        require(update(&hash, line, (size_t)n), "cannot hash inventory", NULL);
+        line[n-1] = '\0';
+        if (!common && strncmp(line, "bin/llvqm-inventory\t", sizeof("bin/llvqm-inventory\t")-1)) {
+            line[n-1] = '\n';
+            require(update(&core, line, (size_t)n), "cannot hash component", NULL);
+            line[n-1] = '\0';
+        }
+        verify_file(dir, line, common);
+        require(!last || strcmp(last, line) < 0, "unsorted or repeated path", line);
+        free(last);
+        last = strdup(line);
+        require(last != NULL, "out of memory", NULL);
+    }
+    free(line);
+    free(last);
+    char digest[65];
+    hex_digest(&hash, digest);
+    if (common)
+        require(!strcmp(digest, LLVQM_LEAN_ID), "unapproved Lean build or inventory", NULL);
+    puts(digest);
+    hex_digest(&core, digest);
+    if (!common) require(!strcmp(digest, LLVQM_COMPONENT_ID), "unapproved component inventory", NULL);
+}
+
+static void verify(const char *root, const char *layout, const char *id) {
+    require(strlen(LLVQM_BUILD_ID) == 64 && !strcmp(id, LLVQM_BUILD_ID),
+            "unapproved backend identity", NULL);
+    bool embedded = !strcmp(layout, "embedded");
+    require(embedded || !strcmp(layout, "standalone"), "invalid installation layout", NULL);
+    int base = open_directory(AT_FDCWD, root);
+    int lean = open_directory(base, embedded ? "../../lean" : "lean");
+    size_t files = file_count(base, 1, embedded);
+    size_t shared = file_count(lean, 0, false);
+    verify_table(lean, shared, true);
+    verify_table(base, files, false);
+    require(getc(stdin) == EOF && !ferror(stdin), "inventory file count differs", NULL);
+    puts(LLVQM_BUILD_ID);
+    close(lean);
+    close(base);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 5 && !strcmp(argv[1], "verify")) {
+        verify(argv[2], argv[3], argv[4]);
+    } else if (argc == 2 && !strcmp(argv[1], "sha256")) {
+        char out[65];
+        hash_fd(STDIN_FILENO, "stdin", out);
+        puts(out);
+    } else if (argc == 2 && !strcmp(argv[1], "files")) {
+        char *path = NULL;
+        size_t capacity = 0;
+        ssize_t n;
+        while ((n = getdelim(&path, &capacity, '\0', stdin)) > 0) {
+            require(n > 1 && path[n-1] == '\0', "expected NUL-terminated paths", NULL);
+            int fd = open(path, O_RDONLY | O_CLOEXEC);
+            struct stat st;
+            require(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode), "cannot open file", path);
+            char out[65];
+            hash_fd(fd, path, out);
+            close(fd);
+            puts(out);
+        }
+        free(path);
+        require(!ferror(stdin), "error reading file list", NULL);
+    } else {
+        require(0, "expected verify, sha256 or files", NULL);
+    }
+    require(fflush(stdout) == 0, "cannot write digest", NULL);
+    return 0;
+}

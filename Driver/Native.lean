@@ -22,6 +22,8 @@ def metadata (r : Runtime) : Json := Json.mkObj [
   ("lean", Json.mkObj [("pin", .str leanPin), ("version", .str Lean.versionString),
     ("commit", .str Lean.githash), ("target", .str System.Platform.target)]),
   ("installation", (r.bundle.map (field · "identity")).getD (.str "development")),
+  ("layout", .str ((r.bundle.map (string · "layout")).getD "development")),
+  ("componentSha256", (r.bundle.map (fun b => field (field b "component") "sha256")).getD .null),
   ("formats", toJson ["llc 1", "llc 2", "llq 1", "llq 2", "llvqm.ir/1", "llvqm.ir/2"]),
   ("commands", toJson ["compile", "verify", "run", "export"])]
 

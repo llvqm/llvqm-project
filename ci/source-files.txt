@@ -112,6 +112,8 @@ ci/linux_bundle.py
 ci/macos/README.md
 ci/macos/Rehearsal.md
 ci/macos_rehearsal.py
+ci/native_bundle.py
+ci/native_smoke.sh
 ci/package.py
 ci/source-files.txt
 docs/ABI.md
@@ -207,6 +209,7 @@ lake-manifest.json
 lakefile.toml
 lean-toolchain
 native/control.c
+native/inventory.c
 native/qlink.c
 native/qlink/Cargo.lock
 native/qlink/Cargo.toml
@@ -433,6 +436,7 @@ tests/test_logical_link.py
 tests/test_machine.py
 tests/test_macos_rehearsal.py
 tests/test_metrics.py
+tests/test_native_bundle.py
 tests/test_native_driver.py
 tests/test_objects.py
 tests/test_optimization.py
