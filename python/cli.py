@@ -867,7 +867,7 @@ def _control_run(a, ir, parser, *, transform=None, checkpoint_info=None):
     if not isinstance(inputs, dict):
         parser.error("--inputs requires a JSON object")
     if transform:
-        ir = ir.optimized(transform)
+        ir = ir.optimized(transform, host_bindings=a.bind)
     capacity = 20 if a.max_qubits is None else a.max_qubits
     if a.save_checkpoint or a.restore_checkpoint:
         from llvqm.checkpoint import MAX_QUBITS

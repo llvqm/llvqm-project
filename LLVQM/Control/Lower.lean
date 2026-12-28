@@ -54,6 +54,8 @@ private structure Builder where
   counter : Nat := 0
   qubits : Nat := 0
   hosts : Array String := #[]
+  angleParams : Array String := #[]
+  declared : Std.HashSet String := {}
   budget : Nat := 100000
   parameterBudget : Nat := 1000000
   /-- Record positions as we emit, before sorting the blocks by label. -/
@@ -498,6 +500,14 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     sequence {ctx with loopTargets := some (plan.entry, plan.done), nested := true}
       body (some (loopEdge plan.entry plan.done .fallthrough))
     enter plan.done
+  | .angleParam name =>
+    if ctx.classical then throw "LLC 2: qparam requires LLQ 2"
+    -- A helper may be inlined repeatedly. Equal names in the expanded
+    -- program denote a single parameter in first-declaration order.
+    let s ← get
+    unless s.declared.contains name do
+      if s.angleParams.size >= 4096 then throw "too many angle parameters"
+      set {s with angleParams := s.angleParams.push name, declared := s.declared.insert name}
   | .staticFor binder domain body =>
     if ctx.classical then throw "LLC 2: qfor static requires LLQ 2"
     let count := domain.size
@@ -531,7 +541,9 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     if let some s := saved then
       if (← get).active then finish (.fail "empty qfor")
       let checked ← get
-      let p : RuntimeProgram := {entry := 0, qubits := checked.qubits, blocks := checked.blocks}
+      let p : RuntimeProgram := {
+        entry := 0, qubits := checked.qubits,
+        params := checked.angleParams.toList, blocks := checked.blocks}
       let (flow, location) := p.quantumProjection RuntimeOp.signature checked.describe
       ofExcept (flow.checkWith location)
       set {s with budget := checked.budget, parameterBudget := checked.parameterBudget}
@@ -699,7 +711,7 @@ private def lowerOne (classical : Bool) (functions : List Fn) (f : Fn) (selectio
   if s.active then throw s!"missing return in '{f.name}'"
   let width := if hasNat then 0 else f.result.width
   let p : RuntimeProgram := {
-    inputs := site.params, qubits := s.qubits, entry := 0,
+    inputs := site.params, qubits := s.qubits, params := s.angleParams.toList, entry := 0,
     blocks := s.blocks.qsort (·.id < ·.id), registers := [⟨"out", width⟩]}
   p.checkWith RuntimeOp.signature s.describe
   return {program := p, hosts := s.hosts, sites := s.sites, hostOutputs := s.hostOutputs}

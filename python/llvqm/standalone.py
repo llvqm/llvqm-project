@@ -158,11 +158,14 @@ def _driver(program, info, ir, limit, bindings, work, *, save):
         size = executable.static_size(ir)
         prelude = _compact(info["prelude"]) if "prelude" in info else ""
         call = f"run ({lower}) args {limit} {_literal(edits)} (some {size})"
-        if prelude:
+        if prelude or bindings:
             call += " " + _literal(prelude)
+        if bindings:
+            pairs = ", ".join(f"({_literal(k)}, {_literal(v)})" for k, v in bindings)
+            call += f" [{pairs}]"
         body = _main(header, call)
         config = dict(classical=program.classical, entry=info["entry"], arguments=info["arguments"],
-                      limit=limit, edits=edits, size=size, prelude=prelude)
+                      limit=limit, edits=edits, size=size, prelude=prelude, bindings=bindings)
         template = _host_driver(definitions, units, initializers, program.native_symbols, config)
         if template is not None:
             return body, [*units, (host_aot.RUNNER, template)]
@@ -189,10 +192,8 @@ def validate(ir, bindings, limit):
     if ir["qubits"] > min(limit, 24):
         raise LocalLimit(f"qlink capacity exceeded: {ir['qubits']} qubits (--max-qubits {limit}, hard limit 24)")
     if ir["format"] == "llvqm.host-layout/1":
-        if bindings:
-            raise Error("a source host program does not take angle bindings")
         from .control_opt import gate_kernel
-        gate_kernel(ir, "lower")
+        gate_kernel(ir, "lower", bindings=bindings)
         return
     size = invoke([DRIVER, "--prepare-shot"], _compact(ir) + "\n" + _compact([bindings, limit]) + "\n")
     if int(size) != executable.static_size(ir):

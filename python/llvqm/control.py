@@ -51,6 +51,7 @@ class ControlSource:
 
     diagnostic = None
     _transform = None
+    _host_bindings = ()
 
     def __init__(self, source, filename, paths, classical):
         if not classical and Path(filename).suffix == ".llc":
@@ -133,10 +134,13 @@ class ControlSource:
         edits = gate_edits(original, selected)
         return _compact(edits) if edits else ""
 
-    def optimized(self, transform):
+    def optimized(self, transform, *, host_bindings=()):
         """Run the optimizer in the same lowering request that owns the callbacks."""
         result = copy(self)
         result._transform = transform
+        # The Lean process validates the original symbolic definition before
+        # accepting the optimizer's replacements for individual gate runs.
+        result._host_bindings = tuple(host_bindings)
         return result
 
     def locations(self, info):
@@ -380,6 +384,8 @@ class ControlSession:
             driver = Path(self._directory.name)/"Control.lean"
             info, self._child = program.start(driver, execute=True)
             if self._child is not None:
+                if program._host_bindings:
+                    self._bindings = list(program._host_bindings)
                 self._host = (program.filename, driver)
                 self._legacy = False
                 return ""

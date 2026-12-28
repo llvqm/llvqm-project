@@ -77,7 +77,10 @@ def join(programs, maps):
         return programs[-1], maps[-1] if maps else None
     body = programs[-1]
     legacy = body["format"] == "llvqm.ir/1"
-    if any(p["params"] for p in programs):
+    # For the startup edit script only, compare with the original Lean
+    # callback body. The prefix is already bound in both views.
+    required = programs[:-1] if body["format"] == "llvqm.host-layout/1" else programs
+    if any(p["params"] for p in required):
         raise Error("bind all angles before linking coherent stages")
     entry = len(body["blocks"])-1 if legacy else body["entry"]
     split = not legacy and _back_edge(body)

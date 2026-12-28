@@ -411,6 +411,31 @@ control def pair : Bool := do
         self.assertEqual([op.get("name", op["op"]) for op in ops], ["rz", "cx", "barrier", "reset", "measure"])
         self.assertEqual(ops[0]["angles"], ["pi/2"])
 
+    def test_angle_parameters(self):
+        src = EX/"turn-v2.llq"
+        ir = json.loads(self.cli("compile", src))
+        self.assertEqual(ir["params"], ["theta"])
+        self.assertEqual(ir["inputs"], [])
+        bound = json.loads(self.cli("compile", src, "--bind", "theta=pi/3"))
+        self.assertEqual(bound["params"], [])
+        self.assertEqual(bound["blocks"][0]["ops"][0]["angles"], ["pi/3"])
+        self.assertEqual(self.cli("run", src, "--bind", "theta=pi/3", "--samples", ".2"), "1")
+        self.assertEqual(self.cli("run", src, "--bind", "theta=0", "--samples", ".2", "-O2"), "0")
+        with self.assertRaisesRegex(llvqm.Error, "theta"):
+            llvqm.run(ir, [.2])
+        self.assertEqual(llvqm.run(ir, [.2], bindings={"theta": "pi/3"})["bits"], [True])
+
+    def test_angle_declaration_constraints(self):
+        for decl, reason in [
+                ("qparam pi", "invalid angle"),
+                ("qparam theta\n  qparam theta", "duplicate angle"),
+                ("let q ← qubit\n  qparam theta", "must precede"),
+                ("if true then\n    qparam theta", "must precede")]:
+            with self.subTest(decl=decl), self.assertRaisesRegex(llvqm.Error, reason):
+                llvqm.compile_source(f"llq 2\ncontrol def go : Unit := do\n  {decl}\n  return ()\n#run go")
+        with self.assertRaisesRegex(llvqm.Error, "requires LLQ 2"):
+            compile_body("control def go : Unit := do\n  qparam theta\n  return ()\n#run go")
+
     def test_compiled_runtime_preserves_host_shots(self):
         from llvqm.control_runtime import runtime_options
         src = """llq 2

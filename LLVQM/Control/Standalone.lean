@@ -133,10 +133,11 @@ private def prepend (p : RuntimeProgram) (text : String) : Result RuntimeProgram
   return {p with blocks}
 
 def run (program : Result Source.Lowered) (args : List String) (limit := 20)
-    (edits := "") (expectedSize : Option Nat := none) (stageText := "") : IO UInt32 :=
+    (edits := "") (expectedSize : Option Nat := none) (stageText := "")
+    (bindings : IR.Bindings := []) : IO UInt32 :=
   launch (do
     let r ← program
-    let plan ← Source.prepareLinked (← prepend r.program stageText) edits [] limit
+    let plan ← Source.prepareLinked (← prepend r.program stageText) edits bindings limit
     if expectedSize.any (· != plan.size) then throw "linked control plan size mismatch"
     return plan) args
 

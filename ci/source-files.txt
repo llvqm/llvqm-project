@@ -188,6 +188,7 @@ examples/qrepeat-v2.llq
 examples/rotations.llq
 examples/runtime-family.llq
 examples/select.llc
+examples/turn-v2.llq
 examples/warnings.llq
 examples/wide.llq
 lake-manifest.json

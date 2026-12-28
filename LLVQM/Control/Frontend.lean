@@ -332,11 +332,13 @@ private def location (ref : Syntax) : CommandElabM String := do
 private def located (ref : Syntax) (x : Term) : CommandElabM Term := do
   `(.site $(quote (← location ref)) $x)
 
-private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (Array Term) := do
+private partial def statements (initial : Scope) (seq : Syntax) (outer := false) :
+    CommandElabM (Array Term) := do
   let items ← if seq.isOfKind ``Parser.Term.doSeqIndent then pure seq[0].getArgs
     else if seq.isOfKind ``Parser.Term.doSeqBracketed then pure seq[1].getArgs
     else throwErrorAt seq "expected a do block"
   let mut s := initial
+  let mut angles : Std.HashSet String := {}
   let mut body := #[]
   for item in items do
     let st := item[0]
@@ -408,7 +410,19 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
           let xs ← args.mapM (expression s)
           result ← `(.call none false none $(quote target) [$xs,*])
         else result ← `(.ret $(← expression s e))
-    else if kind == ``Parser.Term.doExpr then result ← effect s st[0]
+    else if kind == ``Parser.Term.doExpr then
+      let (fn, args) := application st[0]
+      if fn == `qparam then
+        unless outer && body.size == angles.size do
+          throwErrorAt st "qparam declarations must precede the body of a control definition"
+        unless args.size == 1 do throwErrorAt st "expected qparam NAME"
+        let name ← named args[0]!
+        unless IR.ident name && name != "pi" && name != "π" do
+          throwErrorAt args[0]! "invalid angle parameter '{name}'"
+        if angles.contains name then throwErrorAt st "duplicate angle parameter '{name}'"
+        angles := angles.insert name
+        result ← `(.angleParam $(quote name))
+      else result ← effect s st[0]
     else throwErrorAt st "unsupported control statement"
     body := body.push (← located st result)
   return body
@@ -445,7 +459,7 @@ private def definition (name : Name) (cmd : Syntax)
   let ret ← layout cmd[5]
   let doTerm := cmd[7]
   unless doTerm.isOfKind ``Parser.Term.«do» do throwErrorAt doTerm "expected a control do block"
-  let body ← statements ⟨name, locals, hosts⟩ doTerm[1]
+  let body ← statements ⟨name, locals, hosts⟩ doTerm[1] true
   `(LLVQM.Control.Source.Fn.mk $(quote name.toString) [$params,*] $ret [$body,*])
 
 private def argument (arg : Syntax) : CommandElabM Term := withRef arg do

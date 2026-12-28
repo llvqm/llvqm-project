@@ -145,7 +145,7 @@ def _lower(programs, bindings, max_qubits, level=0, *, keep=None, maps=None, arc
             # Preserve the closures. At startup Lean constructs the same body
             # with this gate-only prefix before checking any gate edits.
             details["prelude"] = [op for p in bound[:-1] for op in p["blocks"][0]["ops"]]
-            details["layout"] = before
+            details["layout"] = logical_link.join([*bound[:-1], programs[-1]], None)[0]
         if lto:
             if keep is not None:
                 for i, part in enumerate(parts):
@@ -552,7 +552,8 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
             maps[-1] = SourceMap.start(programs[-1], program.locations(details))
     control = None
     if programs[-1]["format"] != "llvqm.ir/1":
-        control = program, details, (), max_qubits
+        host_bindings = _circuit_bindings(programs, bindings)[-1] if details.get("hosts") else ()
+        control = program, details, host_bindings, max_qubits
     elif target and target.sdk:
         raise Error("--lean-sdk requires a version 2 executable")
     circuits = _lower(programs, bindings, max_qubits, level, keep=keep, maps=maps, arch=arch, tune=tune,

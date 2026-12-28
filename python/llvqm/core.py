@@ -751,8 +751,8 @@ def _bind_step(ir, bindings, *, record=True):
     bindings = [list(pair) for pair in bindings]
     if ir["format"] != "llvqm.ir/1":
         from .control_opt import gate_kernel, restore
-        if ir["format"] != "llvqm.ir/2":
-            raise Error("a source host program does not take angle bindings")
+        if ir["format"] not in ("llvqm.ir/2", "llvqm.host-layout/1"):
+            raise Error("unsupported control format for angle binding")
         result = restore(ir, gate_kernel(ir, "bind", bindings=bindings))
     else:
         result = kernel(ir, "bind", bindings=bindings)
@@ -1029,8 +1029,10 @@ def export(ir, fmt, bindings=(), *, target=None, version="3.0", consumer=None, g
     if inputs is not None or input_bits is not None:
         raise Error("--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output")
     if v2:
-        if bindings or fmt not in ("llcir", "llqir", "ir", "json"):
-            raise Error(f"unsupported version 2 export to {fmt!r} or bound data output")
+        if fmt not in ("llcir", "llqir", "ir", "json"):
+            raise Error(f"unsupported version 2 export to {fmt!r}")
+        if bindings:
+            ir, _ = _bind_step(ir, bindings.items() if isinstance(bindings, dict) else bindings, record=False)
         flags = "--llcir2" if fmt == "llcir" else "--llqir2"
         text = _ir_text(ir)
         _check_text(text, flags)

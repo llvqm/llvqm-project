@@ -172,6 +172,8 @@ inductive Stmt where
   | alloc (name : String)
   | quantum (name : String) (wires : List String) (angles : List String)
   | staticFor (binder : String) (domain : StaticDomain) (body : List Stmt)
+  /-- An angle name belongs to the selected circuit, independent of its runtime ports. -/
+  | angleParam (name : String)
 
 structure Fn where
   name : String

@@ -270,7 +270,26 @@ of prior `draws`. A measurement or reset includes its `sample`, `p1` and
 `bit`. Repeated visits to one site have distinct step and draw indices.
 A trace can expose intermediate measurements, including private resets.
 
-Use `--bind theta=pi/2` for an angle parameter in an IR document. The
+### Declare and bind angles
+
+Declare each free angle with `qparam NAME` at the start of an LLQ 2
+`control def`, before any other statements. Use the name in a gate's
+angle string. For example, [turn-v2.llq](../examples/turn-v2.llq) uses
+`qparam theta` and `applyGate .ry [q] ["theta"]`. A helper can declare its
+own angles. Identical names in expanded definitions share one binding.
+Duplicate declarations in a single definition and the constants `pi` and
+`π` are rejected. Angles are separate from runtime inputs.
+
+Compile once and vary the binding across runs, or bind at link time for a
+standalone executable. The following runs print `1` and `0` respectively.
+
+```sh
+bin/llvqm compile examples/turn-v2.llq -o turn.llqir
+bin/llvqm run turn.llqir --bind theta=pi/3 --samples .2
+bin/llvqm run turn.llqir --bind theta=0 --samples .2
+```
+
+Use one `--bind NAME=ANGLE` per declared parameter. The
 [execution plan](../LLVQM/Control/Plan.lean) checks the bindings and
 coefficient assumptions of every gate before stepping, even on branches
 that the shot skips. The state-vector limit defaults to 20 qubits.
@@ -468,6 +487,7 @@ branch always has two checked edges, even for a literal condition.
 | Calls | `let y ← helper x`, `return helper x` or `let y ← host leanFn x` |
 | Exits | `return value`, `return ()` or `fail "diagnostic"` |
 | LLQ 2 only | `let q ← qubit`, `gate .h q`, `cx a b`, `applyGate .rz [q] ["pi/2"]`, `barrier [a, b]`, `reset q`, `let bit ← measure q` |
+| LLQ 2 angle declarations | [`qparam theta`](#declare-and-bind-angles) at the start of a definition |
 | LLQ 2 static expansion | [Helper parameters of type `Qubit` and `qfor static`](#reuse-wires-and-expand-a-finite-loop) |
 | LLQ 2 runtime loops | [`qwhile condition using [a, b] do` and `qrepeat using [a]`](#restrict-the-wires-of-a-runtime-loop) |
 
