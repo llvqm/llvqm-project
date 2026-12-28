@@ -28,8 +28,9 @@ feedback capabilities and readout. Inspect a profile with
   puts wire 0 first. A decimal histogram key encodes wire 0 in its least
   significant bit. Pass the encoding explicitly, even for a two-character key.
 * **H2-1** uses a finite, statically allocated QIR 2.0 subset checked offline
-  with [Quantinuum's checker](https://github.com/Quantinuum/quantinuum-qircheck)
-  and LLVM. Install `python/requirements-h2.txt` with Python 3.12 and set
+  with LLVM and the [native H2 reader](../Driver/H2Read.lean). The Python API
+  and integration tests also run [Quantinuum's checker](https://github.com/Quantinuum/quantinuum-qircheck)
+  from `python/requirements-h2.txt` with Python 3.12. Set
   `LLVM_BIN` if LLVM is outside the search path. A successful LLVQM QIR parse
   alone is insufficient. For instance the integration fixtures distinguish
   an unsupported SX call and duplicate output record labels on different paths.

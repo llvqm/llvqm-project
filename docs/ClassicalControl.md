@@ -121,8 +121,8 @@ programs with callbacks. Gate passes still support their existing fences.
 The checker validates each transformed IR. Every finite backend must
 derive a new range plan using the selected graph, actual inputs and target.
 The Lean results under `Exact.Rewrite` prove the local merge, substitution,
-branch, dead assignment and invariant conditions. The Python pass selector
-and its search for these conditions remain outside that proof boundary.
+branch, dead assignment and invariant conditions. The CLI and Python pass selectors
+and their search for these conditions remain outside that proof boundary.
 
 Stepping, budgets and execution events count the selected instructions
 and terminators. Removed instructions have no stop. A moved instruction
@@ -941,8 +941,8 @@ instructions consume none. For replay, keep the program, inputs, angle
 bindings and explicit sample row together. A trace marks each host call.
 Replaying such a program also needs its trusted Lean environment.
 
-Version 1 keeps its [preallocated rows](../python/llvqm/core.py) from
-Python's `random.Random(seed)`. The [version 2 stream](../LLVQM/Control/Interpreter.lean)
+Version 1 uses [preallocated rows](../Driver/Sampling.lean) with the same
+integer-seeded MT19937 sequence as Python's `random.Random(seed)`. The [version 2 stream](../LLVQM/Control/Interpreter.lean)
 computes each draw on demand so the length of one shot cannot shift the
 next. The seed, shot and draw are nonnegative integers. Use the low 64 bits
 and unsigned arithmetic modulo 2⁶⁴. Shot and draw indices start at zero.
@@ -988,7 +988,8 @@ limit input to 16 MiB. Every resulting graph passes the common checker.
 Use `--to llcir` to require the classical subset. Gate-free controllers
 with no quantum resources run without a state vector.
 
-* **OpenQASM 3.0 and 3.1** require the optional `openqasm3[parser]` package.
+* **OpenQASM 3.0 and 3.1** use a built-in parser in the native CLI.
+  Python callers need the optional `openqasm3[parser]` package.
   Use top-level declarations, scalar Boolean and unsigned inputs of 1–64
   bits, `uint[64]` and Boolean locals, statically indexed bit and qubit
   registers, stores, comparisons, Boolean operations, `if`, `while`,
@@ -996,7 +997,8 @@ with no quantum resources run without a state vector.
   `output bit` declarations in public order. Without them, bit registers
   except `llvqm_internal` supply the output. Local cells start at zero.
   The only include is `stdgates.inc`. No user functions or dynamic indexing.
-* **QPY** additionally requires Qiskit. Load one circuit with bound gate
+* **QPY** uses the native binary reader in the CLI and Qiskit in Python.
+  Load one circuit with bound gate
   angles, top-level typed variables, captured wires, bit and variable
   stores, if/else and while blocks. The reader follows the capture maps and
   translates this subset into the same structured input language. Public

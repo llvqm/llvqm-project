@@ -8,11 +8,15 @@ from the CLI, Python or a self-contained English and Japanese HTML report.
 
 [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) include a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. [Build and verify a new bundle](docs/Verification.md#check-a-linux-x86_64-bundle) from its matching source archive. Keep the hidden `.lake` directory when moving it.
 
-For the upcoming native archives, see [offline installation and qualification](docs/NativeDistribution.md). These test builds remain unsigned.
+In this checkout, `bin/llvqm` runs the [native Lean driver](Driver/Native.lean).
+Run `bin/llvqm --capabilities` to inspect the build, supported commands and
+integrations. The [v0.1.3 compatibility matrix](docs/NativeCompatibility.md)
+lists the tested inputs and outputs. See [offline installation and qualification](docs/NativeDistribution.md)
+for standalone and embedded test builds. These archives remain unsigned.
 
 ## Build a standalone executable
 
-With Lean 4.36.0, Python 3.12, LLVM (`clang`, `llvm-link`, `opt`) and a system
+With Lean 4.36.0, LLVM (`clang`, `llvm-link`, `opt`) and a system
 C toolchain installed, run these commands from the source root.
 
 ```sh
@@ -31,7 +35,9 @@ host. The program runs without LLVQM, Lean, Python or LLVM installed.
 
 New [developer archives](docs/RustLinker.md#build-a-developer-archive)
 include a prebuilt Rust linker for the developer host. Add `--linker=rust`
-to a link command to select it. The installed helper needs no Cargo.
+in a checkout to select it. A checkout uses `--linker=lean` by default.
+The native distributions select the bundled Rust helper by default.
+The installed helper needs no Cargo.
 
 For version 2 the driver uses `leanc` and the static runtime built by
 `lake build`. A [standalone controller](docs/HostLink.md#link-a-version-2-program)
@@ -138,7 +144,7 @@ llvqm pair.llqir -o pair
 
 The first command uses the `Prepare.oq` built above. The last command prints
 `11`. To build on another host, copy just `pair.llqir` to a machine with
-LLVQM, Python, LLVM and a system C toolchain. The original sources, objects
+LLVQM, LLVM and a system C toolchain. The original sources, objects
 and external Lean compiler are unnecessary for this step.
 
 ## Inspect compilation stages
@@ -264,15 +270,11 @@ logical output mapping and the checked candidate metrics. See
 [target selection and tuning](docs/Guide.md#target-selection-and-tuning)
 for the cost models, dependencies and limits of the checks.
 
-Use Lean 4.36.0 with Lake, Python 3.12 and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `python3.12-venv`, `build-essential`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
+Use Lean 4.36.0 with Lake and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `build-essential`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
 
 ```sh
 elan toolchain install "$(cat lean-toolchain)"
 lake build
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r python/requirements.txt \
-  -r python/requirements-h2.txt -r python/requirements-metrics.txt
-.venv/bin/python -m pip check
 export LLVM_BIN=/usr/lib/llvm-18/bin
 bin/llvqm --version
 bin/llvqm build examples/bell.llq --target all --jit --samples .25,.25 \
@@ -280,19 +282,31 @@ bin/llvqm build examples/bell.llq --target all --jit --samples .25,.25 \
 bin/llvqm verify-build bell.json
 ```
 
-The requirement files lock every Python package, including transitive dependencies, with SHA-256 hashes, so pip installs them in hash-checking mode. To change a version, edit the matching `.in` file and regenerate the `.txt` file with the `pip-compile` command in its header.
-
 The Bell example returns `11` on these draws. Open `bell.html` offline to inspect each candidate, the chosen route, measurements and validation results. Keep `bell.json` next to the run directory named in it. Each invocation uses a fresh directory under `llvqm-build/`.
 
 | Profile | Accepted file | Constraint examples |
 | --- | --- | --- |
 | IBM Kingston | `kingston.qasm` | Physical OpenQASM 3, directed CZ coupling, restricted feedback |
 | IonQ Forte | `forte.json` | Native gates in turns, implicit final readout |
-| Quantinuum H2-1 | `h2.bc` | Adaptive QIR 2.0, LLVM and Quantinuum checks |
+| Quantinuum H2-1 | `h2.bc` | Adaptive QIR 2.0, LLVM and [profile checks](docs/Artifacts.md#h2-bitcode) |
 
 A build keeps each successful file. A violation gives exit 1 even if another device passed. Invalid CLI arguments give 2, and an unverified result with no definite failure gives 3. Only a fully successful run gives 0. The [pinned profiles](profiles/README.md) describe offline checks. No job is submitted, and live calibration, availability and hardware acceptance remain unknown.
 
-For the [Python API](docs/Build.md), run `PYTHONPATH=python .venv/bin/python` from the same directory.
+For the optional [Python API](docs/Build.md), including Qiskit and
+Quantinuum's validator, install Python 3.12 with venv support. The test
+suites use this environment too.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt \
+  -r python/requirements-h2.txt -r python/requirements-metrics.txt
+.venv/bin/python -m pip check
+PYTHONPATH=python .venv/bin/python
+```
+
+The requirement files lock direct and transitive packages with SHA-256
+hashes. To change a version, edit the corresponding `.in` file and run
+the `pip-compile` command in the generated file's header.
 
 ```python
 import llvqm
@@ -369,7 +383,7 @@ for the checked range invariant and the guarantees at each backend boundary.
 
 ## Build and run your first circuit
 
-The root Lake project has no external package dependencies. With Python 3.12 on the path, these local commands work without the device adapters. The `.llq` format is a Lean DSL. The circuit examples below start with `llq 1`. See [migration](docs/Guide.md#migration-to-010) for older input and package versions.
+The root Lake project has no external package dependencies. These local commands need only the pinned Lean toolchain and Lake. The `.llq` format is a Lean DSL. The circuit examples below start with `llq 1`. See [migration](docs/Guide.md#migration-to-010) for older input and package versions.
 
 ```sh
 lake build
@@ -445,13 +459,12 @@ The standalone intermediate representation (IR) in `.llqir` stores the qubit cou
 
 ## Convert circuits and run native code
 
-Install the Python adapters to import OpenQASM, work with QPY and Gymnasium, and run the Aer tests. The launcher automatically uses the project's `.venv`. Set `LLVQM_PYTHON` to select a different interpreter.
-
-The commands below use the IR file created in the previous section.
+The native CLI reads and writes the supported OpenQASM and QPY subsets
+directly. Gymnasium and the independent Aer tests use the optional Python
+environment. The commands below use the IR file created in the previous
+section.
 
 ```sh
-test -d .venv || python3.12 -m venv .venv
-.venv/bin/python -m pip install -r python/requirements.txt
 bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.ll
 bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.qasm
 bin/llvqm export /tmp/adaptive.llqir -o /tmp/adaptive.qpy

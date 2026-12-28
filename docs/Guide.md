@@ -467,7 +467,7 @@ Use `llvqm -S --stage qir Bell.llqir` to generate QIR or
 
 Both `llvqm` and `qlink` accept a single `.llqir` or `.llcir` as the entire
 link input. The installed LLVQM kernel rechecks the data. Version 1 needs
-Python, LLVM and the system C toolchain. Version 2 compiles a Lean driver
+LLVM and the system C toolchain. Version 2 compiles a Lean driver
 with the embedded data. Neither needs the original modules.
 The program is already selected, so omit `--entry`. For a saved `.llqir`
 main program, each [`--stage FILE.llqir`](LogicalLTO.md) prepends a saved
@@ -1393,7 +1393,9 @@ reports the same JSON on both commands. Plain `verify` still validates only the 
 
 A QPY file must contain one Qiskit circuit with all parameters bound. Import checks the top-level circuit header before loading. Both directions limit the top-level circuit to 100,000 qubits and classical bits combined.
 
-On Linux, Qiskit loads and converts QPY in a separate process with an address-space limit of 1 GiB or the inherited limit if lower. This includes allocation for nested circuits. A large valid file can also reach this limit. On other platforms only the top-level header is checked before loading. Nested QPY data from an untrusted source can exhaust memory there. Use a memory-limited environment for such files.
+The native CLI reads [QPY](../Driver/QpyRead.lean) directly and writes
+[version 13](../Driver/QpyWrite.lean). The Python API uses Qiskit.
+On Linux, the Python API loads and converts QPY in a separate process with an address-space limit of 1 GiB or the inherited limit if lower. This includes allocation for nested circuits. A large valid file can also reach this limit. On other platforms only the top-level header is checked before loading. Nested QPY data from an untrusted source can exhaust memory there. Use a memory-limited environment for such files.
 
 The writer assigns private bits densely, even when the IR measurement IDs have gaps. A single block that returns each measurement exactly once measures directly into the requested output order, so Aer can sample terminal measurements in a batch. LLVQM uses `llvqm_internal` for private measurements and `llvqm_out` for public bits. Qiskit displays the highest bit index first within each register. To recover LLVQM order from a counts key, extract the public register and reverse its bit string.
 

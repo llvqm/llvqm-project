@@ -11,9 +11,9 @@ The test names below refer to the [circuit tests](../tests/test_flow.py), [backe
 | 1. Common IR | [Flow](../LLVQM/Flow.lean) validates data dependencies, qubits, angles, coefficients, branches, and outputs. | Run `ci/check.sh core`. The Python test `test_bad_graph` also checks that the validator rejects invalid wires, cycles, and reads of results defined on only one incoming path. |
 | 2. Lean DSL | [Circuit definitions](../LLVQM/DSL.lean), [entry commands](../LLVQM.lean), and [module checks](../Main.lean) | `test_generic_entry`, `test_import_chain`, and `test_bad_source` cover type arguments, dependent types, functions, external imports, entry overrides, and rejection of the legacy syntax. |
 | 3. Measurement and typed output | [Simulator](../LLVQM/Simulator.lean), `Readout`, `measureAll`, and `measureWith` | The Lean tests and `test_readout` cover measurement paths, absent values, sample consumption, and branch limits. `test_reordered_terminal_readout` and `test_projected_terminal_readout` recompile exported circuits with reordered, repeated, omitted, and constant bits. |
-| 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../python/llvqm/source.py) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
-| 5. Backends | [QIR and ORC](../python/llvqm/qir.py), [C runtime](../native/runtime.c), [OpenQASM and QPY](../python/llvqm/qiskit_io.py), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 29 [gates](../LLVQM/Gate.lean), measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
-| 6. Interfaces | [CLI](../python/cli.py), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
+| 4. Persistence and optimization | [Optimization passes](../LLVQM/Optimize.lean), [rule validation](../LLVQM/IR/Rules.lean), and [DSL generation](../Driver/DSLExport.lean) | `test_ir_and_dsl`, `test_exact`, `test_fences`, and `test_replay` check round trips, gate cancellation, exact Rz angle addition, and detection of modified traces. |
+| 5. Backends | [QIR](../Driver/QIR.lean), [ORC](../Driver/ORC.lean), [C runtime](../native/runtime.c), [OpenQASM](../Driver/Qasm.lean), [QPY](../Driver/QpyRead.lean), and [target-specific gate decomposition](../LLVQM/Target.lean) | Run `ci/check.sh interop` and `ci/check.sh native`. They cover Bell circuits, nested branches, joins, all 29 [gates](../LLVQM/Gate.lean), measurement order, private bits, repeated outputs, Qiskit Aer, and LLVM assembly. |
+| 6. Interfaces | [native CLI](../Driver/Native.lean), [typed linking](../LLVQM/QJIT.lean), [Python API](../python/llvqm/core.py), [Gymnasium environment](../python/llvqm/env.py), and [corpus tools](../python/llvqm/corpus.py) | Run `ci/check.sh python` for the core API and replay tests. `test_seeded_env` checks reproducibility. The [linking example](../examples/Linked.lean) exercises typed composition and result decoding. |
 | 7. Proofs and integration | [Separate proof project](../proofs/LLVQMProofs.lean), [axiom audit](../proofs/Audit.lean), [test runner](../ci/check.sh), and [source packaging](../ci/package.py) | Run `ci/check.sh all` for the core, proofs, Python, interoperability, and native execution suites. |
 
 ## General classical control
@@ -50,7 +50,7 @@ The [linker tests](../tests/test_logical_link.py) check the construction,
 invalid stage contracts, both sample paths and the separate entry created
 for a version 2 back edge. Resumption and the actual host callbacks are
 execution tests. The equations above apply to the logical Flow model.
-They do not certify the Python linker, version 2 graph construction,
+They do not certify the driver or linker implementations, version 2 graph construction,
 floating-point rounding or LLVM's native optimizations.
 
 ## Runtime specialization
@@ -272,14 +272,14 @@ The [Kingston pass](../LLVQM/Target.lean) binds symbolic angles and decomposes g
 - [`realize_matrix`](../proofs/LLVQMProofs/Kingston/Realize.lean) reads back the emitted gate and barrier instructions and proves equality including global phase. [Angles](../proofs/LLVQMProofs/Kingston/Angles.lean) connects the supplied parameter values and exact π reduction to the input matrix.
 - `realize_preserves` includes measurements and resets. [`kingston_preserves_walk`](../proofs/LLVQMProofs/Kingston/Flow.lean) extends that result to all blocks and branch paths, including joins and public readout. It also proves that the qubit count, registers and number of blocks are preserved.
 
-The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends at the validated output IR. The Python OpenQASM writer, external hardware scheduling, and floating-point execution remain outside its scope.
+The [axiom audit](../proofs/Audit.lean) checks all four results. The proof ends at the validated output IR. The OpenQASM writers, external hardware scheduling, and floating-point execution remain outside its scope.
 
 ## From input to physical program
 
 Each proposed optimization, placement and route is a hint. [The Lean checker](../LLVQM/Target/Check.lean) reconstructs it from the validated input, bindings and profile. [The pipeline theorem](../proofs/LLVQMProofs/Pipeline.lean) `LLVQM.Target.Check.rebuild_sound` relates the successful reconstruction to the logical circuit under its stated model assumptions. [Transport](../proofs/LLVQMProofs/Transport.lean) follows the state embedding through routing, observations and joins. The proof preserves the ordered paths, public bits and weights, including arbitrary logical inputs. Exact matrix checks between observations keep the scalar phase of `u3`.
 
 For [exact phase correction](Phase.md), `Phase.allocation_sound` establishes a free, in-range address and the initialization and restoration conditions. The baseline must exhibit a determinant obstruction to allocate the wire. An optional proposal must exhibit a nonzero debt and pass the determinant test in every segment.
-[`Native.corrections_agree`](../proofs/LLVQMProofs/Native.lean) proves that both successful corrections implement the same operator on the initialized subspace, including its scalar, and the auxiliary wire returns to zero. Python ranks the checked candidates. The theorem applies to either choice and makes no claim of cost optimality.
+[`Native.corrections_agree`](../proofs/LLVQMProofs/Native.lean) proves that both successful corrections implement the same operator on the initialized subspace, including its scalar, and the auxiliary wire returns to zero. Both the native driver and the Python API rank the checked candidates. The theorem applies to either choice and makes no claim of cost optimality.
 
 The explicitly selected [standalone pipeline](../proofs/LLVQMProofs/Standalone.lean)
 binds the residual to the emitted program. `Projective.rebuild_segments`
@@ -309,8 +309,13 @@ The audited declarations cover the optimizer registry, placement, routing, phase
 | `proofs` | Proof build, registered rule checks, kernel replay, axiom audit, statement checks and attempts to evade the audit |
 | `python` | Core API, search, debugger, reports, UX thresholds and packaging |
 | `interop` | Qiskit, Aer, OpenQASM, placement, phase, routing, Kingston and Forte |
-| `native` | LLVM ORC, H2 bitcode, comparison, reduction and typed linking |
+| `native` | LLVM ORC, H2 bitcode, comparison, reduction, typed linking and the [CLI compatibility matrix](NativeCompatibility.md) |
 | `all` | The preceding suites, with the audit evasion tests counted among the [integration tests](../tests/test_release.py), and CLI, Python and HTML checks in the extracted candidate. CI also builds and smoke-tests the Linux bundle. |
+
+A separate [native distribution workflow](NativeDistribution.md) builds
+unsigned archives and tests both layouts. Its Linux and WSL2 jobs must
+observe the same Linux archive. These checks cover the installed CLI with
+an empty tool path.
 
 [Audit.lean](../proofs/Audit.lean) checks the results listed in [statements.json](../proofs/statements.json).
 That file pins the ordered theorem list and a SHA-256 digest of each type. [definitions.json](../proofs/definitions.json)

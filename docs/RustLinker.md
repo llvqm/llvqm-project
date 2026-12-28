@@ -1,6 +1,6 @@
 # A Rust linker for LLVQM
 
-**Design draft · baseline `0c65d74a17e0` (v0.1.3 toolchain).** Keep
+**Design and implementation · baseline `0c65d74a17e0` (v0.1.3 toolchain).** Keep
 `qlink`, `llvqm qlink` and the default `llvqm INPUT…` command. For a host
 executable, give a private Rust program the generated translation units,
 target and expected executable index. It builds and checks a candidate in
@@ -9,8 +9,11 @@ a private directory. The driver alone installs the result.
 The [experimental Rust crate](../native/qlink/Cargo.toml) implements
 steps 1–3 and the packaging part of step 4. Use `--linker=rust` for QIR and LLQ 2 / LLC 2 executables,
 including Lean callbacks, [host LTO](HostLTO.md) and macOS cross-CPU
-links. The default `--linker=python` works without Rust. With explicit
-Rust selection a missing helper or failed link stops the build.
+links. A source build defaults to `--linker=lean`, which executes the
+compiler plan directly. The old `--linker=python` spelling selects the same
+plan for compatibility. Neither invokes Python. The offline native bundle
+defaults to `--linker=rust`. If selected, the helper must be present and
+the link must succeed.
 
 ## Use the Rust linker
 
@@ -49,10 +52,11 @@ running the compiler or writing outputs. When the direct input headers
 do not identify the selected dependencies, the preview labels a
 representative callback plan. Use `-v` for the actual commands.
 
-The [driver adapter](../python/llvqm/rust_link.py) looks first for
+In a checkout, the [driver adapter](../Driver/RustLink.lean) looks first for
 `.lake/build/bin/llvqm-link` and then for `native/qlink/target/debug/llvqm-link`.
 Set `LLVQM_RUST_LINKER` to select a specific helper instead, for example
-a release build. The driver never runs Cargo. The helper is only needed
+a release build. A native distribution uses the helper in its own inventory.
+The driver never runs Cargo. The helper is only needed
 at link time. The [comparison tests](../tests/test_rust_link.py) use the
 debug build and check saved intermediates, executable indexes, output
 bits, traces, session steps and preservation of existing files on error.
@@ -100,9 +104,9 @@ licenses. Keep the notices with the component.
 The private `--link-native` entry point in the Lean executable passes
 a staged `llvqm.link/1` request to the adjacent helper. The smoke test
 replays a real link with Python and Cargo absent from PATH, then runs
-the application alone with an empty PATH. The public commands still use
-Python for argument handling, selection and emission. The separate
-native CLI migration tracked in #209 remains open.
+the application alone with an empty PATH. The public commands use Lean
+for argument handling, selection and emission. The [distribution tests](NativeDistribution.md)
+exercise the public CLI in both native layouts.
 
 ### Full LTO and macOS target SDKs
 
@@ -130,7 +134,7 @@ qlink --linker=rust -arch x86_64 -mmacosx-version-min=15.0 -fhost-lto \
   --lean-sdk "$intel_sdk" Hit.oq -L. -ldecisions -o hit-intel
 ```
 
-The [macOS SDK provider](../python/llvqm/macos.py) checks the Lean
+The [macOS SDK provider](../Driver/ControlSDK.lean) checks the Lean
 version, platform and library slices and rebuilds or reuses the LLVQM
 runtime for the requested minimum. Rust uses the developer's
 `xcrun --sdk macosx clang` with the target headers and archives. The
@@ -140,10 +144,11 @@ For the five build/run routes see the [host matrix](HostMatrix.md).
 
 ## Scope
 
-Today [`bin/qlink`](../bin/qlink) reaches [`Main.lean`](../Main.lean),
-which dispatches public commands to [`python/cli.py`](../python/cli.py).
-[`qlink.py`](../python/llvqm/qlink.py) shares parts of the pipeline with
-`-S`. [`native/qlink.c`](../native/qlink.c) runs shots **inside the
+[`bin/qlink`](../bin/qlink) reaches [`Main.lean`](../Main.lean).
+The [native driver](../Driver/Native.lean) dispatches to
+[`HostLink.lean`](../Driver/HostLink.lean), sharing checked inputs and lowering
+with [`-S`](../Driver/Stages.lean). The Python API keeps its own
+[adapter](../python/llvqm/rust_link.py). [`native/qlink.c`](../native/qlink.c) runs shots **inside the
 generated executable**. Keep that C code and the existing system linkers.
 
 ```text
@@ -164,7 +169,7 @@ LLVQM driver                Rust llvqm-link              Host tools
 
 | Responsibility | Owner after the change |
 | --- | --- |
-| Public options, response files, diagnostics, exit status, output conflicts and publication | LLVQM driver. Use Python as the development reference and Lean for the [planned native CLI](https://github.com/llvqm/llvqm-project/issues/209). |
+| Public options, response files, diagnostics, exit status, output conflicts and publication | [Lean driver](../Driver/Native.lean), checked against the [released CLI](NativeCompatibility.md). |
 | Source order, `.oq` and `.aq` imports, ABI profiles, entry and stage selection, specialization, callbacks and module initializers | Shared LLVQM frontend. Keep Lean's module reader and the existing object contracts. |
 | Checking, binding, logical composition and `-flto`, optimization, numeric lowering, QIR and C emission, debug locations | LLVQM compiler and [checker](Verification.md#separate-checker-executable). |
 | Ordered native inputs, compiler and linker arguments, bounded parallel execution, `-fhost-lto`, target runtime selection, executable and LTO product checks | Rust linker. The host toolchain still generates the machine code. |
@@ -196,10 +201,9 @@ rules in one place.
   flags. The [logical linking proofs](Verification.md#coherent-linking)
   have no claim about native code generation.
 
-This boundary also isolates the remaining #209 work. The current Python
-code that generates C, QIR and metadata still needs a native implementation
-for a Python-free distribution. Replacing the linker alone cannot remove
-that dependency.
+The native CLI emits C, QIR and metadata before launching the helper.
+The optional Python implementation uses the same protocol for independent
+comparisons.
 
 ## Private interface
 
