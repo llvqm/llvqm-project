@@ -1,4 +1,5 @@
 import Driver.Source
+import Driver.FloatText
 import LLVQM.Simulator
 
 namespace LLVQM.CLI
@@ -87,10 +88,11 @@ def slots (ir : Json) : Nat :=
 
 def samples (text : String) : IO (Array Float) := do
   if text.isEmpty then return #[]
-  let decoder := Number.decimal <* Std.Internal.Parsec.eof
+  let decoder := Number.exactLiteral <* Std.Internal.Parsec.eof
   let mut row := #[]
   for raw in text.splitOn "," do
-    let .ok x := decoder.run raw.trimAscii.copy | usage "expected comma-separated draws in [0,1)"
+    let .ok (q, _) := decoder.run raw.trimAscii.copy | usage "expected comma-separated draws in [0,1)"
+    let x := IR.binary64 q
     checkOption (0 <= x && x < 1) "samples must be in [0,1)"
     row := row.push x
   return row

@@ -1,6 +1,6 @@
 import Driver.Optimize
 import Driver.Warnings
-import Driver.Run
+import Driver.Checkpoint
 import Driver.QIRRead
 
 namespace LLVQM.CLI
@@ -89,23 +89,13 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
   publishTool r a (irText ir).toUTF8 ir info level fmt
   return 0
 
-def validateOriginal (r : Runtime) (ir : Json) (bindings : IR.Bindings) (limit : Nat) : IO Unit := do
-  if !legacyIR ir then
-    let n := number ir "qubits"
-    require (n <= min limit 24) s!"qlink capacity exceeded: {n} qubits (--max-qubits {limit}, hard limit 24)"
-  if portableIR ir then
-    let text := ir.compress ++ "\n" ++ (toJson (bindings,limit)).compress ++ "\n"
-    let count ← r.invoke #["--prepare-shot"] text
-    require (count.trimAscii.copy.toNat? == some (staticSize ir)) "native plan size disagrees with checked IR"
-  else discard <| Gate.request r ir "lower" [("bindings", toJson bindings)]
-
 def operate (r : Runtime) (d : Diagnostics) (a : Arguments) (policy : Policy) (p : Program)
     (c : Option Channel) : IO UInt32 := do
   warnPrograms r d a #[p]
   if a.command == "verify" then return ← verify p
   if p.hosted && !["inspect", "run"].contains a.command then discard <| p.portable
   if a.command == "run" && a.any ["--save-checkpoint","--restore-checkpoint"] then
-    return ← run r a p c
+    return ← Checkpoint.run r d a p policy
   let track := a.debug || policy.reporting || policy.requested || (p.control && a.command == "export")
   let mut info ← if track then SourceMap.start r p else pure {}
   let mut selected := p

@@ -93,7 +93,7 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") :
       let (row, next) := LegacyRng.row (drawCount p.ir) rng
       explicit := some row
       rng := next
-    let row := Json.mkObj [("seed", toJson seed), ("shot", toJson i), ("samples", toJson explicit)]
+    let row := Json.mkObj [("seed", toJson seed), ("shot", toJson i), ("samples", toJson (← explicit.mapM fun xs => xs.mapM floatJson))]
     if i == 0 then
       if p.hosted then c.send gateChanges
       let cfg := Json.mkObj [("inputs", bits), ("bindings", toJson bindings),
@@ -125,9 +125,6 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") :
 def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel)
     (gateChanges := "") : IO UInt32 := do
   if !p.control then checkOption (!a.has "--inputs") "--inputs requires version 2 control"
-  if a.any ["--save-checkpoint", "--restore-checkpoint"] then
-    checkOption (p.control && !p.hosted) "checkpoints require portable IR version 2"
-    fail "checkpoint files are unavailable in this build"
   if p.control && a.has "--samples-file" then usage "live execution accepts --samples or --seed"
   if a.has "--jit" then fail "execution with --jit requires the LLVM ORC integration"
   if !p.control && !a.any ["--max-steps", "--session"] && (← a.natural "--trace-limit") == 0 then
@@ -137,5 +134,15 @@ def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel)
   withChannel {cmd := r.exe.toString, args := #["--shot-session", mode], inheritEnv := false} "" fun c => do
     c.send p.ir.compress
     controlRun a p c
+
+def validateOriginal (r : Runtime) (ir : Json) (bindings : IR.Bindings) (limit : Nat) : IO Unit := do
+  if !legacyIR ir then
+    let n := number ir "qubits"
+    require (n <= min limit 24) s!"qlink capacity exceeded: {n} qubits (--max-qubits {limit}, hard limit 24)"
+  if portableIR ir then
+    let text := ir.compress ++ "\n" ++ (toJson (bindings,limit)).compress ++ "\n"
+    let count ← r.invoke #["--prepare-shot"] text
+    require (count.trimAscii.copy.toNat? == some (staticSize ir)) "native plan size disagrees with checked IR"
+  else discard <| Gate.request r ir "lower" [("bindings", toJson bindings)]
 
 end LLVQM.CLI

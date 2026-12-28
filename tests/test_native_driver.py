@@ -185,6 +185,34 @@ class NativeDriver(unittest.TestCase):
                       self.invoke("-S", "--stage", "all", EX/"feedback.llq", status=1))
         self.assertEqual(qir.read_bytes(), previous)
 
+    def test_checkpoint_cross_reader_and_multichunk_state(self):
+        from llvqm import ControlSession
+        from test_control_feedback import gate, measure, single
+
+        src = self.root/"large.llqir"
+        ir = single(gate("h", 12), gate("s", 12), measure("m", 12), bits=["m"], width=13)
+        src.write_text(json.dumps(ir))
+        saved = self.root/"paused.json"
+        draws = [0.750000000001, 1e-7, 0.0]
+        args = ["run", src, "--json"]
+        cursor = self.invoke(*args, "--samples", ",".join(map(str, draws)),
+                             "--max-steps", "2", "--save-checkpoint", saved)
+        self.assertEqual(json.loads(cursor)["steps"], 2)
+        self.assertEqual(json.loads(saved.read_bytes())["row"]["samples"], draws)
+        with ControlSession.restore(ir, saved) as live:
+            result = live.run()
+        with ControlSession(ir, samples=draws) as live:
+            live.advance(2)
+            live.save_checkpoint(saved)
+        self.assertEqual(json.loads(self.invoke(*args, "--restore-checkpoint", saved)), result)
+        data = json.loads(saved.read_bytes())
+        data["cursor"]["draws"] += 1
+        saved.write_text(json.dumps(data))
+        previous = saved.read_bytes()
+        self.assertIn("checkpoint checksum", self.invoke(*args, "--restore-checkpoint", saved,
+                      "--save-checkpoint", saved, "--max-steps", "0", status=1))
+        self.assertEqual(saved.read_bytes(), previous)
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')
