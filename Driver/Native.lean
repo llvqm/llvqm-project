@@ -1,4 +1,5 @@
 import Driver.Run
+import Driver.Inspection
 
 namespace LLVQM.CLI
 open Lean System
@@ -97,6 +98,12 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   if a.any ["-h", "--help"] then
     IO.println s!"usage: llvqm {a.command} INPUT [options]"
     return 0
+  d.input.set a.input
+  a.banner
+  if a.command == "driver" && a.any ["-E", "-fsyntax-only"] then
+    checkOption (!a.files.isEmpty) "expected at least one input"
+    checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length == 1) "conflicting driver modes"
+    return ← inspectSources r d a
   if toolCommands.contains a.command then return ← tool r d a
   usage s!"unknown command or option, see llvqm --help"
 

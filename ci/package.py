@@ -83,7 +83,10 @@ REQUIRED = V013_REQUIRED | {
     "ci/native_smoke.sh", "tests/test_native_bundle.py", "docs/NativeDistribution.md",
     "ci/native_qualification.py", ".github/workflows/native.yml", "tests/test_native_qualification.py",
     "Driver/Help.txt", "tests/test_native_driver.py", "ci/native_bundle.py", "native/inventory.c",
-    *("Driver/"+name+".lean" for name in ("Runtime", "Arguments", "Diagnostics", "Source", "Sampling", "Run", "Native")),
+    *("Driver/"+name+".lean" for name in (
+        "Arguments", "Diagnostics", "Inspection", "Modules", "Native", "Run",
+        "Runtime", "Sampling", "Source",
+    )),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
     "ci/macos_rehearsal.py", "tests/test_macos_rehearsal.py", "ci/macos/Rehearsal.md",

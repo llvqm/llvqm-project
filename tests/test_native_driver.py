@@ -97,6 +97,22 @@ class NativeDriver(unittest.TestCase):
         self.assertEqual(self.invoke("run", EX/"first-hit-v2.llq", "--inputs", '{"want":true}',
                                      "--samples", ".25,.75"), "1\n")
 
+    def test_inspection_cycle_and_partial_output(self):
+        a, b = self.root/"A.llq", self.root/"B.llq"
+        a.write_text("llq 1\nimport B\n")
+        b.write_text("llq 1\nimport A\n")
+        report = self.invoke("-fsyntax-only", a.name, b.name, "-fdiagnostics-format=sarif", status=1)
+        problem, = json.loads(report)["runs"][0]["results"]
+        self.assertIn("cyclic import", problem["message"]["text"])
+        self.assertEqual({location["physicalLocation"]["artifactLocation"]["uri"] for location in
+                          problem["locations"]+problem["relatedLocations"]}, {"A.llq", "B.llq"})
+        b.write_text("llq 1\nimport Missing\n")
+        self.assertIn("unresolved module", self.invoke("-E", EX/"bell.llq", a.name, b.name, status=1))
+        b.write_text("llq 1\n#eval IO.FS.writeFile \"unwanted\" \"bad\"\n")
+        self.invoke("-fsyntax-only", a.name, b.name)
+        self.assertFalse((self.root/"unwanted").exists())
+        self.assertIn("LLVQM.emitEntry bell", self.invoke("-E", EX/"bell.llq"))
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')

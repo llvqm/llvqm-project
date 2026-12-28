@@ -6,6 +6,8 @@ Checker.lean
 Driver/Arguments.lean
 Driver/Diagnostics.lean
 Driver/Help.txt
+Driver/Inspection.lean
+Driver/Modules.lean
 Driver/Native.lean
 Driver/Run.lean
 Driver/Runtime.lean
