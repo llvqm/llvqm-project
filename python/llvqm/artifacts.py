@@ -238,6 +238,17 @@ def verify(program, codec, data):
     return result
 
 
+def _receipt_tools(device, recorded, current):
+    # A native H2 receipt binds the Lean reader and the rules it implements.
+    # Rechecking here still runs the pinned Python validator. Match its
+    # profile, and every LLVM tool, before accepting that receipt format.
+    if device == "h2" and isinstance(recorded, dict) and "llvqm-h2-readback" in recorded:
+        current = dict(current)
+        current["quantinuum-qircheck-profile"] = current.pop("quantinuum-qircheck")
+        current["llvqm-h2-readback"] = "1"
+    return current
+
+
 def recheck(program, codec, path, receipt):
     """Validate an existing file against its receipt and the intended target."""
     path = Path(path)
@@ -249,7 +260,7 @@ def recheck(program, codec, path, receipt):
     if codec.tools:
         # Check before decoding bitcode with a potentially incompatible LLVM.
         recorded = receipt.get("tools")
-        current = codec.tools()
+        current = _receipt_tools(codec.device, recorded, codec.tools())
         if (not isinstance(recorded, dict) or recorded.keys() != current.keys()
                 or not all(isinstance(v, str) and v for v in recorded.values())):
             raise Error("invalid tool versions in artifact receipt")
@@ -258,6 +269,8 @@ def recheck(program, codec, path, receipt):
                 raise UnknownCapability(
                     f"{tool} version differs: recorded {recorded[tool]}, installed {version}")
     result = verify(program, codec, data)
+    if codec.tools:
+        result["tools"] = _receipt_tools(codec.device, recorded, result["tools"])
     result["rounding"] = list(result["rounding"])
     compare(result, {k: v for k, v in receipt.items() if k != "file"})
     return result

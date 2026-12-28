@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from quantinuum_qircheck import qircheck
+
 from llvqm import core, h2, qir
 from llvqm.artifacts import Artifacts, Rounding, radians, recheck, verify
 from llvqm.core import Error, ROOT, ToolUnavailable, block, flow, instruction as op, load
@@ -147,6 +149,22 @@ class Contract(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_native_receipt_still_runs_upstream_validator(self):
+        p = program()
+        with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
+            report = store.publish(store.stage(p, h2.CODEC), "native.bc")
+            tools = report["tools"]
+            tools["llvqm-h2-readback"] = "1"
+            tools["quantinuum-qircheck-profile"] = tools.pop("quantinuum-qircheck")
+            path = Path(folder)/report["file"]
+            with patch("quantinuum_qircheck.qircheck", wraps=qircheck) as validator:
+                self.assertEqual(recheck(p, h2.CODEC, path, report)["tools"], tools)
+                validator.assert_called_once_with(path.read_bytes())
+            for key in ("llvqm-h2-readback", "quantinuum-qircheck-profile", "llvm-as"):
+                with self.subTest(key=key), patch.dict(tools, {key: "other"}):
+                    with self.assertRaisesRegex(UnknownCapability, "version differs"):
+                        recheck(p, h2.CODEC, path, report)
+
     def test_another_build_of_the_assembler(self):
         """The same LLVM version can come from a build that writes other bytes. That is no violation."""
         from llvqm import build, recheck_build

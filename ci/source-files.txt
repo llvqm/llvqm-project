@@ -43,6 +43,8 @@ Driver/Diagnostics.lean
 Driver/Executable.lean
 Driver/FloatText.lean
 Driver/Frequency.lean
+Driver/H2.lean
+Driver/H2Read.lean
 Driver/Hash.lean
 Driver/Help.txt
 Driver/HostLTO.lean

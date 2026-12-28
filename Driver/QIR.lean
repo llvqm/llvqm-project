@@ -1,5 +1,6 @@
 import Driver.FloatText
 import Driver.Sampling
+import Driver.Quantize
 
 namespace LLVQM.CLI
 open Lean
@@ -76,15 +77,22 @@ def registers (ir : Json) : String :=
     "{\"name\": " ++ (field row "name").compress ++ ", \"width\": " ++ (field row "width").compress ++ "}"
   asciiJson ("[" ++ String.intercalate ", " rows ++ "]")
 
-def render (ir : Json) (symbol := "main") (initializeShot := true) (record := true) : IO String := do
+def render (ir : Json) (symbol := "main") (initializeShot := true) (record := true)
+    (h2 := false) : IO String := do
   let blocks := array ir "blocks"
   require (legacyIR ir && !blocks.isEmpty) "expected a checked version 1 circuit"
   let count := outputWidth ir
-  let base := isBase ir
-  let mut w : Writer := {lines := #["; llvqm.registers " ++ registers ir]}
-  for k in [:count+1] do
-    let label := if k == 0 then "out" else "out" ++ toString (k-1)
-    w := w.add s!"@{label} = internal constant [{label.length+1} x i8] c\"{label}\\00\""
+  let base := !h2 && isBase ir
+  let label := fun (i k : Nat) =>
+    let name := if h2 then s!"exit{i}" else "out"
+    if k == 0 then name else name ++ (if h2 then "_" else "") ++ toString (k-1)
+  let mut w : Writer := {lines := if h2 then #[] else #["; llvqm.registers " ++ registers ir]}
+  let exits := if h2 then (Array.range blocks.size).filter (fun i => field blocks[i]! "test" == toJson (-1 : Int))
+    else #[0]
+  for i in exits do
+    for k in [:count+1] do
+      let l := label i k
+      w := w.add s!"@{l} = internal constant [{l.length+1} x i8] c\"{l}\\00\""
   w := ((w.add "").add ("define i64 @" ++ symbol ++ "() #0 {")).add "entry:"
   if initializeShot then w := w.call (rt ++ "initialize") #["ptr null"]
   w := w.add s!"  br label %b{blocks.size-1}"
@@ -96,9 +104,11 @@ def render (ir : Json) (symbol := "main") (initializeShot := true) (record := tr
     for op in array b "ops" do
       let key := string op "name"
       let mut args := #[]
-      for angle in strings op "angles" do args := args.push ("double " ++ scientific (← doubleValue angle))
+      for angle in strings op "angles" do
+        let x ← if h2 then Prod.fst <$> Device.quantize angle "radian" else doubleValue angle
+        args := args.push ("double " ++ scientific x)
       args := args ++ (nums op "wires").map handle
-      let key := if key == "barrier" then s!"barrier_{args.size}" else key
+      let key := if key == "barrier" then (if h2 then "barrier" else "barrier_") ++ toString args.size else key
       if key == "measure" then
         if base && !split then
           w := (w.add "  br label %measurements").add "measurements:"
@@ -112,10 +122,10 @@ def render (ir : Json) (symbol := "main") (initializeShot := true) (record := tr
         if !split then w := (w.add "  br label %measurements").add "measurements:"
         w := (w.add "  br label %output").add "output:"
       if record then
-        w := w.call (rt ++ "array_record_output") #[s!"i64 {count}", "ptr @out"]
+        w := w.call (rt ++ "array_record_output") #[s!"i64 {count}", "ptr @" ++ label i 0]
         let bits ← getAs (α := Array Int) b "output"
         for x in bits, j in [:bits.size] do
-          let label := s!"ptr @out{j}"
+          let label := "ptr @" ++ label i (j+1)
           if x >= 0 then w := w.call (rt ++ "result_record_output") #[handle x.toNat, label]
           else w := w.call (rt ++ "bool_record_output") #[if x == -2 then "i1 1" else "i1 0", label]
       w := w.add (if base then "  ret i64 0" else "  br label %exit")
