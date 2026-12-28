@@ -9,13 +9,48 @@ from .driver import report
 from .inspection import Source, run_lean
 
 
+def _stage_inputs(modules, stages):
+    """Keep the two Lean import graphs separate in an LLQ 1 → LLQ 2 link.
+    The index only chooses the graph. Its ABI, imports, selected expression
+    and output circuit are checked again within that graph."""
+    from .objects import _indexed_object
+    if not stages or len(modules) < 2:
+        return None
+    modes, controls, declarations = {}, set(), set()
+    for name, path in modules:
+        obj = _indexed_object(path)
+        mode = obj.index["dialect"] if obj else "llq1"
+        if name in modes:
+            raise core.Error(f"duplicate input module {name}")
+        modes[name] = mode
+        if mode == "llq2":
+            controls.update(d["name"] for d in obj.index["controls"])
+        elif mode == "llq1" and obj:
+            declarations.update(d["name"] for d in obj.index["declarations"])
+    if set(modes.values()) - {"lean"} != {"llq1", "llq2"}:
+        return None
+    prefix = [m for m in modules if modes[m[0]] != "llq2"]
+    main = [m for m in modules if modes[m[0]] != "llq1"]
+    groups = []
+    for expr in stages:
+        head = expr.lstrip("( \t\n").partition(")")[0].split()
+        target = head[0].removeprefix("_root_.") if head else ""
+        if target in controls and target in declarations:
+            raise core.Error(f"ambiguous stage '{target}' in LLQ 1 and LLQ 2")
+        groups.append(main if target in controls else prefix)
+    if prefix not in groups:
+        raise core.Error("a mixed link must select an LLQ 1 stage before the LLQ 2 entry")
+    return [*groups, main]
+
+
 def selections(modules, stages, entry, paths, session, warnings):
     """Keep single entries, general expressions and effectful imports independent."""
     names = [*stages, entry]
+    groups = _stage_inputs(modules, stages)
     for i, name in enumerate(names):
         sites = {} if session.track or warnings else None
-        selected = core.link_objects(modules, name, paths, session=session, locations=sites,
-                                     together=names if i == 0 and stages else ())
+        selected = core.link_objects(groups[i] if groups else modules, name, paths, session=session,
+                                     locations=sites, together=names if i == 0 and stages and not groups else ())
         if isinstance(selected, list):
             yield from selected
             return

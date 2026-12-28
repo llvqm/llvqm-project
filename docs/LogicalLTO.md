@@ -80,9 +80,43 @@ inputs and keeps all old branch destinations. Here the new entry is
 block 42 and the retry still targets block 41. A resumed shot continues
 at the saved instruction. A new shot starts at block 42.
 
+## Reuse an LLQ 1 stage in LLQ 2
+
+The [LLQ 1 preparation](../examples/qlink/lto/Prep.llq) acts on two
+wires. Write the reader in its own file `Measure.llq` without importing
+the preparation module.
+
+```lean
+llq 2
+
+control def readPair : Bool × Bool := do
+  let a ← qubit
+  let b ← qubit
+  let x ← measure a
+  let y ← measure b
+  return (x, y)
+
+#run readPair
+```
+
+```sh
+llvqm -c examples/qlink/lto/Prep.llq Measure.llq
+qlink Prep.oq Measure.oq --stage prep -flto -O3 -o pair
+./pair --samples .25,.9
+```
+
+This prints `11`. Stage expressions can specialize an LLQ 1 family, for
+example `--stage 'ring 6'`. In a mixed link the LLQ 2 modules supply the
+entry. A stage naming a control definition selects its LLQ 2 graph. Other
+stage expressions use the LLQ 1 graph. Each graph has its own import and
+ABI checks. Only the checked gates and barriers cross this boundary, on
+the original wire numbers. The linker rechecks the translated instructions
+as LLQ 2 before optimization. Saved IR stages work the same way.
+
 ## Contracts
 
-* Supply a single language version and the same number of numbered
+* A version 1 entry takes version 1 stages. A version 2 entry can use
+  coherent stages of either version. Supply the same number of numbered
   qubits in every part. Supply compatible coefficient models for exact
   composition. Bind all angles with `--bind NAME=ANGLE`. Each original
   operand must be valid even if a later rewrite could erase it.

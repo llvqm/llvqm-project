@@ -304,7 +304,7 @@ def compile_objects(sources, outputs, paths=(), root=None, *, session=None):
 
 
 def compile_link_objects(sources, inputs, paths, root, work, *, session,
-                         collect_ir=False, warnings=None):
+                         collect_ir=False, warnings=None, staged_link=False):
     """Build temporary modules and optionally collect each source's own circuit."""
     outputs = [work / _module_path(path, root).with_suffix(".oq") for path in sources]
     modules = object_inputs(outputs, work)
@@ -313,6 +313,10 @@ def compile_link_objects(sources, inputs, paths, root, work, *, session,
         if name in explicit:
             raise Error(f"duplicate input module {name}: {explicit[name]} and {path}")
 
+    if staged_link and inputs:
+        from .inspection import Source
+        from .objects import dialect
+        modes = {path: dialect(path) for _, path in inputs}
     candidates = []
     for i, text, implicit in _ordered_sources(sources, modules, inputs=inputs, paths=paths):
         name, _ = modules[i]
@@ -321,6 +325,13 @@ def compile_link_objects(sources, inputs, paths, root, work, *, session,
             raise Error(f"duplicate input module {name}")
         output.parent.mkdir(parents=True, exist_ok=True)
         relative = output.relative_to(work)
+        if staged_link and implicit:
+            # Explicit imports still go through the complete ABI checks.
+            # A coherent stage in another language is a link input only.
+            mode = Source.parse(sources[i], text).mode
+            if mode in ("llq1", "llq2"):
+                other = "llq1" if mode == "llq2" else "llq2"
+                implicit = [pair for pair in implicit if modes[pair[1]] != other]
         _compile_lean(text, None, sources[i], paths, output=(name, output), module=relative,
                       inputs=implicit, available=[*modules, *inputs], session=session, root=root)
         if session.temps:

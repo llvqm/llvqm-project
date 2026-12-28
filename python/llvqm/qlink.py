@@ -115,6 +115,7 @@ def _lower(programs, bindings, max_qubits, level=0, *, keep=None, maps=None, arc
     legacy = programs[-1]["format"] == "llvqm.ir/1"
     multiple = len(programs) > 1
     logical_link.require_stages(programs, maps, exact=lto or not legacy or bool(arch))
+    programs = logical_link.control_stages(programs)
     if legacy and not arch:
         qir.check_capacity(programs[-1], max_qubits, "qlink")
 
@@ -306,7 +307,8 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
     modules = object_inputs(objects, root)
     with tempfile.TemporaryDirectory() as tmp:
         if sources:
-            generated, _ = compile_link_objects(sources, modules, paths, root, Path(tmp), session=session)
+            generated, _ = compile_link_objects(sources, modules, paths, root, Path(tmp), session=session,
+                                                staged_link=bool(stages))
             modules.extend(generated)
         from .entries import selections
         parts = selections(modules, stages, entry, paths, session, warnings)
@@ -564,7 +566,7 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
         else:
             bound = [optimize_level(ir, 0, args) for ir, args in
                      zip(programs, _circuit_bindings(programs, bindings), strict=True)]
-            cost = cost.bind(logical_link.join(bound, None)[0], ())
+            cost = cost.bind(logical_link.join(logical_link.control_stages(bound), None)[0], ())
     with staged_dependencies(dependencies, [output]):
         _build(circuits, output, temps, keep, maps=maps, level=level, arch=arch, tune=tune, debug=debug,
                entry=name, target=target, control=control, options=options, lto=lto, host_lto=host_lto,

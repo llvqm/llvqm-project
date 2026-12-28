@@ -468,7 +468,8 @@ Python, LLVM and the system C toolchain. Version 2 compiles a Lean driver
 with the embedded data. Neither needs the original modules.
 The program is already selected, so omit `--entry`. For a saved `.llqir`
 main program, each [`--stage FILE.llqir`](LogicalLTO.md) prepends a saved
-coherent circuit of the same version. Bind any remaining angles with
+coherent circuit. A version 2 entry accepts both version 1 and version 2
+stages. A version 1 entry takes version 1 stages only. Bind any remaining angles with
 `--bind` and set the simulator limit with `--max-qubits` as usual.
 
 ### Inspect compilation stages
