@@ -8,17 +8,13 @@ import re
 
 from .core import Error, UnknownCapability, check, digest, flow, run, width
 from .debug_info import _locations_after, _points
-from .diagnostics import Diagnostic, LocatedError
+from .diagnostics import Diagnostic, LocatedError, control_position
 from .metrics import static_size
 
 
 def _error(ir, sites, message, code="control", pos=None, arch=None):
     if pos is None:
-        match = re.match(r"block (\d+), (?:instruction (\d+)|edge to \d+|terminator)", message)
-        if match:
-            label = int(match[1])
-            pos = label, (int(match[2]) if match[2] else
-                          next(len(b["ops"]) for b in ir["blocks"] if b["id"] == label))
+        pos = control_position(ir, message)
     points = _points(sites.get(pos)) if pos else []
     context = dict(stage="input")
     if pos:

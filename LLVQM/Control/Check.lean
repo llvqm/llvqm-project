@@ -108,7 +108,10 @@ private def quantumOp (slot : Nat) : Instruction → Option Op
   | .reset q => some ⟨"reset", [q], [], 0⟩
   | .barrier qs => some ⟨"barrier", qs, [], 0⟩
 
-def ProgramF.quantumProjection (p : ProgramF ι) (signature : ι → Signature) :
+def instructionSite (block instruction : Nat) := s!"block {block}, instruction {instruction}"
+
+def ProgramF.quantumProjection (p : ProgramF ι) (signature : ι → Signature)
+    (describe : Nat → Nat → String := instructionSite) :
     Flow × (Nat → Nat → String) := Id.run do
   let mut sites := #[]
   let mut ops := #[]
@@ -123,7 +126,7 @@ def ProgramF.quantumProjection (p : ProgramF ι) (signature : ι → Signature) 
                     blocks := #[{ ops := ops.toList, output := List.replicate p.width (-1) }] }
   return (f, fun _ j =>
     let (id, pos) := sites[j]!
-    s!"block {id}, instruction {pos}")
+    describe id pos)
 
 private def operandCount (signature : ι → Signature) (b : BlockF ι) : Nat := Id.run do
   let mut n := b.params.length
@@ -141,7 +144,8 @@ private def operandCount (signature : ι → Signature) (b : BlockF ι) : Nat :=
 
 /-- Collect signatures first. Local checking then needs no ordering of
     predecessors and inspects both arms even for a constant condition. -/
-def ProgramF.checkWith (p : ProgramF ι) (signature : ι → Signature) : Result Unit := do
+def ProgramF.checkWith (p : ProgramF ι) (signature : ι → Signature)
+    (describe : Nat → Nat → String := instructionSite) : Result Unit := do
   let width := p.width
   if width > maxItems || p.qubits > maxItems || p.inputs.length > maxItems then
     throw s!"IR width exceeds {maxItems}"
@@ -162,7 +166,7 @@ def ProgramF.checkWith (p : ProgramF ι) (signature : ι → Signature) : Result
   for b in p.blocks do
     (checkBlock signature blocks width b).mapError (s!"block {b.id}: {·}")
   reachable blocks p.entry
-  let (flow, location) := p.quantumProjection signature
+  let (flow, location) := p.quantumProjection signature describe
   flow.checkWith location
 
 def Program.check (p : Program) : Result Unit := p.checkWith .data

@@ -77,6 +77,13 @@ private def fresh : M String := do
 private def mark (s : Builder) : Builder :=
   {s with sites := s.sites.push (s.current.id, s.ops.size, s.site)}
 
+/-- The projection asks for a description only when reporting an error. -/
+private def Builder.describe (s : Builder) (block instruction : Nat) : String := Id.run do
+  let addr := instructionSite block instruction
+  for (i, j, _, site) in s.sites do
+    if i == block && j == instruction && !site.isEmpty then return s!"{site}: {addr}"
+  return addr
+
 private def emit (op : RuntimeOp) : M Unit :=
   modify fun s => {mark s with ops := s.ops.push op}
 
@@ -509,7 +516,8 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
     -- its validation cost, but discard all instructions, sites and effects.
     let saved ← if count == 0 then do
         let s ← get
-        set {s with blocks := #[], ops := #[], qubits := s.qubits + (if domain matches .wires _ then 1 else 0)}
+        set {s with blocks := #[], ops := #[], sites := #[],
+                    qubits := s.qubits + (if domain matches .wires _ then 1 else 0)}
         pure (some s)
       else pure none
     for i in [:max 1 count] do
@@ -524,7 +532,7 @@ private partial def statement (ctx : Context) (stmt : Stmt) (tail : Option Label
       if (← get).active then finish (.fail "empty qfor")
       let checked ← get
       let p : RuntimeProgram := {entry := 0, qubits := checked.qubits, blocks := checked.blocks}
-      let (flow, location) := p.quantumProjection RuntimeOp.signature
+      let (flow, location) := p.quantumProjection RuntimeOp.signature checked.describe
       ofExcept (flow.checkWith location)
       set {s with budget := checked.budget, parameterBudget := checked.parameterBudget}
   | .exitLoop | .next =>
@@ -693,7 +701,7 @@ private def lowerOne (classical : Bool) (functions : List Fn) (f : Fn) (selectio
   let p : RuntimeProgram := {
     inputs := site.params, qubits := s.qubits, entry := 0,
     blocks := s.blocks.qsort (·.id < ·.id), registers := [⟨"out", width⟩]}
-  p.checkWith RuntimeOp.signature
+  p.checkWith RuntimeOp.signature s.describe
   return {program := p, hosts := s.hosts, sites := s.sites, hostOutputs := s.hostOutputs}
 
 /-- Reuse the static graph and layout checks on type witnesses. No shot,

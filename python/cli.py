@@ -9,7 +9,7 @@ from llvqm import __version__, run, export, replay
 from llvqm import machine, optimization, profile_cost
 from llvqm.archive import library_paths, qar
 from llvqm.debug_info import SourceMap, check_companion, publish, saved_map, sidecar
-from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, record_request_error
+from llvqm.diagnostics import control_diagnostics, diagnostic_input, dispatch, emit, from_device, record_request_error
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
 from llvqm.core import (CONTROL_PASSES, EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
@@ -1259,7 +1259,7 @@ def _run_tool(a, p, source):
     if isinstance(ir, ControlSource):
         if a.warnings:
             p.error("circuit warnings require version 1")
-        if a.command == "run" and not (a.save_checkpoint or a.restore_checkpoint):
+        if a.command == "run" and not (a.jit or a.save_checkpoint or a.restore_checkpoint):
             def transform(details, program):
                 info = SourceMap.start(program, ir.locations(details)) if track else None
                 return _optimize_tool(a, program, info)[0]
@@ -1269,7 +1269,7 @@ def _run_tool(a, p, source):
         if a.command == "verify":
             print(f"valid: {details['mode']}, {details['qubits']} qubits, {details['blocks']} blocks")
             return 0
-        if track:
+        if track or a.command in ("export", "run"):
             locations = ir.locations(details)
         summary = {k: v for k, v in details.items()
                    if k not in ("sites", "ir", "layout", "arguments", "hostOutputs")}
@@ -1293,7 +1293,7 @@ def _run_tool(a, p, source):
         # Validate the original sites before replay can remove them.
         optimize_level(ir, 0, a.bind)
     info = None
-    if track:
+    if track or control and (a.command == "export" or a.command == "run" and a.jit):
         src = a.fmt or Path(a.input).suffix[1:]
         if a.input != "-" and src in ("llqir", "llcir", "ir", "json"):
             info = saved_map(a.input, ir)
@@ -1307,7 +1307,8 @@ def _run_tool(a, p, source):
     ir, info = _optimize_tool(a, ir, info)
     if a.command == "run":
         if ir["format"] == "llvqm.ir/2":
-            return _control_run(a, ir, p)
+            with control_diagnostics(ir, info):
+                return _control_run(a, ir, p)
         if a.jit and source in ("llc", "llcir"):
             p.error("LLC 1 has no quantum JIT options")
         if a.inputs is not None:
@@ -1354,9 +1355,10 @@ def _run_tool(a, p, source):
             values = strict_json(a.inputs.encode())
             if not isinstance(values, dict):
                 p.error("--inputs requires a JSON object")
-        data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
-                      global_phase=getattr(a, "global_phase", "exact"), inputs=values,
-                      input_bits=getattr(a, "input_bits", None))
+        with control_diagnostics(ir, info if control else None):
+            data = export(ir, fmt, a.bind, target=a.target, version=a.qasm_version, consumer=a.consumer,
+                          global_phase=getattr(a, "global_phase", "exact"), inputs=values,
+                          input_bits=getattr(a, "input_bits", None))
     if a.output and a.output != "-":
         if debug:
             if fmt in ("ll", "qir"):

@@ -219,6 +219,32 @@ def pairGate : Circuit Bool := do
         issue = self.sarif("-fsyntax-only", src)[0]
         self.assertEqual(self.span(issue["locations"][0])[1:], (7, 12, 7, 17))
 
+    def test_control_gate_and_counter_diagnostics(self):
+        for op, reason in [('applyGate .rz [q] ["pi/3x"]', "invalid or undeclared angle"),
+                           ("cx q q", "repeated operand")]:
+            src = self.write("BadGate.llq", "llq 2\n\ncontrol def bad : Bool := do\n  let q ← qubit\n"
+                             f"  {op}\n  let r ← measure q\n  return r\n#run bad\n")
+            for action in ("verify", "-fsyntax-only"):
+                result = self.cli(action, src, error=reason)
+                self.assertIn("BadGate.llq:5:3:", result.stderr)
+        src = self.write("BadNat.llq", """llq 2
+control def count (n : Nat) : Bool := do
+  let q ← qubit
+  let mut x := n
+  x := x + 1
+  gate .h q
+  let m ← measure q
+  return x == 1 && m
+#run count (input Nat "n")
+""")
+        values = '{"n":"18446744073709551615"}'
+        for args in (["run", src, "--jit", "--inputs", values],
+                     ["export", src, "--to", "qir", "--inputs", values],
+                     ["qjit", src, "--request", values]):
+            issue, = self.sarif(*args)
+            self.assertEqual(self.span(issue["locations"][0])[1:], (5, 3, 5, 13))
+            self.assertIn("cannot prove Nat", issue["message"]["text"])
+
     def test_long_control_blocks(self):
         gates = "  gate .x q\n" * 301
         src = self.write("Many.llq", "llq 2\ncontrol def many : Bool := do\n  let q ← qubit\n" +

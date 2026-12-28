@@ -153,9 +153,13 @@ class ControlRequests:
 
     def __init__(self, path, paths, max_qubits, bindings, max_steps):
         from .core import load
-        self.program = load(path, paths=paths, verify_only=True)
+        from .debug_info import SourceMap, saved_map
+        locations = {}
+        self.program = load(path, paths=paths, verify_only=True, locations=locations)
         if self.program["format"] != "llvqm.ir/2":
             raise Error("qjit requires a version 2 program or a version 1 Lean host")
+        self.info = (saved_map(path, self.program) if Path(path).suffix in (".llqir", ".llcir", ".ir", ".json")
+                     else SourceMap.start(self.program, locations))
         self.limit = max_qubits
         self.bindings = bindings
         self.steps = max_steps
@@ -170,6 +174,7 @@ class ControlRequests:
     def run(self, request, *, samples=None, seed=None, shots=None):
         from .control import ControlSession
         from .core import digest
+        from .diagnostics import control_diagnostics
         if not isinstance(request, dict):
             raise Error("a version 2 request must be an object of control inputs")
         s = ControlSession(self.program, request, jit=True, samples=samples, seed=seed,
@@ -177,7 +182,7 @@ class ControlRequests:
         # Only the runtime library is shared. Each set of inputs has its
         # own range certificate, verified module and ORC process.
         s._runtimes = self._runtimes.name
-        with s:
+        with control_diagnostics(self.program, self.info), s:
             base = dict(schema="llvqm.qjit/2", request=request, bindings=self.bindings,
                         checkedSha256=digest(self.program), orc=s._worker.emission)
             if not s._worker.classical:

@@ -1,5 +1,5 @@
 """One-based source ranges and a shared terminal/SARIF diagnostic stream."""
-from contextlib import nullcontext, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 import io
@@ -160,6 +160,37 @@ class LocatedError(Error):
                 title += f"{issue.level}: "
             lines.append(title + issue.message + (" " + issue.hint if issue.hint else ""))
         super().__init__("\n".join(lines))
+
+
+def control_position(ir, message):
+    match = re.match(r"block (\d+), (?:instruction (\d+)|edge to \d+|terminator)", message)
+    if match:
+        label = int(match[1])
+        index = int(match[2]) if match[2] else next(
+            (len(b["ops"]) for b in ir["blocks"] if b["id"] == label), None)
+        if index is not None:
+            return label, index
+
+
+@contextmanager
+def control_diagnostics(ir, info):
+    """Retain the checked instruction address across export and ORC preparation."""
+    try:
+        yield
+    except Error as exc:
+        if not info or isinstance(exc, LocatedError):
+            raise
+        pos = control_position(ir, str(exc))
+        if pos is None:
+            raise
+        points = [point for point in info.origins.get(pos, ()) if "line" in point]
+        if not points:
+            raise
+        hint = ""
+        if "cannot prove Nat fits" in str(exc):
+            hint = "Bound the counter before incrementing it, or count down from a bounded value."
+        raise LocatedError(Diagnostic(str(exc), "llvqm.control", points=points, hint=hint,
+                                      context=dict(block=pos[0], instruction=pos[1]))) from exc
 
 
 def from_device(issue, device=None):

@@ -113,8 +113,11 @@ class ControlSource:
         info["mode"] = "host-only" if info["hosts"] else "portable"
         return info
 
-    def compile(self):
-        return self.portable(self.inspect())
+    def compile(self, *, locations=None):
+        details = self.inspect(build=locations is not None)
+        if locations is not None:
+            locations.update(self.locations(details))
+        return self.portable(details)
 
     @staticmethod
     def portable(info):

@@ -427,7 +427,7 @@ def compile_source(source, entry=None, filename="input.llq", paths=(), *, locati
             locations.clear()
         if family is not None:
             family.clear()
-        return _control_source(source, filename, paths, classical, entry).compile()
+        return _control_source(source, filename, paths, classical, entry).compile(locations=locations)
     if classical and entry is not None:
         raise Error("LLC 1 uses the file's #run, --entry is unsupported")
     from .abi import Session
@@ -941,7 +941,7 @@ def load(path, entry=None, fmt=None, paths=(), *, locations=None, family=None, v
     program = read_program(path, entry, fmt, paths, locations=locations, family=family,
                            verify_only=verify_only, debug=debug, root=root)
     if isinstance(program, ControlSource):
-        ir = program.compile()
+        ir = program.compile(locations=locations)
         if not verify_only:
             raise Error("version 2 control requires verify_only=True or ControlSession")
         return ir
