@@ -340,7 +340,7 @@ def diagnostic(exc, stage):
         code = "tool"
         tip = ("Install the required Lean toolchain or use .llqir." if "Lean" in reason
                else "Set LLVM_BIN to a complete LLVM installation including lli for --jit.")
-    elif isinstance(exc, ImportError) and "openqasm3" in reason:
+    elif isinstance(exc, (ImportError, UnknownCapability)) and "openqasm3" in reason:
         code, tip = "adapter", "Install python/requirements.txt for Kingston validation."
     elif "projective export requires" in reason:
         code, tip = "projective-scope", "Use exact mode for reusable, dynamic or unmeasured circuits."
