@@ -62,7 +62,9 @@ Driver/OpenQasm.lean
 Driver/OptLog.lean
 Driver/Optimize.lean
 Driver/PhysicalRead.lean
+Driver/Placement.lean
 Driver/PlacementCost.lean
+Driver/Plans.lean
 Driver/Policy.lean
 Driver/Profile.lean
 Driver/QIR.lean
