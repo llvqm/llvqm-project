@@ -136,6 +136,20 @@ if (b) { x $0; }
         self.assertEqual(result.returncode, report["status"], result.stderr)
         self.assertNotIn("uninitialized", result.stdout)
 
+    def test_structured_control_import(self):
+        data = self.invoke("export", EX/"first-hit-v2.llqir", "--to", "qasm")
+        restored = self.invoke("compile", "-", "--from", "qasm-ir2", text=data)
+        original = json.loads((EX/"first-hit-v2.llqir").read_bytes())
+        self.assertEqual(json.loads(restored)["inputs"], original["inputs"])
+        args = ("--inputs", '{"want":true}', "--samples", ".25,.75")
+        self.assertEqual(self.invoke("run", "-", "--from", "llqir", *args, text=restored),
+                         self.invoke("run", EX/"first-hit-v2.llqir", *args))
+        src = 'OPENQASM 3.0; input uint[8] n; output bit ok; ok = bit(n < uint[64](256));'
+        self.invoke("compile", "-", "--from", "qasm-ir2", "-o", "ports.llcir", text=src)
+        self.assertEqual(self.invoke("run", "ports.llcir", "--inputs", '{"n":"255"}'), "1\n")
+        self.assertIn("input exceeds port width",
+                      self.invoke("run", "ports.llcir", "--inputs", '{"n":"256"}', status=1))
+
     def test_live_control(self):
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")

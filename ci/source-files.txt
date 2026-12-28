@@ -17,10 +17,13 @@ Driver/CommandOptions.lean
 Driver/Companion.lean
 Driver/Comparison.lean
 Driver/Compile.lean
+Driver/ControlCells.lean
+Driver/ControlData.lean
 Driver/ControlLink.lean
 Driver/ControlORC.lean
 Driver/ControlPass.lean
 Driver/ControlQIR.lean
+Driver/ControlRead.lean
 Driver/ControlSDK.lean
 Driver/ControlText.lean
 Driver/ControlUnits.lean
