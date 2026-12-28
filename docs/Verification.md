@@ -117,9 +117,11 @@ The translation of that text into bitcode by `llvm-as` is separate.
 [Source](../proofs/LLVQMProofs/Source.lean) gives each `Circuit α` a meaning
 without the IR. `Source.denote` returns one entry for each path of
 measurement outcomes, with its unnormalized state, the wires in use and the
-Lean value returned. `Source.denote_bind` shows that this meaning is
-compositional: a sequence of two circuits runs the second on every result
-of the first.
+Lean value returned. `Source.denote_bind` assumes `Logged c` for the first
+circuit `c`. Each measurement in a recorded stream must have exactly one
+wire. Circuits written in the DSL satisfy this condition. Under this
+assumption, composing two circuits runs the second on every result of the
+first.
 
 [Compile](../proofs/LLVQMProofs/Compile.lean) then covers the function
 `compile` that builds the IR. For each accepted circuit, `Source.compile_sound`

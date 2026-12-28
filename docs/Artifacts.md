@@ -107,7 +107,9 @@ angle. From the target it derives the register layout and the nested
 conditionals, and writes the expected text with only those decimals inserted.
 It compares this text with the file character by character. No OpenQASM parser
 takes part, so an extra statement, a comment or an exchanged branch cannot pass
-unnoticed. A wrong decimal in the list, or one that is not in the file, fails.
+unnoticed. Each angle in the target needs a decimal. For repeated angles the
+last pair wins. The checker validates every remaining pair, including those
+for unused angles. A valid extra pair has no effect on the expected text.
 
 [`Kingston.File.check_sound`](../proofs/LLVQMProofs/KingstonFile.lean) proves
 the following for an accepted text.
