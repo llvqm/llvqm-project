@@ -117,6 +117,22 @@ class Matrix(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.join()
 
+    def test_partial_rerun_uses_the_attempt_that_produced_each_report(self):
+        first = list(self.tasks)
+        self.tasks.extend(dict(task, run_attempt=2, id=task["id"]+100) for task in first)
+        path = self.root/"report-windows-wsl2/report.json"
+        report = q.read(path)
+        report["attempt"] = "2"
+        q.save(path, report)
+        rows = self.join()["rows"]
+        for task in first:
+            job = task["name"]
+            self.assertEqual(rows[job]["jobId"], task["id"] + (100 if job == "windows-wsl2" else 0))
+        # A later successful check cannot supply evidence for a missing original job.
+        self.tasks.remove(next(task for task in first if task["name"] == "linux-x64"))
+        with self.assertRaisesRegex(ValueError, "missing passing Actions job linux-x64"):
+            self.join()
+
     def test_windows_must_reuse_exact_linux_package(self):
         for opts in [dict(artifact="999"), dict(archive="0"*64)]:
             self.write("windows-wsl2", "linux-x86_64", **opts)

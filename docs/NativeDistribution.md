@@ -174,7 +174,10 @@ from the [command comparison](NativeCompatibility.md). Python runs the test
 harness outside the installed product. The join step checks each transcript
 in order, verifies both backend identities against the manifest and compares
 each case with the released reference again. The Windows job starts on
-`windows-2025` with a [pinned WSL setup](https://github.com/Vampire/setup-wsl/tree/fc4d9e2eb0a12858619ff57393e643d71ce769cd).
+`windows-2025` with [setup-wsl v7.2.0](https://github.com/Vampire/setup-wsl/tree/4c48163d9f981914dd8caa0fc335fe19cca5bff4).
+Pin the distribution commit that includes the compiled action entry point
+`build/distributions/index.mjs`. On a partial rerun, the matrix uses each
+report's original run attempt and job ID.
 GitHub [does not guarantee nested virtualization](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
 If provisioning fails, retain `infrastructure.txt`. On the same trusted
 main commit, supply the original build run ID as `previous_run` and
