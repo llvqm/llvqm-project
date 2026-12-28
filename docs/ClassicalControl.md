@@ -1065,7 +1065,8 @@ verifies the initial frame and every transfer, including both arms of a
 branch with a shared destination. Both outcomes of a measurement are possible.
 
 The analysis bounds compilation work independently of the trip count.
-It widens increasing bounds to the predecessor of the unsigned maximum
+It processes acyclic joins after all incoming arms. Only repeated changes
+on back edges can widen bounds to the predecessor of the unsigned maximum
 or the maximum itself. It tracks pairwise inequalities for blocks with
 up to 12 parameters and retains up to 320 facts during increments. A new
 local definition can discard the preceding comparison. Wider blocks still

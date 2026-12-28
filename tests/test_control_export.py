@@ -81,6 +81,27 @@ def guarded_add():
 
 
 class ControlExport(unittest.TestCase):
+    def test_many_acyclic_predecessors_keep_exact_maximum(self):
+        from llvqm.control_device import validate
+        for reverse in (False, True):
+            ir = single(bits=["b"])
+            blocks = []
+            for i in range(12):
+                one = dict(target=2, args=[dict(nat=str(12-i if reverse else i+1))])
+                zero = dict(target=101+i, args=[]) if i < 11 else dict(target=2, args=[dict(nat="0")])
+                blocks.append(dict(id=100+i, params=[], ops=[gate("h", 0), measure("m")],
+                                   term=dict(op="br", cond=dict(ref="m"), one=one, zero=zero)))
+            join = dict(id=2, params=[dict(name="v", type="Nat")],
+                        ops=[compute("add", "w", "v", 2), compute("lt", "b", "w", 4)],
+                        term=dict(op="return", bits=[dict(ref="b")]))
+            ir.update(entry=100, blocks=[join, *reversed(blocks)])
+            self.assertEqual(dict(validate(ir)["record"]["ranges"])[2], [12])
+            self.assertIn(b"uint[64]", llvqm.export(ir, "qasm"))
+            self.assertIn(b"add i64", llvqm.export(ir, "qir"))
+            join["ops"][0] = compute("add", "w", "v", MAX-11)
+            with self.assertRaisesRegex(llvqm.Error, "cannot prove Nat"):
+                llvqm.export(ir, "qasm")
+
     def test_guarded_increment_and_induction(self):
         for ir in [guarded_add(), count_up()]:
             for fmt in ("qasm", "qpy", "qir", "cudaq"):
