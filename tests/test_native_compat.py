@@ -44,6 +44,14 @@ class Contracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest"):
                 compat.check_reference(wrong, Path(tmp))
 
+    def test_offline_has_no_ambient_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = compat.Corpus(ROOT/"bin/llvqm", Path(tmp), offline=True).env
+        self.assertEqual(env["PATH"], "")
+        # An empty PATH alone still permits Homebrew and system LLVM discovery.
+        for name in ("LLVM_BIN", "LLVQM_PYTHON", "PYTHONHOME", "LEAN_SYSROOT", "LEAN_PATH"):
+            self.assertEqual(env[name], "/absent", name)
+
     def test_offline_requires_all_base_commands(self):
         result = deepcopy(self.golden)
         for name in compat.LLVM:

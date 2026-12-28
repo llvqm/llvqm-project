@@ -28,7 +28,7 @@ invoke() {
     local want=$1 pattern=$2 status=0
     shift 2
     /usr/bin/env -i HOME="$home" PATH="" LEAN_PATH="$home/foreign" LEAN_SYSROOT=/absent \
-        LLVQM_PYTHON=/absent PYTHONHOME=/absent LLVQM_OUTPUT=/absent \
+        LLVM_BIN=/absent LLVQM_PYTHON=/absent PYTHONHOME=/absent LLVQM_OUTPUT=/absent \
         "$home/llvqm through link" "$@" >stdout.txt 2>stderr.txt || status=$?
     local out err data
     out=$(<stdout.txt)

@@ -70,7 +70,7 @@ class Corpus:
         self.offline = offline
         if offline:
             self.env = dict(PATH="", HOME=str(work), LEAN_PATH="/absent", LEAN_SYSROOT="/absent",
-                            LLVQM_PYTHON="/absent", PYTHONHOME="/absent")
+                            LLVM_BIN="/absent", LLVQM_PYTHON="/absent", PYTHONHOME="/absent")
         self.files = {}
         self.cases = {}
         for name in SAMPLES:

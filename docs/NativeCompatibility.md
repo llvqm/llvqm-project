@@ -22,8 +22,8 @@ an untested host or a different build.
 | `check-isa` | Physical OpenQASM rejection and JSON findings | No |
 | `qjit` | Runtime family, sampled result, reference and decoded value | LLVM and host compiler |
 | `debug` | Bindings, events, samples, cursor and result | No |
-| `reduce` | Omitted gate investigation, size, diagnostic flag and signature | LLVM and host compiler |
-| `reproduce` | Matching signature after copying the investigation | LLVM and host compiler |
+| `reduce` | Omitted gate investigation, size, diagnostic flag and signature | `llvm-as` |
+| `reproduce` | Matching signature after copying the investigation | `llvm-as` |
 | `build` | Selected device and files, artifact digest, verdict, shot agreement and bits | No |
 | `verify-build` | Replay a newly produced device build, compare JSON | No |
 | `report` | Offline HTML, embedded path bits, schema, files, verdict and content policy | No |
@@ -34,6 +34,9 @@ an untested host or a different build.
 | `qobjdump` | Fields, module, size and agreement with the object digest | No |
 | `qsize` | Debug data presence, size and removal | No |
 | `qstrip` | A readable object without debug paths | No |
+
+The `reduce` and `reproduce` cases use `--mode omit`. Investigations in
+`--mode jit` also need the host compiler and the rest of the LLVM tools.
 
 [The harness](../ci/native_compat.py) compares text verbatim and JSON after
 sorting keys and encoding with compact separators. It hashes the JSON encoding
@@ -56,7 +59,8 @@ Use a fresh file for each result. For the full test start in a built checkout
 with the pinned Lean, LLVM and a host compiler available. The test runner
 uses Python and sets `LLVQM_PYTHON` to a missing executable in the native
 driver's environment. The [distribution checks](NativeDistribution.md)
-also run a separate shell test with no Python interpreter in the tool path.
+also run a separate shell test. Both installed offline checks clear PATH and
+set `LLVM_BIN` to a missing directory to disable automatic LLVM discovery.
 
 ```sh
 lake build
