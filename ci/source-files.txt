@@ -14,6 +14,7 @@ Driver/Base64.lean
 Driver/Beam.lean
 Driver/Binutils.lean
 Driver/Breakpoint.lean
+Driver/BuildPlan.lean
 Driver/CheckIsa.lean
 Driver/Checkpoint.lean
 Driver/Circuit.lean
@@ -110,6 +111,8 @@ Driver/Stages.lean
 Driver/Structured.lean
 Driver/Temps.lean
 Driver/Tool.lean
+Driver/VerifyBuild.lean
+Driver/VerifyDevice.lean
 Driver/Warnings.lean
 Driver/Zip.lean
 LICENSE
