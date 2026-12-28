@@ -4,6 +4,9 @@
 .github/workflows/native.yml
 Checker.lean
 Driver/ABI.lean
+Driver/AdaptiveGraph.lean
+Driver/AdaptiveOps.lean
+Driver/AdaptiveRead.lean
 Driver/Archive.lean
 Driver/Arguments.lean
 Driver/Artifact.lean

@@ -25,7 +25,7 @@ private structure Module where
 
 private def word (c : Char) := c.isAlphanum || c == '_' || c == '.'
 
-private def attrValues (text name : String) : List String :=
+def attrValues (text name : String) : List String :=
   ((text.splitOn ("\"" ++ name ++ "\"=\"")).drop 1).filterMap fun tail =>
     if tail.contains '"' then some (tail.takeWhile (· != '"')).copy else none
 
@@ -93,7 +93,7 @@ private def readModule (text file : String) : IO Module := do
         fail s!"{file}:{line.n}: missing QIR label %{name}{hint}"
   return {qubits, results, base := profile == "base_profile", registers, entry, table, incoming, source, file}
 
-private def pointer (arg : String) : IO Nat := do
+def pointer (arg : String) : IO Nat := do
   if arg == "ptr null" then return 0
   if arg.startsWith "ptr inttoptr (i64 " && arg.endsWith " to ptr)" then
     let value := (arg.dropPrefix "ptr inttoptr (i64 ").dropSuffix " to ptr)"

@@ -1,6 +1,7 @@
 import Driver.Tool
 import Driver.QasmRead
 import Driver.ControlRead
+import Driver.AdaptiveRead
 
 /-! A single checked-input path shared by tools, build records and
 debugging. Loading a data artifact never makes it a Lean command. -/
@@ -23,9 +24,12 @@ def withInput {α} (r : Runtime) (d : Diagnostics) (a : Arguments) (fmt : String
     return ← b.withObjects inputs (a.value? "--entry") (a.command == "run" && !a.has "--jit") consume
   if ["llc", "llq"].contains fmt then return ← withSource r d a fmt consume
   if a.has "--entry" then fail "--entry requires Lean DSL input"
-  if fmt == "qasm-ir2" then
+  if fmt == "qasm-ir2" || fmt == "qir-ir2" then
     let text ← readText a.input
-    let ir ← try ControlCells.read r text catch e => fail s!"{a.input}: qasm control import: {e}"
+    let kind := (fmt.dropEnd 4).copy
+    let ir ← try
+        if kind == "qasm" then ControlCells.read r text else Adaptive.read r text
+      catch e => fail s!"{a.input}: {kind} control import: {e}"
     return ← consume {ir, owner := a.input} none
   if fmt == "qasm" then
     let raw ← OpenQasm.read (← readText a.input)

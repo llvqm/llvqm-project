@@ -150,6 +150,17 @@ if (b) { x $0; }
         self.assertIn("input exceeds port width",
                       self.invoke("run", "ports.llcir", "--inputs", '{"n":"256"}', status=1))
 
+    def test_adaptive_qir_import(self):
+        text = self.invoke("export", EX/"first-hit-v2.llqir", "--to", "qir", "--inputs", '{"want":true}')
+        args = ("compile", "-", "--from", "qir-ir2")
+        ir = self.invoke(*args, text=text)
+        self.assertEqual(self.invoke("run", "-", "--from", "llqir", "--samples", ".25,.75", text=ir), "1\n")
+        for bad in (text.replace("%entry ]", "%missing ]", 1),
+                    text.replace(" = phi", " = load", 1),
+                    text.replace("ret i64 0", "%z = sub i64 0, 1\n  ret i64 0", 1)):
+            self.assertNotEqual(text, bad)
+            self.assertIn("line", self.invoke(*args, text=bad, status=1))
+
     def test_live_control(self):
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")
