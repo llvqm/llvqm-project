@@ -35,6 +35,9 @@ Driver/Cuda.lean
 Driver/DSLExport.lean
 Driver/DebugReplay.lean
 Driver/Dependencies.lean
+Driver/DeviceFailure.lean
+Driver/DeviceIsa.lean
+Driver/DeviceLower.lean
 Driver/DeviceProfile.lean
 Driver/Diagnostics.lean
 Driver/Executable.lean
