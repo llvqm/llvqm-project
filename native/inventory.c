@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
+#include <libproc.h>
 typedef CC_SHA256_CTX Hash;
 static int begin(Hash *h) { return CC_SHA256_Init(h); }
 static int update(Hash *h, const void *p, size_t n) {
@@ -247,11 +249,92 @@ static void verify(const char *root, const char *layout, const char *id) {
     close(base);
 }
 
+/* Optional build metrics. Only visit the invoking process and its live
+ * descendants. Exclude this observer, and report an unavailable sample
+ * instead of a partial tree when the OS denies access. */
+enum { MAX_PROCESSES = 4096 };
+static bool sample_process(pid_t pid, uint64_t *total, pid_t *tree, int *end) {
+#ifdef __APPLE__
+    struct proc_taskinfo info;
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)) != sizeof(info))
+        return errno == ESRCH;
+    *total += info.pti_resident_size;
+    int room = MAX_PROCESSES - *end;
+    if (!room) return false;
+    /* The buffer size is in bytes. The return value is a PID count. */
+    int count = proc_listchildpids(pid, tree + *end, room * sizeof(pid_t));
+    if (count < 0 || count >= room) return false;
+    *end += count;
+#else
+    char path[128];
+    snprintf(path, sizeof(path), "/proc/%d/statm", (int)pid);
+    FILE *statm = fopen(path, "r");
+    if (!statm) return errno == ENOENT;
+    uint64_t pages;
+    int got = fscanf(statm, "%*u %" SCNu64, &pages);
+    fclose(statm);
+    long size = sysconf(_SC_PAGESIZE);
+    if (got != 1 || size <= 0) return false;
+    *total += pages * (uint64_t)size;
+    snprintf(path, sizeof(path), "/proc/%d/task", (int)pid);
+    DIR *tasks = opendir(path);
+    if (!tasks) return errno == ENOENT;
+    bool ok = true;
+    struct dirent *entry;
+    while (ok && (entry = readdir(tasks))) {
+        if (entry->d_name[0] == '.') continue;
+        int len = snprintf(path, sizeof(path), "/proc/%d/task/%s/children", (int)pid, entry->d_name);
+        if (len < 0 || (size_t)len >= sizeof(path)) { ok = false; break; }
+        FILE *children = fopen(path, "r");
+        if (!children) { ok = errno == ENOENT; continue; }
+        int child;
+        while (fscanf(children, "%d", &child) == 1) {
+            if (*end == MAX_PROCESSES) { ok = false; break; }
+            tree[(*end)++] = child;
+        }
+        if (ferror(children)) ok = false;
+        fclose(children);
+    }
+    closedir(tasks);
+    if (!ok) return false;
+#endif
+    return true;
+}
+
+static void observe_memory(void) {
+    const pid_t root = getppid(), self = getpid();
+    struct pollfd stop = { .fd = STDIN_FILENO, .events = POLLIN };
+    uint64_t peak = 0;
+    bool ready = false;
+    do {
+        if (root <= 1 || getppid() != root) return;
+        pid_t tree[MAX_PROCESSES] = { root };
+        int end = 1;
+        uint64_t total = 0;
+        bool seen = false;
+        for (int i = 0; i < end; ++i) {
+            if (tree[i] == self) { seen = true; continue; }
+            if (!sample_process(tree[i], &total, tree, &end)) return;
+        }
+        if (!seen || !total) return;
+        if (total > peak) peak = total;
+        if (!ready) {
+            int n;
+            do { n = poll(&stop, 1, 20); } while (n < 0 && errno == EINTR);
+            if (n < 0) return;
+            ready = n != 0;
+        } else break;
+    } while (true);
+    printf("%" PRIu64 "\n", peak);
+}
+
 int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "verify")) {
         verify(argv[2], argv[3], argv[4]);
     } else if (argc == 3 && !strcmp(argv[1], "inflate")) {
         inflate_member(argv[2]);
+    } else if (argc == 2 && !strcmp(argv[1], "memory")) {
+        observe_memory();
     } else if (argc == 2 && !strcmp(argv[1], "sha256")) {
         char out[65];
         hash_fd(STDIN_FILENO, "stdin", out);
@@ -285,7 +368,7 @@ int main(int argc, char **argv) {
             puts(out);
         }
     } else {
-        require(0, "expected verify, sha256, files, stamp or inflate", NULL);
+        require(0, "expected verify, sha256, files, stamp, memory or inflate", NULL);
     }
     require(fflush(stdout) == 0, "cannot write digest", NULL);
     return 0;

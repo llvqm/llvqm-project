@@ -14,9 +14,13 @@ Driver/Base64.lean
 Driver/Beam.lean
 Driver/Binutils.lean
 Driver/Breakpoint.lean
+Driver/BuildCommand.lean
+Driver/BuildMetrics.lean
+Driver/BuildOutput.lean
 Driver/BuildPlan.lean
 Driver/BuildReport.lean
 Driver/BuildShot.lean
+Driver/BuildText.lean
 Driver/CheckIsa.lean
 Driver/Checkpoint.lean
 Driver/Circuit.lean

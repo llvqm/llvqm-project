@@ -289,6 +289,44 @@ if (b) { x $0; }
                       "--save-checkpoint", saved, "--max-steps", "0", status=1))
         self.assertEqual(saved.read_bytes(), previous)
 
+    def test_historical_device_records(self):
+        fixtures = ROOT/"tests/fixtures"
+        for case in ("v0.1.1/zero-debt", "v0.1.1/retest", "v0.1.2/empty-if", "v0.1.3/merged-phase"):
+            with self.subTest(case=case):
+                folder = fixtures/case
+                result = self.invoke("verify-build", folder/"manifest.json", "--directory", folder, "--json")
+                self.assertEqual(json.loads(result)["rechecked"], 1)
+        self.assertIn("v0.1.0 verify-build", self.invoke("verify-build", fixtures/"v0.1.0/manifest.json", status=1))
+        folder = fixtures/"v0.1.1/zero-debt"
+        data = json.loads((folder/"manifest.json").read_bytes())
+        data["devices"]["forte"]["search"]["candidates"][0]["phase"]["corrected"] = 1
+        message = self.invoke("verify-build", "-", "--directory", folder, text=json.dumps(data), status=1)
+        self.assertIn("corrected", message)
+
+    def test_offline_build_and_report(self):
+        import llvqm
+        for source in (EX/"bell.llq", EX/"device/bell.llq"):
+            with self.subTest(source=source):
+                data = self.invoke("build", source, "--seed", "15", "--target", "forte", "--budget", "1",
+                                   "--simulate", "--json", "--report", "report.html")
+                doc = json.loads(data)
+                self.assertTrue(doc["execution"]["matches"])
+                self.assertEqual(doc["files"], ["forte.json"])
+                metrics = doc["performance"]
+                self.assertGreater(metrics["elapsedNs"], 0)
+                if metrics["peakRssBytes"] is None:
+                    self.assertTrue(metrics["memory"]["unavailable"])
+                else:
+                    self.assertGreater(metrics["peakRssBytes"], 0)
+                self.assertEqual(llvqm.recheck_build(doc)["rechecked"], 1)
+                self.assertEqual((self.root/"report.html").read_text(), llvqm.render_report(doc))
+                self.invoke("report", "-", "--path-samples", ".75,.1", "-o", "extra.htm", text=data)
+                self.assertEqual((self.root/"extra.htm").read_text(), llvqm.render_report(doc, paths=[[.75, .1]]))
+                self.invoke("verify-build", "-", "--json", text=data)
+                doc["verdict"] = "failed"
+                self.assertIn("inconsistent", self.invoke("report", "-", "-o", "bad.htm", text=json.dumps(doc), status=1))
+                self.assertFalse((self.root/"bad.htm").exists())
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')
