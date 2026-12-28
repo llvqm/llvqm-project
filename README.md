@@ -18,6 +18,10 @@ for standalone and embedded test builds. These archives remain unsigned.
 
 With Lean 4.36.0, LLVM (`clang`, `llvm-link`, `opt`) and a system
 C toolchain installed, run these commands from the source root.
+The source and developer builds use `/usr/bin/openssl` for digests.
+On Linux, install the OpenSSL and zlib development headers to build the
+helper for fast module checks and compressed ZIP members. The standalone
+and embedded distributions include the helper.
 
 ```sh
 lake build
@@ -270,7 +274,7 @@ logical output mapping and the checked candidate metrics. See
 [target selection and tuning](docs/Guide.md#target-selection-and-tuning)
 for the cost models, dependencies and limits of the checks.
 
-Use Lean 4.36.0 with Lake and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `build-essential`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
+Use Lean 4.36.0 with Lake and a matching set of LLVM tools. Run the following from the extracted source root or the repository. On Ubuntu 24.04, install `elan`, `build-essential`, `openssl`, `libssl-dev`, `zlib1g-dev`, `clang-18` and `llvm-18` first. On another system, set `LLVM_BIN` to the corresponding tool directory.
 
 ```sh
 elan toolchain install "$(cat lean-toolchain)"
