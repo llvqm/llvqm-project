@@ -129,7 +129,8 @@ def operate (r : Runtime) (d : Diagnostics) (a : Arguments) (policy : Policy) (p
   if p.hosted && !["inspect", "run"].contains a.command then discard <| p.portable
   if a.command == "run" && a.any ["--save-checkpoint","--restore-checkpoint"] then
     return ← Checkpoint.run r d a p policy
-  let track := a.debug || policy.reporting || policy.requested || (p.control && a.command == "export")
+  let track := a.debug || policy.reporting || policy.requested ||
+    (p.control && (a.command == "export" || a.has "--jit"))
   let mut info ← if track then SourceMap.start r p else pure {}
   let mut selected := p
   let mut args := a
@@ -151,10 +152,17 @@ def operate (r : Runtime) (d : Diagnostics) (a : Arguments) (policy : Policy) (p
     if a.has "--bind" then discard <| Gate.bind r p.ir (← a.bindings)
     let records ← IO.ofExcept (← ABI.parseStrict (← readText trace)).getArr?
     selected := {p with ir := ← Optimize.replay r p.ir records}
-  match a.command with
-  | "run" => run r args selected c changes
-  | "inspect" => inspectProgram args selected
-  | "compile" | "export" | "opt" | "replay" => exportIR r args selected info policy.numeric
-  | _ => fail s!"unsupported command: {a.command}"
+  try
+    match a.command with
+    | "run" => run r args selected c changes
+    | "inspect" => inspectProgram args selected
+    | "compile" | "export" | "opt" | "replay" => exportIR r args selected info policy.numeric
+    | _ => fail s!"unsupported command: {a.command}"
+  catch e =>
+    if selected.control then
+      if let some issue := info.controlIssue? selected.ir e.toString then
+        d.emit issue
+        fail ""
+    throw e
 
 end LLVQM.CLI

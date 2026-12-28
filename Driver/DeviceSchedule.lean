@@ -16,16 +16,6 @@ structure Schedule where
   record : Json
   deriving Inhabited
 
-def controlPosition (ir : Json) (reason : String) : Option Address := do
-  guard (reason.startsWith "block ")
-  let label ← ((reason.drop 6).takeWhile Char.isDigit).copy.toNat?
-  let rest := (reason.dropPrefix s!"block {label}, ").copy
-  if rest.startsWith "instruction " then
-    return (label,← ((rest.drop 12).takeWhile Char.isDigit).copy.toNat?)
-  guard (rest.startsWith "terminator" || rest.startsWith "edge to ")
-  let b ← (array ir "blocks").find? fun b => field b "id" == toJson label
-  return (label,(array b "ops").size)
-
 def inputIssue (ir : Json) (lines : SourceMap) (reason arch : String) (kind := "control")
     (site : Option Address := none) : Json := Id.run do
   let site := site <|> controlPosition ir reason

@@ -46,7 +46,7 @@ def withInput {α} (r : Runtime) (d : Diagnostics) (a : Arguments) (fmt : String
   if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unknown input format '{fmt}'"
   let text ← readText a.input
   discard <| ABI.parseStrict text
-  let program ← readData r text (fmt == "llcir")
+  let program ← readData r text (fmt == "llcir" || extension a.input == "llcir")
   consume {program with owner := a.input} none
 
 def checkedProgram (r : Runtime) (d : Diagnostics) (a : Arguments) : IO Program := do
@@ -72,7 +72,7 @@ def inputRecord (r : Runtime) (a : Arguments) (p : Program) (allowLayout := fals
   let mut args := #[]
   for key in ["--entry","--from","-L","-l","-I"] do
     for v in a.all key do args := args ++ #[key,v]
-  let info ← SourceMap.start r p p.control
+  let info ← SourceMap.start r p
   let locations := info.locations ir false
   let mut src := Json.mkObj [("name", .str a.input), ("ir", ir), ("hash", .str hash),
     ("arguments", toJson args), ("locations", .arr locations)]

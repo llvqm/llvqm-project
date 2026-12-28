@@ -1,6 +1,7 @@
 import Driver.Run
 import Driver.ABI
 import Driver.Companion
+import Driver.SourceMap
 
 /-! Request-oriented ORC execution. An LLQ 1 host retains the Lean
 environment and the dependent decoder. Only the runtime library persists
@@ -138,14 +139,20 @@ private def requestError (d : Diagnostics) (msg : String) : IO Json := do
   return Json.mkObj [("error", .str reason)]
 
 private def stream (d : Diagnostics) (a : Arguments) (act : Json → IO Json)
-    (driver : Option String := none) : IO UInt32 := do
+    (driver : Option String := none) (locate : String → Option Issue := fun _ => none) : IO UInt32 := do
   let out ← IO.getStdout
   let line := fun (bytes : ByteArray) => do
     let (record, ok) ← try
       pure (← act (← parseRecord bytes), true)
     catch e =>
       let msg := if let some path := driver then e.toString.replace path a.input else e.toString
-      pure (← requestError d msg, false)
+      if let some issue := locate msg then
+        if d.format != "text" then d.emit issue
+        let p := issue.points[0]!
+        let extra := if issue.hint.isEmpty then "" else " " ++ issue.hint
+        let reason := s!"{p.file}:{p.line}:{p.column}: {msg}{extra}"
+        pure (Json.mkObj [("error", .str reason)], false)
+      else pure (← requestError d msg, false)
     out.putStrLn record.compress
     out.flush
     return ok
@@ -184,7 +191,8 @@ def run (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
     let consume : Consumer UInt32 := fun p _ => do
       require p.control "qjit requires a version 2 program or a version 1 Lean host"
       let digest ← r.irDigest (← p.portable)
-      stream d a (control r a p cache digest)
+      let info ← SourceMap.start r {p with owner := a.input}
+      stream d a (control r a p cache digest) none (info.controlIssue? p.ir)
     if ["llcir","llqir","ir","json"].contains fmt then
       return ← consume (← readData r (← readText a.input) (fmt == "llcir")) none
     let header ← IO.FS.withFile path .read fun f => f.getLine

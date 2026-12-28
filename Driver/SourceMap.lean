@@ -24,6 +24,16 @@ structure SourceMap where
   changes : Array Json := #[]
   deriving Inhabited
 
+def controlPosition (ir : Json) (reason : String) : Option Address := do
+  guard (reason.startsWith "block ")
+  let label ← ((reason.drop 6).takeWhile Char.isDigit).copy.toNat?
+  let rest := (reason.dropPrefix s!"block {label}, ").copy
+  if rest.startsWith "instruction " then
+    return (label,← ((rest.drop 12).takeWhile Char.isDigit).copy.toNat?)
+  guard (rest.startsWith "terminator" || rest.startsWith "edge to ")
+  let b ← (array ir "blocks").find? fun b => field b "id" == toJson label
+  return (label,(array b "ops").size)
+
 namespace SourceMap
 
 def atIndex (m : SourceMap) (i j : Nat) : Array Json :=
@@ -31,6 +41,15 @@ def atIndex (m : SourceMap) (i j : Nat) : Array Json :=
 
 def known (m : SourceMap) (i j : Nat) :=
   (m.atIndex i j).filter (fun p => number p "line" > 0)
+
+def controlIssue? (m : SourceMap) (ir : Json) (msg : String) : Option Issue := do
+  let (i,j) ← controlPosition ir msg
+  let points := (m.known i j).map jsonPoint
+  guard (!points.isEmpty)
+  let hint := if msg.contains "cannot prove Nat fits" then
+      "Bound the counter before incrementing it, or count down from a bounded value."
+    else ""
+  return {message := msg, code := "llvqm.control", points, hint, context := indexed i j}
 
 def location (m : SourceMap) (i j : Nat) (full := false) : Option Json := do
   let points := m.known i j

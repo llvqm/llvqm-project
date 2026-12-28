@@ -47,6 +47,16 @@ private def Point.location (p : Point) (role : String) : Json := Id.run do
   return Json.mkObj [("physicalLocation", physical),
     ("properties", Json.mkObj [("role", .str role)])]
 
+private def Issue.locations (issue : Issue) : Array Point := Id.run do
+  let mut seen := {}
+  let mut rows := #[]
+  for p in issue.points.filter (!·.candidate) ++ issue.points.filter (·.candidate) do
+    let key := (p.file,p.line,p.column,p.endLine,p.endColumn,p.candidate)
+    if (seen : Std.HashSet _).contains key then continue
+    rows := rows.push p
+    seen := seen.insert key
+  return rows
+
 def Issue.sarif (issue : Issue) : Json := Id.run do
   let hint := if issue.hint.isEmpty then "" else "\nHelp: " ++ issue.hint
   let props := if hint.isEmpty then issue.context else issue.context.setObjVal! "suggestion" (.str issue.hint)
@@ -54,7 +64,7 @@ def Issue.sarif (issue : Issue) : Json := Id.run do
   let mut result := Json.mkObj [("ruleId", .str issue.code), ("level", .str level),
     ("message", Json.mkObj [("text", .str (issue.message ++ hint))]), ("properties", props)]
   let mut other := #[]
-  for p in issue.points, i in [:issue.points.size] do
+  for p in issue.locations, i in [:issue.points.size] do
     if i == 0 && !p.candidate then
       result := result.setObjVal! "locations" (.arr #[p.location "primary"])
     else
@@ -79,14 +89,17 @@ def Issue.render (issue : Issue) (color : Bool) : String := Id.run do
     return paint "llvqm" "31" ++ ": " ++ issue.message
   let place := fun (p : Point) =>
     if p.line == 0 || p.file == "--entry" then p.file else s!"{p.file}:{p.line}:{p.column}"
-  let name := (issue.points[0]?.map place).getD (string issue.context "input" "llvqm")
-  let name := if issue.points.isEmpty && (issue.context.getObjVal? "block").isOk then
-      name ++ s!": block {number issue.context "block"}, instruction {number issue.context "instruction"}"
-    else name
+  let points := issue.locations
+  let primary := points[0]?.filter (!·.candidate)
+  let mut name := (primary.map place).getD (string issue.context "input" "llvqm")
+  if primary.all (·.line == 0) then
+    let indices := ["stage","block","instruction"].filterMap fun key =>
+      (issue.context.getObjVal? key).toOption.map fun x => key ++ " " ++ (x.getStr?.toOption.getD x.compress)
+    if !indices.isEmpty then name := name ++ ": " ++ String.intercalate ", " indices
   let shade := if issue.level == "warning" then "35" else if issue.level == "error" then "31" else "36"
   let mut lines := #[paint name "37" ++ ": " ++ paint issue.level shade ++ ": " ++ issue.message]
-  for p in issue.points, i in [:issue.points.size] do
-    if i > 0 then lines := lines.push (place p ++ (if p.candidate then ": candidate" else ": contributor"))
+  for p in points, i in [:points.size] do
+    if i > 0 || p.candidate then lines := lines.push (place p ++ (if p.candidate then ": candidate" else ": contributor"))
     if p.line == 0 then continue
     lines := lines.push s!"  range [{p.line}:{p.column}, {p.endLine}:{p.endColumn})"
     if !p.text.isEmpty then
