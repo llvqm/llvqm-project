@@ -32,7 +32,7 @@ private def checkHosts (index : Json) (decls : Declarations) : IO Unit := do
         (s!"host signature mismatch for {string f "name"} → {string h "name"} in " ++
          s!"{name mod}, expected {expected}, got {actual}")
 
-private def checkImports (doc : Json) (resolved : Std.TreeMap Module Json) : IO Unit := do
+private def mismatch (doc : Json) (resolved : Std.TreeMap Module Json) : IO (Option (Module × String)) := do
   let mut expected : Std.HashMap Module Json := {}
   for dep in array doc "imports" do
     let mod ← getAs (α := Module) dep "module"
@@ -41,7 +41,8 @@ private def checkImports (doc : Json) (resolved : Std.TreeMap Module Json) : IO 
     let want := expected[mod]?.getD .null
     let got := resolved.get? mod |>.getD .null
     if string want "digest" != string got "digest" || string want "kind" != string got "kind" then
-      fail s!"ABI import mismatch for {name mod}, expected {want.compress}, got {got.compress}"
+      return some (mod,s!"ABI import mismatch for {name mod}, expected {want.compress}, got {got.compress}")
+  return none
 
 private def Session.checkRow (s : Session) (row : Json) (mod : Module)
     (decls : Declarations) (rows actual indexed : Rows) (profile lean : String) : IO (Option Json) := do
@@ -53,17 +54,20 @@ private def Session.checkRow (s : Session) (row : Json) (mod : Module)
       s!"{chain}: legacy .oq without ABI manifest, rebuild {file} from source"
     IO.eprintln s!"qlink: warning: unverified legacy .oq: {file}"
     return none
-  try
+  let (entry,bad) ← try
     let item := indexed[mod]?.getD (Json.mkObj [("digest", field actual[mod]! "digest")])
     let index := field item "index"
     let dialect := string index "dialect" "llq1"
     let doc ← parseStrict (string row "manifest")
     validateManifest doc (toJson mod) (field row "imports") dialect (some profile) (some lean)
     let resolved ← external rows actual (← getAs row "imports")
-    checkImports doc resolved
-    checkHosts index decls
-    return some ((item.setObjVal! "manifest" doc).setObjVal! "file" (.str file))
+    let bad ← mismatch doc resolved
+    if bad.isNone then checkHosts index decls
+    pure ((item.setObjVal! "manifest" doc).setObjVal! "file" (.str file),bad)
   catch e => fail s!"{chain}: {e}, rebuild {file} from source"
+  if let some (dep,msg) := bad then
+    fail s!"{chain} → {name dep}: {msg}, rebuild {file} from source"
+  return some entry
 
 def Session.check (s : Session) (graph : Json) (dialect := "") (emit := false) : IO Json := do
   let r := s.runtime
@@ -140,19 +144,3 @@ def checkObjects (r : Runtime) (a : Arguments) : IO UInt32 := do
     return 0
 
 end LLVQM.CLI.ABI
-
-namespace LLVQM.CLI
-
-def withSource {α} (r : Runtime) (d : Diagnostics) (a : Arguments) (src : String)
-    (act : Consumer α) : IO α := do
-  let original ← Source.read d a.input src (a.value? "--entry")
-  let f ← r.frontend a.includes
-  IO.FS.withTempDir fun dir => do
-    let imports ← f.preflight original dir
-    let session ← ABI.Session.create r a
-    discard <| session.check imports.graph original.mode
-    let s ← session.describe original imports.graph
-    if s.control then f.control s d dir imports (a.command == "run" && !a.has "--jit") act
-    else act (← f.legacy s d dir imports) none
-
-end LLVQM.CLI

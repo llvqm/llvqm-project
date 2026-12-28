@@ -216,6 +216,28 @@ def Build.withObjects {α} (b : Build) (inputs : ABI.Inputs) (expression : Optio
       act (← b.freeze imports abi (.arr #[]) body selected p) c
     f.control s b.diagnostics work imports execute consume (some body)
 
+def withSource {α} (r : Runtime) (d : Diagnostics) (a : Arguments) (src : String)
+    (act : Consumer α) : IO α := do
+  let original ← Source.read d a.input src (a.value? "--entry")
+  let f ← r.frontend a.includes
+  IO.FS.withTempDir fun dir => do
+    -- A client with control imports needs the complete descriptor graph
+    -- and the same verified callbacks for inspection and execution.
+    if original.control && a.any ["--entry","-I","-L","-l"] then
+      let b ← Build.create r d a
+      let name := if a.input == "-" then "Input.oq" else withSuffix (baseName a.input) "oq"
+      let obj := dir / name
+      let mod ← moduleName name
+      let inputs := #[(mod,obj)]
+      b.compileUnit f {original with entry := none} (mod,obj) name inputs
+      return ← b.withObjects inputs original.entry (a.command == "run" && !a.has "--jit") act
+    let imports ← f.preflight original dir
+    let session ← ABI.Session.create r a
+    discard <| session.check imports.graph original.mode
+    let s ← session.describe original imports.graph
+    if s.control then f.control s d dir imports (a.command == "run" && !a.has "--jit") act
+    else act (← f.legacy s d dir imports) none
+
 def compileToolObject (r : Runtime) (d : Diagnostics) (a : Arguments) (fmt : String) : IO UInt32 := do
   checkOption (extension a.output == "oq") "object output requires -o FILE.oq"
   checkOption (["llq", "llc", "lean"].contains fmt) "object output requires .llq, .llc or .lean input"
