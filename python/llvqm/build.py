@@ -4,7 +4,7 @@ import secrets
 
 from . import control_device, kingston
 from .artifacts import Artifacts, Verified, compare, recheck
-from .core import (Error, FOLD_PASSES, check, default_passes, digest, kernel, read_program,
+from .core import (Error, FOLD_PASSES, check, default_passes, digest, kernel, read_program, same_file,
                    replay, samples_for, trace, trace_steps)
 from .metrics import Compilation, device_metrics, metrics
 from .native import contract, lower, realization, residual_scalar, theorem_for
@@ -275,7 +275,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
           warnings=None, inputs=None, cost=None):
     """Check each selected device and keep only accepted files in a fresh directory."""
     if (report is not None and not isinstance(source, dict) and str(source) != "-"
-            and Path(source).resolve() == Path(report).resolve()):
+            and same_file(source, report)):
         raise Error("cannot replace the input with a report")
     if report_paths and report is None:
         raise Error("report paths require a report destination")

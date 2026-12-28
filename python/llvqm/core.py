@@ -47,6 +47,24 @@ class Error(ValueError):
     pass
 
 
+def same_file(left, right):
+    """Include hard links and aliases on case-insensitive volumes.
+
+    A future output need not exist, so also compare resolved paths.
+    """
+    left, right = Path(left), Path(right)
+    if left.resolve() == right.resolve():
+        return True
+    try:
+        return left.samefile(right)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def conflicts(output, protected):
+    return any(same_file(output, p) for p in protected)
+
+
 class UnknownCapability(Error):
     """The required device information or local capability is unavailable."""
 

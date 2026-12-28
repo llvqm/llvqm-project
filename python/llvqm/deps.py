@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from .core import ROOT, Error, scan_dependencies
+from .core import ROOT, Error, conflicts, scan_dependencies
 
 
 def staged_dependencies(dependencies, outputs):
@@ -120,7 +120,7 @@ class Dependencies:
             if str(file) == "-":
                 continue
             path = file.resolve()
-            if (path in protected or path in parents or file.is_dir()
+            if (path in protected or path in parents or file.is_dir() or conflicts(file, protected)
                     or any(parent in protected for parent in path.parents)):
                 raise Error(f"dependency file would overwrite an input or output: {file}")
             if file.parent.exists() and not file.parent.is_dir():

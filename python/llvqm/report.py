@@ -11,7 +11,7 @@ import shlex
 import tempfile
 
 from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices, family_info
-from .core import Error, digest, run
+from .core import Error, digest, run, same_file
 from .debug import Debugger
 from .metrics import static_size
 
@@ -184,7 +184,7 @@ def write_report(build, path, records=(), *, paths=(), max_qubits=20):
         raise Error("report path must end in .html or .htm")
     html = render_report(build, records, paths=paths, max_qubits=max_qubits)
     src = build.get("input", {}).get("name")
-    if src and dest.resolve() == Path(src).resolve():
+    if src and same_file(dest, src):
         raise Error("cannot replace the input with a report")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:

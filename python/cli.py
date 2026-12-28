@@ -13,7 +13,7 @@ from llvqm.diagnostics import diagnostic_input, dispatch, emit, from_device, rec
 from llvqm.driver import Temps, diagnostics, preview, report
 from llvqm.warnings import Warnings, add_options as warning_options
 from llvqm.core import (CONTROL_PASSES, EXPORT_PHASE_HINT, PASSES, input_format, UnknownCapability, check_abi, compile_object,
-                        compile_objects, kernel, optimize_level, run_samples, run_shots)
+                        compile_objects, conflicts, kernel, optimize_level, run_samples, run_shots, same_file)
 
 
 FORMATS = ("llq", "llqir", "ir", "json", "qasm", "qpy", "ll", "qir")
@@ -216,6 +216,8 @@ def _compile_objects(a, parser, deps):
         if source.suffix not in (".llq", ".llc", ".lean"):
             parser.error(f"-c requires .llq, .llc or .lean inputs, got {source}")
     outputs = [a.output or Path(source.name).with_suffix(".oq") for source in a.inputs]
+    if any(conflicts(out, a.inputs) for out in outputs):
+        parser.error("-c cannot overwrite an input")
     if deps:
         deps.owners = a.inputs
         deps.check_outputs(outputs)
@@ -255,7 +257,7 @@ def _emit_ir(a, parser, deps):
             parser.error("-g needs a named output")
         if a.stage == ["device"] and str(a.output) != "-":
             machine.check_output(a.inputs, a.output)
-        if a.output.resolve() in inputs:
+        if conflicts(a.output, inputs):
             parser.error("-S cannot overwrite an input")
         if a.output.suffix.lower() in (".llq", ".llc", ".lean", ".oq", ".aq", ".olean"):
             parser.error("-S cannot write a source, object or library file")
@@ -281,13 +283,13 @@ def _emit_ir(a, parser, deps):
             sys.stdout.buffer.write(outputs[0][1])
             return
         outputs = [(a.output, outputs[0][1])]
-    elif any(path.resolve() in inputs for path, _ in outputs):
+    elif any(conflicts(path, inputs) for path, _ in outputs):
         parser.error("-S cannot overwrite an input")
 
     # All implicit destinations share the working directory. Stage on that
     # filesystem so name collisions follow its case and Unicode rules.
     names = [path for path, _ in outputs]
-    if a.debug_info and any(sidecar(path).resolve() in inputs for path in names):
+    if a.debug_info and any(conflicts(sidecar(path), inputs) for path in names):
         parser.error("debug output conflicts with an input")
     if deps:
         deps.check_outputs(names, debug=a.debug_info)
@@ -504,7 +506,7 @@ def _request(a, p, link_only, argv):
         p.error("use -L DIR -lNAME to resolve imports from DIR/libNAME.aq")
     if (a.libraries or a.library_dirs) and any(x.suffix in SAVED for x in a.inputs):
         p.error(".llqir input does not accept -L or -l")
-    if a.output and any(path.suffix in SAVED and sidecar(path).resolve() == a.output.resolve()
+    if a.output and any(path.suffix in SAVED and same_file(sidecar(path), a.output)
                         and (a.debug_info or sidecar(path).exists()) for path in [*a.inputs, *a.stage_files]):
         p.error("cannot overwrite an input's debug information")
     if a.dry_run:
@@ -584,7 +586,7 @@ def report_command(argv):
                    help="replay extra draws for this report (repeatable)")
     p.add_argument("--max-qubits", type=_natural, default=20)
     a = p.parse_args(argv)
-    if a.output.resolve() in {x.resolve() for x in [a.manifest, *a.records]}:
+    if conflicts(a.output, [a.manifest, *a.records]):
         p.error("cannot overwrite an input record")
     result = strict_json(a.manifest.read_bytes())
     records = [strict_json(path.read_bytes()) for path in a.records]
@@ -624,7 +626,7 @@ def build_command(argv):
     a = p.parse_args(argv)
     diagnostic_input(a.input)
     _device_request(a, p)
-    if a.cost and a.report and a.report.resolve() in {p.resolve() for p in a.cost.paths}:
+    if a.cost and a.report and conflicts(a.report, a.cost.paths):
         p.error("cannot replace a placement input with a report")
     try:
         names = devices([name for group in a.target for name in group.split(",")] if a.target else a.march)
@@ -635,7 +637,7 @@ def build_command(argv):
         a.objective = "two-qubit"
     if a.path_samples and a.report is None:
         p.error("--path-samples requires --report")
-    if a.report and a.input != "-" and a.report.resolve() == Path(a.input).resolve():
+    if a.report and a.input != "-" and same_file(a.report, a.input):
         p.error("cannot replace the input with a report")
     if not 1 <= a.budget <= MAX_BUDGET:
         p.error(f"--budget must be between 1 and {MAX_BUDGET}")
@@ -1162,10 +1164,10 @@ def _check_tool_debug(a, p):
         p.error("-g requires file destinations")
     protected = {Path(a.input).resolve(), sidecar(a.input).resolve()}
     if getattr(a, "trace", None):
-        if a.trace.resolve() in protected:
+        if conflicts(a.trace, protected):
             p.error("trace conflicts with input or debug information")
         protected.add(a.trace.resolve())
-    if protected.intersection((path.resolve(), dest.resolve())):
+    if conflicts(path, protected) or conflicts(dest, protected):
         p.error("-g output conflicts with input or trace")
 
 
@@ -1199,9 +1201,9 @@ def _run_tool(a, p, source):
             if a.save_checkpoint:
                 if a.max_steps is None or a.output:
                     p.error("--save-checkpoint requires --max-steps and reports the cursor on stdout")
-                if a.input != "-" and Path(a.input).resolve() == a.save_checkpoint.resolve():
+                if a.input != "-" and same_file(a.input, a.save_checkpoint):
                     p.error("checkpoint must not overwrite the program")
-            if a.restore_checkpoint and a.output and a.restore_checkpoint.resolve() == Path(a.output).resolve():
+            if a.restore_checkpoint and a.output and same_file(a.restore_checkpoint, a.output):
                 p.error("output must not overwrite a checkpoint")
         if a.samples_file and a.shots is not None:
             p.error("--samples-file cannot be combined with --shots")

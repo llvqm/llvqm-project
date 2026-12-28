@@ -38,6 +38,21 @@ class Dependencies(Project):
         super().setUp()
         self.env["LLVM_BIN"] = str(self.root)
 
+    def test_output_aliases_preserve_inputs(self):
+        for name, flags in [("Prepare.llq", ["-c", "Prepare.llq", "-MD", "-MF"]),
+                            ("Bell.llqir", ["-S", "--stage", "checked", "Bell.llqir", "-o"])]:
+            with self.subTest(name=name):
+                original, alias = self.root/name, self.root/name.upper()
+                if name.endswith(".llqir"):
+                    shutil.copyfile(ROOT/"examples/first-hit-v2.llqir", original)
+                if not alias.exists():
+                    os.link(original, alias)
+                before = original.read_bytes()
+                self.command(CLI, *flags, alias, error="overwrite")
+                self.assertEqual(original.read_bytes(), before)
+                self.assertTrue(original.samefile(alias))
+        self.assertFalse((self.root/"Prepare.oq").exists())
+
     def test_headers_only(self):
         (self.root/"Prepare.llq").write_text('llq 1\nrun_cmd IO.FS.writeFile "ran" "oops"\n')
         (self.root/"Bell.llq").write_text('llq 1\n/- import Wrong -/\nimport Prepare\n#run missing\n')

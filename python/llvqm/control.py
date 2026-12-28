@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program
+from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program, same_file
 
 _MARKER = "llvqm.control/2 "
 
@@ -507,7 +507,7 @@ class ControlSession:
             raise Error("checkpoint requires portable IR 2 without qJIT, profiling or host callbacks")
         if self._status["status"] != "running":
             raise Error("checkpoint requires a running shot")
-        if isinstance(self._program, (str, Path)) and Path(self._program).resolve() == Path(path).resolve():
+        if isinstance(self._program, (str, Path)) and same_file(self._program, path):
             raise Error("checkpoint must not overwrite the program")
 
         def get(command):

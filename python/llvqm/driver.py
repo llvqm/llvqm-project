@@ -9,7 +9,7 @@ import shlex
 import sys
 import tempfile
 
-from .core import Error, ROOT, VERSION, _ir_text
+from .core import Error, ROOT, VERSION, _ir_text, conflicts
 
 
 _verbose = ContextVar("llvqm_verbose", default=False)
@@ -84,7 +84,7 @@ class Temps:
         if self.deps:
             protected.update(p.resolve() for p in self.deps.destinations([output]))
         root = dest.resolve()
-        if any(p.is_relative_to(root) for p in protected):
+        if any(p.is_relative_to(root) or conflicts(root, p.parents) for p in protected):
             raise Error(f"-save-temps conflicts with an input or dependency file in {dest}")
         self.pending.append((dest, {**self.sources, **files}))
 
@@ -121,7 +121,7 @@ class Temps:
     def publish(self, protected=()):
         paths = self.inputs | {Path(p).resolve() for p in protected}
         for dest, _ in self.pending:
-            if any(p.is_relative_to(dest.resolve()) for p in paths):
+            if any(p.is_relative_to(dest.resolve()) or conflicts(dest, p.parents) for p in paths):
                 raise Error(f"output conflicts with -save-temps directory: {dest}")
             self._check(dest)
         for dest, files in self.pending:

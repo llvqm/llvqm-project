@@ -11,7 +11,7 @@ import zlib
 
 from .abi import validate_manifest
 from .artifacts import strict_json
-from .core import Error, DRIVER, ROOT, _module_path, _object_name, check_abi, invoke
+from .core import Error, DRIVER, ROOT, _module_path, _object_name, check_abi, conflicts, invoke
 from .objects import Object, digest as _digest, link_digest
 
 SCHEMA = "llvqm.aq/1"
@@ -327,6 +327,6 @@ def library_paths(args):
         paths = LibraryPaths(args, stack)
         protected = {path.resolve() for path in paths.archives}
         for output in (getattr(args, "output", None), getattr(args, "MF", None)):
-            if output and Path(output).resolve() in protected:
+            if output and conflicts(output, protected):
                 raise Error(f"cannot overwrite a library input: {output}")
         yield paths

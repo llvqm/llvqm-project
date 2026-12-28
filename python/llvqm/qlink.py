@@ -10,7 +10,7 @@ from .abi import Session
 from .control import ControlSource
 from .debug_info import SourceMap, publish, saved_map, sidecar
 from .driver import report, snapshots
-from .core import (ROOT, Error, compile_link_objects, export, kernel, load,
+from .core import (ROOT, Error, compile_link_objects, conflicts, export, kernel, load,
                    object_inputs, optimize_level)
 
 
@@ -491,7 +491,7 @@ def compile_ir(inputs, *, entry=None, paths=(), root=None, bindings=(), dependen
 
 
 def check_link_output(files, output):
-    if any(output.resolve() == p.resolve() for p in files):
+    if conflicts(output, files):
         raise Error("cannot overwrite a linker input")
     if str(output) == "-" or output.suffix.lower() in (".llq", ".llc", ".lean", ".oq", ".aq", ".olean", ".llqir", ".llcir"):
         raise Error("expected an executable output path, use 'llvqm -c' for .oq or 'llvqm -S' "
@@ -508,7 +508,7 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
     stage_files = logical_link.saved_stages(files, stages)
     protected = [*files, *stage_files, *(cost.paths if cost else ())]
     protected.extend(sidecar(p) for p in [*files, *stage_files] if p.suffix in SAVED and sidecar(p).exists())
-    if debug and any(sidecar(output).resolve() == p.resolve() for p in protected):
+    if debug and conflicts(sidecar(output), protected):
         raise Error("debug output conflicts with a linker input")
     if arch:
         if host_lto:

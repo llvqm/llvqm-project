@@ -12,7 +12,7 @@ import tempfile
 import unicodedata
 from urllib.parse import quote
 
-from .core import Error
+from .core import Error, same_file
 
 
 def operation_site(message):
@@ -210,6 +210,14 @@ def record_request_error(exc):
             emit(issue)
 
 
+def _diagnostic_conflict(path, argument):
+    # Arguments can include expressions much longer than a filename.
+    try:
+        return same_file(path, argument)
+    except (OSError, ValueError):
+        return False
+
+
 class _Stream:
     def __init__(self, argv):
         self.format = "text"
@@ -251,8 +259,7 @@ class _Stream:
         if self.format == "sarif-file" and "-###" not in self.args:
             first = self.input.name if self.input and str(self.input) != "-" else "llvqm"
             path = Path(first + ".sarif")
-            if path.is_symlink() or any(Path(x).name == path.name and path.resolve() == Path(x).resolve()
-                                        for x in self.args):
+            if path.is_symlink() or any(_diagnostic_conflict(path, x) for x in self.args):
                 raise Error(f"refusing to overwrite another input or output with diagnostics: {path}")
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
                 staged = Path(tmp)/"report.sarif"
