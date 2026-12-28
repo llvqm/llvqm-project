@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import llvqm
 from test_classical import EX, CLI, QUANTUM, lean_env
@@ -409,6 +410,32 @@ control def pair : Bool := do
         ops = p["blocks"][0]["ops"]
         self.assertEqual([op.get("name", op["op"]) for op in ops], ["rz", "cx", "barrier", "reset", "measure"])
         self.assertEqual(ops[0]["angles"], ["pi/2"])
+
+    def test_compiled_runtime_preserves_host_shots(self):
+        from llvqm.control_runtime import runtime_options
+        src = """llq 2
+def same (b : Bool) := b
+control def test : Bool := do
+  let q ← qubit
+  gate .h q
+  let b ← measure q
+  let r ← host same b
+  return r
+#run test
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"Runtime.llq"
+            path.write_text(src)
+            def shot():
+                with llvqm.ControlSession(path, seed=13, trace_limit=16) as session:
+                    return session.run()
+            self.assertTrue(runtime_options())
+            with patch("llvqm.control.runtime_options", wraps=runtime_options) as native:
+                result = shot()
+                native.assert_called_once()
+            with patch("llvqm.control_runtime.BUILD", Path(d)):
+                self.assertFalse(runtime_options())
+                self.assertEqual(shot(), result)
 
     def test_host_session_and_chain(self):
         info = json.loads(self.cli("inspect", HOST))

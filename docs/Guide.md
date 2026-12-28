@@ -110,7 +110,10 @@ branches and loops. Compile [parity](../examples/parity-v2.llc) with
 [host call](ClassicalControl.md#the-host-boundary) with
 `bin/llvqm inspect examples/host-v2.llc`. Use `run` for a live Lean
 session or [link the program](HostLink.md#link-a-version-2-program)
-to run it on its own.
+to run it on its own. For a program with host calls, `run` loads the
+SDK's compiled stepper in the Lean process that owns the callbacks.
+Older SDKs without the shared library use the interpreter for every
+step. Link an executable for repeated runs without source elaboration.
 
 The CLI can also [verify LLQIR 2 and LLCIR 2 data](ClassicalControl.md#verify-version-2-data)
 with typed inputs, block parameters and loops. [Execute classical IR 2](ClassicalControl.md#run-and-resume-classical-ir)

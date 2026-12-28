@@ -44,9 +44,13 @@ class Distribution(unittest.TestCase):
         self.assertIn(linker.HELPER, linux.EXECUTABLES)
         self.assertNotIn(linker.HELPER, linux.binaries(sources - {linker.PIN}))
         self.assertNotIn(linux.CONTROL_ARCHIVE+".rsp", modules)
+        self.assertIn(".lake/build/lib/libllvqm_LLVQM.so", modules)
+        old = sources - {"python/llvqm/control_runtime.py"}
+        self.assertNotIn(".lake/build/lib/libllvqm_LLVQM.so", linux.payload_paths(old)[1])
         for host in ("macos-arm64", "macos-x86_64"):
             _, sdk = linux.payload_paths(sources, host)
             self.assertIn(linux.CONTROL_ARCHIVE+".rsp", sdk)
+            self.assertIn(".lake/build/lib/libllvqm_LLVQM.dylib", sdk)
             self.assertIn(".lake/build/ir/LLVQM/Control/Standalone.c", sdk)
         for tool in ("llvqm", "qlink", "qar", "qnm", "qobjdump", "qsize", "qstrip"):
             self.assertIn("bin/" + tool, copies & linux.EXECUTABLES & package.EXECUTABLES)

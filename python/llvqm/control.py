@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from .core import DRIVER, Error, digest, _check_text, _draw_count, invoke, kernel, lean_source, read_program, same_file
+from .control_runtime import runtime_options
 
 _MARKER = "llvqm.control/2 "
 
@@ -83,7 +84,8 @@ class ControlSource:
             env["LLVQM_CONTROL_RUN"] = "1"
         if build:
             env["LLVQM_CONTROL_BUILD"] = "1"
-        child = subprocess.Popen(["lean", "--json", "-DElab.async=false", *self._options(driver.parent),
+        runtime = runtime_options() if execute else []
+        child = subprocess.Popen(["lean", "--json", "-DElab.async=false", *runtime, *self._options(driver.parent),
                                   "--run", driver], env=env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, encoding="utf-8")

@@ -68,7 +68,7 @@ REQUIRED = TOP | EXECUTABLES | {
     "examples/qlink/host/Decide.lean", "examples/qlink/host/Hit.llq",
     "native/qlink.c", "python/llvqm/qlink.py", "python/llvqm/rust_link.py", "python/llvqm/abi.py", "python/llvqm/deps.py",
     "python/llvqm/archive.py", "tests/test_archive.py", "python/llvqm/driver.py", "tests/test_driver.py",
-    "python/llvqm/entries.py",
+    "python/llvqm/entries.py", "python/llvqm/control_runtime.py",
     "LLVQM/Warnings.lean", "python/llvqm/warnings.py", "examples/warnings.llq", "tests/test_warnings.py",
     "python/llvqm/debug_info.py", "tests/test_debug_info.py",
     "LLVQM/Expansion.lean", "LLVQM/Control/Inspection.lean", "python/llvqm/inspection.py",

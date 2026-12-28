@@ -75,6 +75,8 @@ def payload_paths(sources, host=LINUX):
     # linker additionally needs the compiled LLVQM runtime for leanc.
     if "python/llvqm/standalone.py" in sources:
         modules.add(CONTROL_ARCHIVE)
+    if "python/llvqm/control_runtime.py" in sources:
+        modules.add(CONTROL_ARCHIVE[:-2] + (".so" if host == LINUX else ".dylib"))
     if "LLVQM/Control/PortableMain.lean" in sources:
         modules.add(PORTABLE_DRIVER)
     if "LLVQM/Control/HostMain.lean" in sources:

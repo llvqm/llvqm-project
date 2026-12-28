@@ -309,6 +309,7 @@ python/llvqm/control_import.py
 python/llvqm/control_jit.py
 python/llvqm/control_opt.py
 python/llvqm/control_qir.py
+python/llvqm/control_runtime.py
 python/llvqm/core.py
 python/llvqm/corpus.py
 python/llvqm/cudaq.py
