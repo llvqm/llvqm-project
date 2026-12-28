@@ -72,7 +72,7 @@ def runtimeSource (circuits : Array Json) : String := Id.run do
   for ir in circuits do
     for b in array ir "blocks" do
       for op in array b "ops" do
-        if string op "name" == "barrier" then arities := arities.insert (array op "wires").size
+        if opName op == "barrier" then arities := arities.insert (array op "wires").size
   for n in arities do
     let params := String.intercalate ", " ((List.range n).map fun i => s!"Handle a{i}")
     code := code ++ s!"\nvoid G(barrier_{n})({params}) " ++ "{}\n"

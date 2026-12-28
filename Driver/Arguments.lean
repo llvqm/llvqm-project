@@ -125,6 +125,15 @@ def value? (a : Arguments) (key : String) := (a.all key).back?
 def value (a : Arguments) (key : String) (d := "") := (a.value? key).getD d
 def output (a : Arguments) := a.value "-o" "-"
 def input (a : Arguments) := a.files[0]?.getD "-"
+
+def oneInput (a : Arguments) : IO Unit := do
+  checkOption (!a.files.isEmpty) "the following arguments are required: input"
+  checkOption (a.files.size == 1) ("unrecognized arguments: " ++ String.intercalate " " (a.files.toList.drop 1))
+
+def only (a : Arguments) (allowed : List String) : IO Unit := do
+  for (key, _) in a.options do
+    checkOption (allowed.contains key) s!"unrecognized arguments: {key}"
+
 def includes (a : Arguments) := (a.all "-I").map FilePath.mk
 def debug (a : Arguments) := (a.options.filter (["-g", "-g0"].contains ·.1)).back?.map Prod.fst == some "-g"
 
@@ -210,9 +219,7 @@ def read (args : List String) : IO Arguments := do
       else usage s!"unrecognized arguments: {arg}"
   if let some k := want then usage s!"argument {k}: expected one argument"
   if a.any ["--help", "-h"] then return a
-  if toolCommands.contains command then
-    checkOption (!a.files.isEmpty) "the following arguments are required: input"
-    checkOption (a.files.size == 1) ("unrecognized arguments: " ++ String.intercalate " " (a.files.toList.drop 1))
+  if toolCommands.contains command then a.oneInput
   return a
 
 end Arguments

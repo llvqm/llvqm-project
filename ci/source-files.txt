@@ -13,7 +13,9 @@ Driver/Circuit.lean
 Driver/Companion.lean
 Driver/Compile.lean
 Driver/ControlLink.lean
+Driver/ControlORC.lean
 Driver/ControlPass.lean
+Driver/ControlQIR.lean
 Driver/ControlSDK.lean
 Driver/ControlUnits.lean
 Driver/Dependencies.lean
@@ -34,6 +36,7 @@ Driver/Lower.lean
 Driver/Manifest.lean
 Driver/Modules.lean
 Driver/Native.lean
+Driver/ORC.lean
 Driver/Object.lean
 Driver/OptLog.lean
 Driver/Optimize.lean
@@ -41,6 +44,7 @@ Driver/Policy.lean
 Driver/Profile.lean
 Driver/QIR.lean
 Driver/QIRRead.lean
+Driver/QJIT.lean
 Driver/Rewrites.lean
 Driver/Run.lean
 Driver/Runtime.lean

@@ -1,4 +1,4 @@
-import Driver.Sampling
+import Driver.ControlORC
 
 namespace LLVQM.CLI
 open Lean System
@@ -26,7 +26,7 @@ def validateRun (a : Arguments) : IO Unit := do
         "--save-checkpoint requires --max-steps and reports the cursor on stdout"
       if a.input != "-" && (← aliases path a.input) then usage "checkpoint must not overwrite the program"
 
-def legacyRun (a : Arguments) (program : Program) : IO UInt32 := do
+def legacyRun (a : Arguments) (program : Program) (orc : Option ORC.Batch := none) : IO UInt32 := do
   let p ← IO.ofExcept (LLVQM.readIR program.ir.compress)
   let bindings ← a.bindings
   let limit ← a.natural "--max-qubits" 20
@@ -53,7 +53,8 @@ def legacyRun (a : Arguments) (program : Program) : IO UInt32 := do
         let (row, next) := LegacyRng.row width rng
         chunk := chunk.push row
         rng := next
-    for result in ← IO.ofExcept (p.simulateMany chunk bindings limit) do
+    let shots ← if let some batch := orc then batch.run chunk else IO.ofExcept (p.simulateMany chunk bindings limit)
+    for result in shots do
       results := results.record a result
   results.publish a
 
@@ -75,7 +76,8 @@ def Channel.step (c : Channel) (n : Nat) : IO Json := do
   c.send (toString n)
   c.receive
 
-def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") : IO UInt32 := do
+def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "")
+    (worker : Option ControlORC.Worker := none) : IO UInt32 := do
   checkOption (!a.has "--samples-file") "live execution accepts --samples or --seed"
   let bits ← inputsFor a
   let seed ← seedFor a
@@ -87,21 +89,26 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") :
   let bindings ← a.bindings
   let shots ← a.natural "--shots" 1
   let mut results : Results := {}
+  let advance := fun status n => match worker with
+    | some w => w.advance status n
+    | none => c.step n
   for i in [:shots] do
     let mut explicit := supplied
     if !p.control && explicit.isNone then
       let (row, next) := LegacyRng.row (drawCount p.ir) rng
       explicit := some row
       rng := next
-    let row := Json.mkObj [("seed", toJson seed), ("shot", toJson i), ("samples", toJson (← explicit.mapM fun xs => xs.mapM floatJson))]
-    if i == 0 then
-      if p.hosted then c.send gateChanges
-      let cfg := Json.mkObj [("inputs", bits), ("bindings", toJson bindings),
-        ("maxQubits", toJson limit), ("traceLimit", toJson traceLimit),
-        ("classicalOnly", toJson (p.control && p.classical)), ("row", row)]
-      c.send cfg.compress
-    else c.send row.compress
-    let mut result ← c.receive
+    let mut result ← if let some w := worker then w.start seed i explicit else do
+      let row := Json.mkObj [("seed", toJson seed), ("shot", toJson i),
+        ("samples", toJson (← explicit.mapM fun xs => xs.mapM floatJson))]
+      if i == 0 then
+        if p.hosted then c.send gateChanges
+        let cfg := Json.mkObj [("inputs", bits), ("bindings", toJson bindings),
+          ("maxQubits", toJson limit), ("traceLimit", toJson traceLimit),
+          ("classicalOnly", toJson (p.control && p.classical)), ("row", row)]
+        c.send cfg.compress
+      else c.send row.compress
+      c.receive
     if !(result.getObjVal? "draws").isOk && a.any ["--shots", "--counts", "--samples", "--seed", "--max-qubits"] then
       usage "classical IR takes --inputs and no quantum execution options"
     if a.has "--session" then
@@ -111,13 +118,13 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") :
         let line ← input.getLine
         if line.isEmpty then break
         let some n := line.trimAscii.copy.toNat? | usage "expected one nonnegative step count per line"
-        result ← c.step n
+        result ← advance result n
         output.putStrLn result.compress
         output.flush
         if string result "status" != "running" then return if string result "status" == "returned" then 0 else 1
-    else if a.has "--max-steps" then result ← c.step maxSteps
+    else if a.has "--max-steps" then result ← advance result maxSteps
     else
-      while string result "status" == "running" do result ← c.step 65536
+      while string result "status" == "running" do result ← advance result 65536
     if string result "status" != "returned" then return ← shotError a result
     results := results.record a result
   results.publish a
@@ -126,9 +133,17 @@ def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel)
     (gateChanges := "") : IO UInt32 := do
   if !p.control then checkOption (!a.has "--inputs") "--inputs requires version 2 control"
   if p.control && a.has "--samples-file" then usage "live execution accepts --samples or --seed"
-  if a.has "--jit" then fail "execution with --jit requires the LLVM ORC integration"
   if !p.control && !a.any ["--max-steps", "--session"] && (← a.natural "--trace-limit") == 0 then
-    return ← legacyRun a p
+    if !a.has "--jit" || p.classical then return ← legacyRun a p
+    let lowered ← r.kernel p.ir "lower" [("bindings", toJson (← a.bindings))]
+    return ← IO.FS.withTempDir fun dir => do
+      let batch ← ORC.prepare r dir lowered (← a.natural "--max-qubits" 20)
+      legacyRun a p (some batch)
+  if a.has "--jit" then
+    checkOption p.control "live qJIT sessions require version 2"
+    return ← ControlORC.withWorker r p (← inputsFor a) (← a.bindings)
+      (← a.natural "--max-qubits" 20) (← a.natural "--trace-limit") none fun worker =>
+        controlRun a p worker.channel "" (some worker)
   if let some c := channel then return ← controlRun a p c gateChanges
   let mode := if p.control then "2" else "1"
   withChannel {cmd := r.exe.toString, args := #["--shot-session", mode], inheritEnv := false} "" fun c => do

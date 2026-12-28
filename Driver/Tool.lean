@@ -2,6 +2,7 @@ import Driver.Optimize
 import Driver.Warnings
 import Driver.Checkpoint
 import Driver.QIRRead
+import Driver.ControlQIR
 
 namespace LLVQM.CLI
 open Lean System
@@ -72,6 +73,13 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
       !["llcir", "llqir", "json", "ir"].contains fmt) && ["compile", "export"].contains a.command then
     usage "use verify for LLCIR 1 or compile LLC 1 to classical IR"
   let bindings ← a.bindings
+  if p.control && ["qir","ll"].contains fmt then
+    let inputs ← inputsFor a
+    let width ← if a.has "--input-bits" then do pure (some (← a.natural "--input-bits")) else pure none
+    let plan ← ControlIR.plan r ir "qir" bindings inputs width
+    let text ← ControlIR.render plan inputs
+    publishTool r a text.toUTF8 ir info level fmt
+    return 0
   if !p.control && ["qir","ll"].contains fmt then
     let graph ← r.kernel ir "lower" [("bindings", toJson bindings)]
     let text ← QIR.render graph
