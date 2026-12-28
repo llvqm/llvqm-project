@@ -13,6 +13,9 @@ def modulePath (path : FilePath) (root : Option String := none) : IO FilePath :=
   let some file := path.fileName | fail s!"invalid module path: {path}"
   let some base := root | return file
   let dir ← IO.FS.realPath (path.parent.getD ".")
+  -- Source parents already exist and object writers prepare their output
+  -- parent first. A nonexistent root cannot contain either directory.
+  require (← (FilePath.mk base).pathExists) s!"{path} is outside --root {base}"
   let top ← IO.FS.realPath base
   if dir == top then return file
   let initial := if top.toString == "/" then "/" else top.toString ++ "/"

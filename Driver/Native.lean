@@ -101,7 +101,8 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     if ["driver", "qlink"].contains a.command then
       if a.files.isEmpty && a.verbose && a.options.all (fun p => ["-v", "-###"].contains p.1) then return 0
       checkOption (!a.files.isEmpty) "expected at least one input"
-      checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length <= 1) "conflicting driver modes"
+      let modes := ["-E", "-fsyntax-only", "-S", "-c"].filter a.has
+      checkOption (modes.length <= 1) s!"conflicting driver modes {String.intercalate " and " modes}"
       if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
       Make.validate a
       if a.scan then return ← Make.scan (← Build.create r d a)
