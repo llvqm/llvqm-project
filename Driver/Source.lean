@@ -158,6 +158,7 @@ structure Linked where
 
 structure Program where
   ir : Json
+  family : Json := .null
   classical : Bool := false
   source : Option Source := none
   details : Json := .null
@@ -185,8 +186,9 @@ def Frontend.legacy (f : Frontend) (s : Source) (d : Diagnostics) (dir : FilePat
     (imports : Imports) (prepared : Option String := none) (extra : Env := #[]) : IO Program := do
   let target := dir / "circuit.json"
   let mapFile := dir / "sites.json"
+  let familyFile := dir / "family.json"
   let mut env := #[("LLVQM_OUTPUT", some target.toString), ("LLVQM_DEBUG_SOURCE", some s.file),
-    ("LLVQM_SOURCE_MAP", some mapFile.toString)] ++ extra
+    ("LLVQM_SOURCE_MAP", some mapFile.toString), ("LLVQM_FAMILY_INFO", some familyFile.toString)] ++ extra
   if s.entry.isSome then env := env.push ("LLVQM_OVERRIDE", some "1")
   let body := prepared.getD (if s.classical then imports.header ++ "\n#llc_file " ++ (repr s.input).pretty ++ "\n"
     else s.input)
@@ -194,7 +196,8 @@ def Frontend.legacy (f : Frontend) (s : Source) (d : Diagnostics) (dir : FilePat
   require (← target.pathExists) s!"{s.file}: missing #run or #circuit, select a circuit with --entry"
   let p ← readData f.runtime (← IO.FS.readFile target) s.classical
   let sites ← if ← mapFile.pathExists then parse (← IO.FS.readFile mapFile) else pure .null
-  return {p with source := some s, sites}
+  let family ← if ← familyFile.pathExists then parse (← IO.FS.readFile familyFile) else pure .null
+  return {p with source := some s, sites, family}
 
 end LLVQM.CLI
 

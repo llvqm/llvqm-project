@@ -1,3 +1,4 @@
+import Driver.Comparison
 import Driver.HostLink
 import Driver.Libraries
 import Driver.Binutils
@@ -36,20 +37,7 @@ def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
   let policy ← a.policy
   if a.debug then checkToolDebug r a
   let consume : Consumer UInt32 := operate r d a policy
-  if fmt == "oq" then
-    let inputs ← ABI.objectInputs a.files (a.value? "--root")
-    let b ← Build.create r d a
-    return ← b.withObjects inputs (a.value? "--entry") (a.command == "run" && !a.has "--jit") consume
-  if ["llc", "llq"].contains fmt then return ← withSource r d a fmt consume
-  if a.has "--entry" then fail "--entry requires Lean DSL input"
-  if ["qir","ll"].contains fmt then
-    let (ir, sites) ← QIR.readIR (← readText a.input) a.input true
-    return ← consume {ir := ← r.kernel ir, sites := .arr sites, owner := a.input} none
-  if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unknown input format '{fmt}'"
-  let text ← readText a.input
-  discard <| ABI.parseStrict text
-  let program ← readData r text (fmt == "llcir")
-  consume {program with owner := a.input} none
+  withInput r d a fmt consume
 
 def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   let r ← Runtime.locate
@@ -74,6 +62,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   if a.command == "qar" then return ← AQ.qar r a
   if ["driver","qlink"].contains a.command then a.checkDriver
   AQ.withLibraries r a fun r => do
+    if a.command == "debug" then return ← Debug.run r d a
     if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
     if ["driver", "qlink"].contains a.command then
       if a.files.isEmpty && a.verbose && a.options.all (fun p => ["-v", "-###"].contains p.1) then return 0

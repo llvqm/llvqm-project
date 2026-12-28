@@ -175,7 +175,8 @@ private def valued := ["-W", "-o", "-I", "-L", "-l", "--from", "--to", "--bind",
   "-march", "-mtune", "-MF", "-MT", "-MQ", "-arch", "--lean-sdk", "--linker", "-mmacosx-version-min",
   "--step", "--break", "--gate", "--occurrence", "--wire", "--line", "--file", "--back", "--offset",
   "--max-amplitudes", "--against", "--mode", "--max-trials", "--debug", "--path-samples", "--report",
-  "--budget", "--directory", "--calibration", "--noise-model", "--profile-use"]
+  "--budget", "--directory", "--calibration", "--noise-model", "--profile-use", "--events",
+  "--objective", "--replay", "--placements"]
 
 private def switches := ["-h", "--help", "--json", "--session", "--counts", "--jit", "-g", "-g0",
   "-O0", "-O1", "-O2", "-O3", "-Og", "-Os", "-Oz", "-v", "-###", "-save-temps", "-E", "-c", "-S",
@@ -190,7 +191,7 @@ private def splitOption (s : String) : String × Option String := Id.run do
     | _ => (s, none)
   let key := match key with
     | "--include" => "-I" | "--output" => "-o" | "--verbose" => "-v"
-    | "--strip-debug" => "-g" | "-O" => "-O1" | _ => key
+    | "--strip-debug" => "-g" | "-O" => "-O1" | "-fprofile-use" => "--profile-use" | _ => key
   return (key, value)
 
 def read (args : List String) : IO Arguments := do
