@@ -81,6 +81,8 @@ V013_REQUIRED = TOP | EXECUTABLES | {
 }
 REQUIRED = V013_REQUIRED | {
     "ci/native_smoke.sh", "tests/test_native_bundle.py", "docs/NativeDistribution.md",
+    "ci/native_compat.py", "ci/compatibility/v0.1.3.json", "tests/test_native_compat.py",
+    "docs/NativeCompatibility.md",
     "ci/native_qualification.py", ".github/workflows/native.yml", "tests/test_native_qualification.py",
     "Driver/Help.txt", "Driver/Commands.txt", "tests/test_native_driver.py", "ci/native_bundle.py", "native/inventory.c",
     *("Driver/"+name+".lean" for name in (

@@ -210,6 +210,7 @@ ci/check_gcc.py
 ci/check_host_macos.py
 ci/check_hosts.py
 ci/check_ux.py
+ci/compatibility/v0.1.3.json
 ci/host_image.py
 ci/host_sdk.sh
 ci/host_trials.py
@@ -226,6 +227,7 @@ ci/macos/README.md
 ci/macos/Rehearsal.md
 ci/macos_rehearsal.py
 ci/native_bundle.py
+ci/native_compat.py
 ci/native_qualification.py
 ci/native_smoke.sh
 ci/package.py
@@ -249,6 +251,7 @@ docs/Inspection.md
 docs/LogicalLTO.md
 docs/Metrics.md
 docs/Native.md
+docs/NativeCompatibility.md
 docs/NativeDistribution.md
 docs/Objects.md
 docs/Phase.md
@@ -552,6 +555,7 @@ tests/test_machine.py
 tests/test_macos_rehearsal.py
 tests/test_metrics.py
 tests/test_native_bundle.py
+tests/test_native_compat.py
 tests/test_native_driver.py
 tests/test_native_qualification.py
 tests/test_objects.py
