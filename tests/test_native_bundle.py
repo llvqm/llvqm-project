@@ -31,6 +31,11 @@ class NativeInventory(unittest.TestCase):
         self.mod = sdk/"Init.olean"
         self.mod.write_bytes(b"approved")
         self.mod.chmod(0o644)
+        # Cross the parallel verifier's threshold and its read buffer size.
+        for i in range(20):
+            path = sdk/f"Part{i:02}.olean"
+            path.write_bytes(bytes([i]) * (131073 if i == 3 else 12))
+            path.chmod(0o644)
         self.helper = self.root/bundle.CHECKER
         self.helper.parent.mkdir()
         self.binary = self.helper.parent/"llvqm"
@@ -39,7 +44,7 @@ class NativeInventory(unittest.TestCase):
         self.identity = "a"*64
         self.common = bundle.tree(self.root/"lean")
         core = bundle.tree(self.root, component=True)
-        args = ["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", str(ROOT/"native/inventory.c"),
+        args = ["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", "-pthread", str(ROOT/"native/inventory.c"),
                 f'-DLLVQM_BUILD_ID="{self.identity}"',
                 f'-DLLVQM_LEAN_ID="{bundle.inventory_hash(self.common)}"',
                 f'-DLLVQM_COMPONENT_ID="{bundle.inventory_hash(core)}"', "-o", str(self.helper), "-lz"]
@@ -55,10 +60,24 @@ class NativeInventory(unittest.TestCase):
         if fail:
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("llvqm-inventory", p.stderr)
+            self.assertEqual(p.stdout, "")
         else:
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout.splitlines(), [bundle.inventory_hash(self.common),
                              bundle.inventory_hash(self.component), self.identity])
+        return p
+
+    def test_every_digest_and_ordered_failures(self):
+        self.check()
+        for i in (19, 3):
+            part = self.mod.with_name(f"Part{i:02}.olean")
+            stat = part.stat()
+            with part.open("r+b") as stream:
+                stream.seek(-1, os.SEEK_END)
+                stream.write(b"\xff")
+            os.utime(part, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            for _ in range(3):
+                self.assertIn(part.name, self.check(fail=True).stderr)
 
     def test_component_and_shared_build(self):
         self.check()

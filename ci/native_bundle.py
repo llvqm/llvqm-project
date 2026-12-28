@@ -283,7 +283,7 @@ def seal(source, root, host, prefix, revision, source_sha, linker, env, *, sdk_v
                     sharedSha256=common_id, payloadSha256=component_id,
                     executableSha256=core["bin/llvqm"]["sha256"], rustLinker=linker)
     build_id = package.sha(canonical(identity))
-    args = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+    args = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-pthread",
             f'-DLLVQM_LEAN_ID="{common_id}"', f'-DLLVQM_COMPONENT_ID="{component_id}"',
             f'-DLLVQM_BUILD_ID="{build_id}"', str(source/"native/inventory.c"), "-o", str(root/CHECKER), "-lz"]
     if host.startswith("linux"):

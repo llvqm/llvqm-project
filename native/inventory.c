@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,25 +64,33 @@ static void require(int ok, const char *why, const char *file) {
     }
 }
 
-static void hex_digest(Hash *h, char out[65]) {
+static bool hex_digest(Hash *h, char out[65]) {
     unsigned char digest[32];
-    require(finish(h, digest), "SHA-256 finalization failed", NULL);
-    for (size_t i = 0; i < sizeof(digest); i++)
-        snprintf(out + i * 2, 3, "%02x", digest[i]);
+    const char digits[] = "0123456789abcdef";
+    if (!finish(h, digest)) return false;
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        out[2*i] = digits[digest[i] >> 4];
+        out[2*i+1] = digits[digest[i] & 15];
+    }
+    out[64] = '\0';
+    return true;
 }
 
-static void hash_fd(int fd, const char *name, char out[65]) {
+static bool hash_fd(int fd, char out[65]) {
     unsigned char buf[131072];
     Hash hash;
-    require(begin(&hash), "SHA-256 initialization failed", NULL);
+    if (!begin(&hash)) return false;
+    bool ok = true;
     for (;;) {
         ssize_t n = read(fd, buf, sizeof(buf));
         if (n < 0 && errno == EINTR) continue;
-        require(n >= 0, "cannot read", name);
         if (n == 0) break;
-        require(update(&hash, buf, (size_t)n), "SHA-256 update failed", name);
+        if (n < 0 || !update(&hash, buf, (size_t)n)) {
+            ok = false;
+            break;
+        }
     }
-    hex_digest(&hash, out);
+    return hex_digest(&hash, out) && ok;
 }
 
 /* The checkout may cache a large, unmodified toolchain. This key never
@@ -179,32 +189,78 @@ static bool relative(const char *path) {
     }
 }
 
-static void verify_file(int dir, char *line, bool common) {
-    char *tab = strchr(line, '\t');
-    require(tab != NULL, "invalid inventory line", NULL);
-    *tab++ = '\0';
-    require(relative(line) && !strpbrk(line, "\r\n\\") &&
-            (common || (strcmp(line, "BUNDLE.json") && strncmp(line, "lean/", 5))),
-            "invalid relative name", line);
-    int fd = openat(dir, line, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+struct entry {
+    char *name;
+    const char *expected;
+    const char *error;
+};
+
+static const char *verify_file(int dir, const struct entry *entry) {
+    int fd = openat(dir, entry->name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     struct stat st;
-    require(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1,
-            "missing or redirected file", line);
+    if (fd < 0) return "cannot open installed file";
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        close(fd);
+        return "missing or redirected file";
+    }
     char value[65], actual[128];
-    hash_fd(fd, line, value);
+    bool ok = hash_fd(fd, value);
     close(fd);
+    if (!ok) return "cannot hash installed file";
     snprintf(actual, sizeof actual, "%u\t%" PRIdMAX "\t%s", (unsigned)(st.st_mode & 07777),
              (intmax_t)st.st_size, value);
-    require(!strcmp(actual, tab), "installed mode, size or SHA-256 differs", line);
+    return strcmp(actual, entry->expected) ? "installed mode, size or SHA-256 differs" : NULL;
 }
 
-static void verify_table(int dir, size_t count, bool common) {
+/* The ordered inventory hash and diagnostics stay on the main thread.
+ * Each worker only reads files and writes its own results. Always recompute
+ * every content digest, even when file sizes and timestamps are unchanged. */
+struct work {
+    int dir;
+    size_t count;
+    struct entry *entries;
+    atomic_size_t next;
+};
+
+static void *check_files(void *arg) {
+    struct work *work = arg;
+    for (;;) {
+        size_t i = atomic_fetch_add_explicit(&work->next, 1, memory_order_relaxed);
+        if (i >= work->count) return NULL;
+        struct entry *entry = &work->entries[i];
+        entry->error = verify_file(work->dir, entry);
+    }
+}
+
+static void verify_entries(int dir, struct entry *entries, size_t count) {
+    struct work work = {.dir = dir, .count = count, .entries = entries};
+    atomic_init(&work.next, 0);
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    pthread_t workers[3];
+    size_t n = 0;
+    while (count >= 16 && (long)n + 1 < cpus && n < sizeof(workers)/sizeof(*workers)) {
+        if (pthread_create(&workers[n], NULL, check_files, &work)) break;
+        n++;
+    }
+    check_files(&work);
+    for (size_t i = 0; i < n; ++i)
+        require(pthread_join(workers[i], NULL) == 0, "cannot join inventory worker", NULL);
+    for (size_t i = 0; i < count; ++i) {
+        require(!entries[i].error, entries[i].error, entries[i].name);
+        free(entries[i].name);
+    }
+    free(entries);
+}
+
+static void verify_table(int dir, size_t count, bool common, char digest[65]) {
     Hash hash, core;
-    char *line = NULL, *last = NULL;
-    size_t capacity = 0;
     require(count && begin(&hash), "empty or invalid inventory", NULL);
     require(begin(&core), "SHA-256 initialization failed", NULL);
+    struct entry *entries = calloc(count, sizeof(*entries));
+    require(entries != NULL, "cannot allocate inventory", NULL);
     for (size_t i = 0; i < count; i++) {
+        char *line = NULL;
+        size_t capacity = 0;
         ssize_t n = getline(&line, &capacity, stdin);
         require(n > 1 && n < 16384 && line[n-1] == '\n' && strlen(line) == (size_t)n,
                 "inventory file count differs", NULL);
@@ -215,21 +271,23 @@ static void verify_table(int dir, size_t count, bool common) {
             require(update(&core, line, (size_t)n), "cannot hash component", NULL);
             line[n-1] = '\0';
         }
-        verify_file(dir, line, common);
-        require(!last || strcmp(last, line) < 0, "unsorted or repeated path", line);
-        free(last);
-        last = strdup(line);
-        require(last != NULL, "out of memory", NULL);
+        char *tab = strchr(line, '\t');
+        require(tab != NULL, "invalid inventory line", NULL);
+        *tab++ = '\0';
+        require(relative(line) && !strpbrk(line, "\r\n\\") &&
+                (common || (strcmp(line, "BUNDLE.json") && strncmp(line, "lean/", 5))),
+                "invalid relative name", line);
+        require(!i || strcmp(entries[i-1].name, line) < 0, "unsorted or repeated path", line);
+        entries[i].name = line;
+        entries[i].expected = tab;
     }
-    free(line);
-    free(last);
-    char digest[65];
-    hex_digest(&hash, digest);
+    require(hex_digest(&hash, digest), "SHA-256 finalization failed", NULL);
     if (common)
         require(!strcmp(digest, LLVQM_LEAN_ID), "unapproved Lean build or inventory", NULL);
-    puts(digest);
-    hex_digest(&core, digest);
-    if (!common) require(!strcmp(digest, LLVQM_COMPONENT_ID), "unapproved component inventory", NULL);
+    char payload[65];
+    require(hex_digest(&core, payload), "SHA-256 finalization failed", NULL);
+    if (!common) require(!strcmp(payload, LLVQM_COMPONENT_ID), "unapproved component inventory", NULL);
+    verify_entries(dir, entries, count);
 }
 
 static void verify(const char *root, const char *layout, const char *id) {
@@ -241,9 +299,12 @@ static void verify(const char *root, const char *layout, const char *id) {
     int lean = open_directory(base, embedded ? "../../lean" : "lean");
     size_t files = file_count(base, 1, embedded);
     size_t shared = file_count(lean, 0, false);
-    verify_table(lean, shared, true);
-    verify_table(base, files, false);
+    char sdk[65], component[65];
+    verify_table(lean, shared, true, sdk);
+    verify_table(base, files, false, component);
     require(getc(stdin) == EOF && !ferror(stdin), "inventory file count differs", NULL);
+    puts(sdk);
+    puts(component);
     puts(LLVQM_BUILD_ID);
     close(lean);
     close(base);
@@ -337,7 +398,7 @@ int main(int argc, char **argv) {
         observe_memory();
     } else if (argc == 2 && !strcmp(argv[1], "sha256")) {
         char out[65];
-        hash_fd(STDIN_FILENO, "stdin", out);
+        require(hash_fd(STDIN_FILENO, out), "cannot hash stdin", NULL);
         puts(out);
     } else if (argc == 2 && (!strcmp(argv[1], "files") || !strcmp(argv[1], "stamp"))) {
         bool stamp = !strcmp(argv[1], "stamp");
@@ -356,7 +417,7 @@ int main(int argc, char **argv) {
             struct stat st;
             require(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode), "cannot open file", path);
             char out[65];
-            hash_fd(fd, path, out);
+            require(hash_fd(fd, out), "cannot hash file", path);
             close(fd);
             puts(out);
         }
@@ -364,7 +425,7 @@ int main(int argc, char **argv) {
         require(!ferror(stdin), "error reading file list", NULL);
         if (stamp) {
             char out[65];
-            hex_digest(&hash, out);
+            require(hex_digest(&hash, out), "SHA-256 finalization failed", NULL);
             puts(out);
         }
     } else {
