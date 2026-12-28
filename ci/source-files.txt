@@ -11,6 +11,7 @@ Driver/Archive.lean
 Driver/Arguments.lean
 Driver/Artifact.lean
 Driver/Base64.lean
+Driver/Beam.lean
 Driver/Binutils.lean
 Driver/Breakpoint.lean
 Driver/CheckIsa.lean
@@ -46,6 +47,7 @@ Driver/HostLink.lean
 Driver/Input.lean
 Driver/Inputs.lean
 Driver/Inspection.lean
+Driver/JointRoute.lean
 Driver/LLVM.lean
 Driver/Libraries.lean
 Driver/LinkTarget.lean
@@ -81,6 +83,7 @@ Driver/QpyWrite.lean
 Driver/Quantize.lean
 Driver/Reduction.lean
 Driver/Rewrites.lean
+Driver/Route.lean
 Driver/Run.lean
 Driver/Runtime.lean
 Driver/RustLink.lean
