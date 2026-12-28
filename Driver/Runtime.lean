@@ -65,6 +65,19 @@ def writeBytes (path : String) (data : ByteArray) : IO Unit := do
 
 def writeText (path text : String) : IO Unit := writeBytes path text.toUTF8
 
+partial def prettyJson (j : Json) (indent := "") : String :=
+  let next := indent ++ "  "
+  let rows := fun (l r : String) (items : List String) =>
+    if items.isEmpty then l ++ r else
+      l ++ "\n" ++ next ++ String.intercalate (",\n" ++ next) items ++ "\n" ++ indent ++ r
+  match j with
+  | .obj obj => rows "{" "}" (obj.toList.map fun (k, v) => (toJson k).compress ++ ": " ++ prettyJson v next)
+  | .arr xs => rows "[" "]" (xs.toList.map (prettyJson · next))
+  | _ => j.compress
+
+def irText (ir : Json) : String :=
+  (if string ir "format" == "llvqm.ir/2" then ir.compress else prettyJson ir) ++ "\n"
+
 def checkedOutput (proc : IO.Process.SpawnArgs) (input : Option String := none) :
     IO String := do
   let out ← IO.Process.output proc input

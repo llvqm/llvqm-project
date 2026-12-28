@@ -1,22 +1,8 @@
 import Driver.Run
-import Driver.Inspection
-import Driver.Profile
+import Driver.Compile
 
 namespace LLVQM.CLI
 open Lean System
-
-partial def prettyJson (j : Json) (indent := "") : String :=
-  let next := indent ++ "  "
-  let rows := fun (l r : String) (items : List String) =>
-    if items.isEmpty then l ++ r else
-      l ++ "\n" ++ next ++ String.intercalate (",\n" ++ next) items ++ "\n" ++ indent ++ r
-  match j with
-  | .obj obj => rows "{" "}" (obj.toList.map fun (k, v) => (toJson k).compress ++ ": " ++ prettyJson v next)
-  | .arr xs => rows "[" "]" (xs.toList.map (prettyJson · next))
-  | _ => j.compress
-
-def irText (ir : Json) : String :=
-  (if string ir "format" == "llvqm.ir/2" then ir.compress else prettyJson ir) ++ "\n"
 
 def metadata (r : Runtime) : Json := Json.mkObj [
   ("schema", .str "llvqm.capabilities/1"), ("version", .str version),
@@ -102,10 +88,13 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   d.input.set a.input
   a.banner
   if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
-  if a.command == "driver" && a.any ["-E", "-fsyntax-only"] then
+  if ["driver", "qlink"].contains a.command then
+    if a.files.isEmpty && a.verbose && a.options.all (fun p => ["-v", "-###"].contains p.1) then return 0
     checkOption (!a.files.isEmpty) "expected at least one input"
-    checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length == 1) "conflicting driver modes"
-    return ← inspectSources r d a
+    checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length <= 1) "conflicting driver modes"
+    if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
+    if a.has "-c" then return ← compileObjects (← Build.create r d a)
+    if a.has "--check-abi" then return ← ABI.checkObjects r a
   if toolCommands.contains a.command then return ← tool r d a
   usage s!"unknown command or option, see llvqm --help"
 

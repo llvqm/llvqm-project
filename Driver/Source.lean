@@ -12,6 +12,10 @@ structure Source where
   body : String
   entry : Option String := none
   entryToken : String := "#llvqm_entry "
+  objectFiles : Std.HashMap String String := {}
+  objectLines : Std.HashMap String String := {}
+  sharedStdin : Bool := false
+  selected : Option Point := none
   deriving Inhabited
 
 def Source.control (s : Source) := s.mode.endsWith "2"
@@ -85,11 +89,17 @@ def parseSite (parts : List String) : Option (Nat × Nat × Nat × Nat × String
   return (← l.toNat?, ← c.toNat?, ← e.toNat?, ← t.toNat?, (String.intercalate ":" rest).trimAsciiStart.copy)
 
 def Source.issue (s : Source) (msg : String) (atPoint : Point) (level := "error") : Issue := Id.run do
-  let mut point := atPoint
+  let mut point := s.selected.getD atPoint
   let mut reason := msg
   if let file :: rest := msg.splitOn ":" then
     if let some (l, c, e, t, text) := parseSite rest then
-      point := if ["<stdin>", "stdin", s.file].contains file then s.point l c e t else position file l c e t
+      if (s.sharedStdin && ["<stdin>", "stdin"].contains file) ||
+          (file.startsWith "llvqm-object-" && !s.objectFiles.contains file) then
+        return {message := text, code := "llvqm.source", level,
+                hint := "Rebuild the imported object with -g to retain its source path."}
+      let name := s.objectFiles[file]?.getD file
+      point := if ["<stdin>", "stdin", s.file].contains name then s.point l c e t
+        else position name l c e t (s.objectLines[file]?.getD "")
       reason := text
   let (message, hint) := explain reason
   return {message, hint, level, points := #[point],
@@ -253,14 +263,5 @@ def Frontend.control {α} (f : Frontend) (s : Source) (d : Diagnostics) (dir : F
       else f.runtime.control (field details "ir").compress s.classical
     let p : Program := {ir, classical := s.classical, source := some s, details, sites := field details "sites"}
     act p (if hosted && execute then some channel else none)
-
-def withSource {α} (r : Runtime) (d : Diagnostics) (a : Arguments) (src : String)
-    (act : Consumer α) : IO α := do
-  let s ← Source.read d a.input src (a.value? "--entry")
-  let f ← r.frontend a.includes
-  IO.FS.withTempDir fun dir => do
-    let imports ← f.preflight s dir
-    if s.control then f.control s d dir imports (a.command == "run" && !a.has "--jit") act
-    else act (← f.legacy s d dir imports) none
 
 end LLVQM.CLI

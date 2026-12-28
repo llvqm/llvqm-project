@@ -1,11 +1,11 @@
-import Driver.Modules
+import Driver.ABI
 
 /-! Editing operations use the frontend's restricted commands. No default
 entry, host function, or static control argument is evaluated. -/
 namespace LLVQM.CLI
 open Lean System
 
-private def inspectionCommand (s : Source) (expand : Bool) : String :=
+def inspectionCommand (s : Source) (expand : Bool) : String :=
   let cmd := if expand then s!"#llvqm_expand {repr s.mode}"
     else if s.control then s!"#control_check {repr s.language}"
     else if s.classical then "#llc_check" else "#llq_check"
@@ -26,12 +26,16 @@ private def importIssue (s : Source) (header : Json) (message : String) : Issue 
   return {message, code := "llvqm.import", points := (span.map s.range).toArray,
           hint := "Check the module name and supply its source, -I directory or library."}
 
-private def inspectOne (f : Frontend) (d : Diagnostics) (a : Arguments) (s : Source)
+private def inspectOne (session : ABI.Session) (f : Frontend) (d : Diagnostics) (a : Arguments) (s : Source)
     (mod : String) (header : Json) (available : Array (String × FilePath))
     (work : FilePath) (output : Option FilePath) : IO String := do
   let expand := a.has "-E"
   let opts := [("output", toJson mod), ("localSources", toJson available)]
-  let imports ← try f.preflight s work opts catch e =>
+  let imports ← try
+    let imports ← f.preflight s work opts
+    discard <| session.check imports.graph s.mode
+    pure imports
+  catch e =>
     d.emit (importIssue s header e.toString)
     fail ""
   let mut args := #["--stdin", s!"--setup={imports.setup}"]
@@ -85,6 +89,7 @@ def inspectSources (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 :
   let deps ← headers.mapM (getAs (α := Array Nat) · "deps")
   let order ← sourceOrder sources deps (some (d, headers))
   let needed := Std.HashSet.ofArray deps.flatten
+  let session ← ABI.Session.create r a false
   let frontend ← r.frontend a.includes
   IO.FS.withTempDir fun tmp => do
     let mut available := #[]
@@ -104,7 +109,7 @@ def inspectSources (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 :
       let output := if needed.contains i then some (work / "source.olean") else none
       let mod := modules[i]!
       try
-        let text ← inspectOne frontend d a s mod header available work output
+        let text ← inspectOne session frontend d a s mod header available work output
         if let some file := output then available := available.push (mod, file)
         if expand then sections := sections.push text
       catch e =>
