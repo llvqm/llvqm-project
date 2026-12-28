@@ -7,6 +7,7 @@ import Driver.Libraries
 import Driver.Binutils
 import Driver.QJIT
 import Driver.VerifyBuild
+import Driver.BuildReport
 
 namespace LLVQM.CLI
 open Lean System
@@ -68,6 +69,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   if Binutils.commands.contains a.command then return ← Binutils.run r d a
   if a.command == "qjit" then return ← QJIT.run r d a
   if a.command == "qar" then return ← AQ.qar r a
+  if a.command == "report" then return ← Offline.Report.run r a
   if a.command == "verify-build" then return ← Offline.verifyBuild r a
   if ["driver","qlink"].contains a.command then a.checkDriver
   AQ.withLibraries r a fun r => do

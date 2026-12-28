@@ -168,7 +168,8 @@ def _hash(text):
 
 def render_report(build, records=(), *, paths=(), max_qubits=20):
     data = report_data(build, records, paths=paths, max_qubits=max_qubits)
-    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    # A shared key order keeps saved reports reproducible across the two readers.
+    payload = json.dumps(data, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
     # A JSON script element still ends at a literal closing script tag.
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     js, css = [(WEB/name).read_text(encoding="utf-8") for name in ("report.js", "report.css")]
