@@ -5,7 +5,7 @@ from itertools import combinations
 import random
 
 from . import h2, ionq, kingston
-from .artifacts import Verified, compare
+from .artifacts import AngleLimit, Verified, compare
 from .core import Error, LocalLimit, ToolUnavailable, VERSION, default_passes, digest, kernel, replay, trace
 from .metrics import TUNINGS, device_metrics
 from .native import THEOREM, contract, lower, residual_scalar, theorem_for
@@ -69,7 +69,7 @@ def structural_reason(row, winner, order):
                 "Equal objective, later proposal")
 
 
-def _embedding(neighbors, links, tie):
+def _embedding(neighbors, links, tie, *, limit=100_000):
     """Try to realize every interaction on an edge, with a bounded backtrack."""
     n = len(neighbors)
     if not any(neighbors) or max(map(len, neighbors)) > max(map(len, links)):
@@ -87,7 +87,7 @@ def _embedding(neighbors, links, tie):
         todo.remove(q)
     labels = [None] * n
     taken = set()
-    remaining = max(2048, 32*n)
+    remaining = max(limit, 32*n)
 
     def place(depth, frontier):
         nonlocal remaining
@@ -132,7 +132,7 @@ def _interaction_graph(ir, data):
     return neighbors, links
 
 
-def _layout(ir, data, rng=None, *, graph=None):
+def _layout(ir, data, rng=None, *, graph=None, rules=None):
     """Try a direct embedding, then favor the heaviest logical interactions."""
     n = ir["qubits"]
     if data["coupling"] == "all-to-all":
@@ -141,7 +141,10 @@ def _layout(ir, data, rng=None, *, graph=None):
     tie = list(range(data["qubits"]))
     if rng is not None:
         rng.shuffle(tie)
-    embedded = _embedding(neighbors, links, tie)
+    # Spend the larger budget once on the deterministic placement. Preserve
+    # the old proposal sequence for replay and bound the cost of seeded retries.
+    extended = rng is None and (rules is None or rules >= 4)
+    embedded = _embedding(neighbors, links, tie, limit=100_000 if extended else 2048)
     if embedded is not None:
         return embedded
     priority = [sum(row.values()) for row in neighbors]
@@ -196,7 +199,7 @@ def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None, phy
                 yield dict(placement=other, passes=[], alternate=alternate, retain=False, reverse=False)
         return
     graph = _interaction_graph(ir, data)
-    layout = _layout(ir, data, graph=graph)
+    layout = _layout(ir, data, graph=graph, rules=rules)
     # A driver input has already gone through the requested -O level.
     # No search candidate may silently enable another logical pass.
     passes = [] if physical_only else default_passes(ir, omit=omit, check_original=True)
@@ -330,6 +333,9 @@ def diagnostic(exc, stage):
     if isinstance(exc, LocalLimit):
         code = "simulation-limit"
         tip = "Check --max-qubits and the local executor limits, or omit local simulation."
+    elif isinstance(exc, AngleLimit):
+        code = "angle-limit"
+        tip = "Use smaller exact angle coefficients or split the rotation into shorter terms."
     elif isinstance(exc, ToolUnavailable):
         code = "tool"
         tip = ("Install the required Lean toolchain or use .llqir." if "Lean" in reason

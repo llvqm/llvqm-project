@@ -12,6 +12,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, localcontext
@@ -26,6 +27,10 @@ from .profiles import UnknownCapability
 _TERM = re.compile(r"(-?)(?:(\d+)(\*pi)?|(pi))(?:/([1-9]\d*))?")
 
 
+class AngleLimit(UnknownCapability):
+    """The exact coefficient exceeds the reader's bounded decimal conversion."""
+
+
 def coefficients(text):
     """Read the exact, closed angle grammar emitted by the Lean kernel."""
     r = k = Fraction(0)
@@ -34,6 +39,9 @@ def coefficients(text):
         if not match:
             raise Error(f"expected a closed rational target angle, found {text!r}")
         sign, number, multiple, pi, den = match.groups()
+        limit = min(4096, sys.get_int_max_str_digits() or 4096)
+        if max(len(number or ""), len(den or "")) > limit:
+            raise AngleLimit(f"exact circuit angle exceeds the reader limit of {limit} digits per integer")
         coefficient = Fraction(int(sign + (number or "1")), int(den or "1"))
         if pi or multiple:
             k += coefficient

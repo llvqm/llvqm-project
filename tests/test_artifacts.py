@@ -32,6 +32,13 @@ CODEC = Codec("test", ".json", encoded, expected, strict_json,
 
 
 class ArtifactsTest(unittest.TestCase):
+    def test_angle_digit_limit_is_a_processing_limit(self):
+        from llvqm.search import diagnostic
+        with self.assertRaisesRegex(UnknownCapability, "exact circuit angle") as found:
+            quantize("pi/" + "9"*4301, "turn")
+        failure = diagnostic(found.exception, "readback")
+        self.assertEqual((failure["code"], failure["severity"]), ("angle-limit", "unverified"))
+
     def test_exact_readback(self):
         self.assertEqual(verify(PROGRAM, CODEC, encoded(PROGRAM))["checks"]["readback"], "checked")
         for key, change in [

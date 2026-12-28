@@ -21,7 +21,7 @@ theorem rebuilt (ok : rebuild p s keep = .ok o) :
       OpenQASM.kingston r.reduced s.bindings false = .ok o.result.candidate.expanded ∧
       Routing.route o.result.candidate.expanded s.device s.revision s.placement s.graph s.hints =
         .ok o.result.candidate.routed ∧
-      lower (Check.backend s.alternate f) s.graph o.result.candidate.routed.program s.rules =
+      lower (Check.backend s.alternate f s.rules) s.graph o.result.candidate.routed.program s.rules =
         .ok o.result.candidate.native ∧
       Routing.Transport.check p.flow.qubits o.result.candidate.native.ctx.n s.placement
         o.result.candidate.expanded.flow o.result.candidate.routed.program.flow
@@ -203,7 +203,7 @@ theorem rebuild_sound (ok : rebuild p s keep = .ok o) :
   · rw [device,Output.witness,← power]
     exact combine logicalEq routeEq rel
   · intro fuel i path
-    have family : (Check.backend s.alternate f).family = f := by cases f <;> rfl
+    have family : (Check.backend s.alternate f s.rules).family = f := by cases f <;> rfl
     rw [family] at exec
     dsimp only
     rw [run,exec,← paths]

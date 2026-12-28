@@ -31,6 +31,11 @@ Use the v0.1.0 `verify-build` command for a v0.1.0 manifest and its
 original artifacts. That version recorded no phase contract. The report
 reader can display both formats without reconstructing missing evidence.
 
+An exact circuit angle whose numerator or denominator exceeds 4,096
+decimal digits, or a lower limit set by the Python runtime, exceeds the
+local reader's processing limit. A build reports this as unverified
+(status 3) and suggests splitting the rotation.
+
 ## What rounding covers
 
 The exact input to a conversion is a rational number of radians plus a

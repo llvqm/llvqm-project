@@ -80,8 +80,10 @@ Later plans vary the order of cancellation and rotation passes, native decomposi
 connected layouts and whether to retain terminal SWAPs. For sparse coupling graphs the placer
 attempts a connected embedding of the interactions. It follows chains
 from an endpoint and backtracks at dead ends, trying at most
-`max(2048, 32 × logical qubits)` addresses per layout. If the search
-fails, the greedy fallback prioritizes frequently interacting wires.
+100,000 addresses for the initial deterministic placement. Seeded retries
+use `max(2048, 32 × logical qubits)` addresses each, as do all placements
+during replay of build versions 1 through 3. If the search fails, the
+greedy fallback prioritizes frequently interacting wires.
 Seeded layouts vary the starting address and tie breaks while preserving
 the interaction graph as far as possible. The report records every
 plan that was tried. This is a bounded comparison, with no claim of

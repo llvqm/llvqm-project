@@ -47,7 +47,7 @@ def rebuild (p : Checked) (s : Check.Proposal) (keep : Nat := 0) : Result Output
   let r ← reduce q keep
   let expanded ← OpenQASM.kingston r.reduced s.bindings false
   let routed ← Routing.route expanded s.device s.revision s.placement s.graph s.hints
-  let out ← lower (Check.backend s.alternate f) s.graph routed.program s.rules
+  let out ← lower (Check.backend s.alternate f s.rules) s.graph routed.program s.rules
   unless Routing.Transport.check p.flow.qubits out.ctx.n s.placement expanded.flow
       routed.program.flow routed.parts do
     throw "failed to match logical and physical routing traces"

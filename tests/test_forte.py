@@ -1,4 +1,6 @@
 import copy
+import random
+import tempfile
 import unittest
 
 import numpy as np
@@ -90,6 +92,42 @@ class Forte(unittest.TestCase):
                                               for j in range(i+1, 5)]])], 0)
         tape = lower(qft, "forte")["terminal"]
         self.assertEqual(sum(u["name"] == "zz" for u in tape["pulses"]), 10)
+
+    def test_joined_pulse_origins(self):
+        cx = op("cx", 0, 1)
+        ir = flow(2, [block([op("h", 0), cx, op("rz", 1, angles=["pi/8"]), cx,
+                             op("measure", 0), op("measure", 1, slot=1)], [0, 1])], 2)
+        for rules in (3, 4):
+            p = lower(ir, "forte", rules=rules)["program"]
+            marks = [o for gate, o in zip(p["flow"]["blocks"][0]["ops"], p["origins"][0], strict=True)
+                     if gate["name"] == "zz"]
+            point = dict(block=0, instruction=3)
+            if rules == 4:
+                point["contributors"] = [1, 2, 3]
+            self.assertEqual(marks, [point])
+
+    def test_joined_zz_respects_radian_boundaries(self):
+        cx = op("cx", 0, 1)
+        hs = [op("h", i) for i in range(2)]
+        for angle in ("3.14159265358979323846", "-3.14159265358979323846",
+                      "1.57079632679489661923", "3.141592653589793", "pi", "1" + "0"*22):
+            with self.subTest(angle=angle):
+                rotations = hs + [cx, op("rz", 1, angles=[angle]), cx] + hs
+                ir = flow(2, [block(rotations + [op("measure", 0), op("measure", 1, slot=1)], [0, 1])], 2)
+                result = lower(ir, "forte")
+                check_native(result["program"], result["terminal"], profile("forte"))
+
+    def test_bounded_exact_joins(self):
+        import llvqm
+        rng = random.Random(7)
+        def angle():
+            return f"{rng.randrange(10**59, 10**60)}*pi/{rng.randrange(10**59, 10**60)}"
+        ops = [op(("rx", "rz")[i % 2], 0, angles=[angle()]) for i in range(100)]
+        ir = flow(1, [block([*ops, op("measure", 0)], [0])], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(ir, targets="forte", budget=1, output_dir=tmp)
+            self.assertEqual(result["status"], 0, result["diagnostics"])
+            self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
 
     def test_joined_pulses(self):
         from llvqm.metrics import device_metrics

@@ -143,7 +143,7 @@ def render (p : Checked) (device revision : String) (labels : List Nat) (parts :
   {Target.identity p device revision with
     placement := labels
     flow := {p.flow with qubits := span labels, blocks}
-    origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source⟩}
+    origins := parts.mapIdx fun i part => part.trace.map fun mark => ⟨i,mark.source,[]⟩}
 
 /-- Every edge connects equal layouts. -/
 def joined (labels : List Nat) (blocks : Array Block) (parts : Array Part) : Bool :=

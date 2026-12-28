@@ -6,10 +6,12 @@ a strategy has no authority over the operator or its phase. -/
 namespace LLVQM.Target.Merge
 open IR Phase
 
-/-- A pulse with the position of the input gate that it belongs to. -/
+/-- Keep the original anchor for older receipts and the set of inputs
+    whose windows have been combined to produce this pulse. -/
 structure Entry where
   op : Op
   source : Nat
+  contributors : Std.TreeSet Nat
 
 /-- `tape` lists the emitted pulses, newest first. -/
 structure State where
@@ -40,6 +42,16 @@ def same (n : Nat) (support : List Nat) (old new : List Op) (a : Angle) : Result
       Exact.Pair.same (← Exact.evalPair p q old) ((← Exact.evalPair p q new).scale (Exact.wave a))
   | _ => return false
 
+def replacement (u : Entry) (mine : List Entry) (v : Op) : Entry :=
+  -- A commuting pulse moved through an entangler retains its own origin.
+  let sources := match mine with
+    | [x] =>
+      if u.op.wires.length = 2 && x.op.wires.length = 1 && v = u.op then u.contributors
+      else if v = x.op && v.wires.length = 1 && u.op.wires.length = 2 then x.contributors
+      else u.contributors.union x.contributors
+    | _ => mine.foldl (fun s x => s.union x.contributors) u.contributors
+  ⟨v,u.source,sources⟩
+
 def replace (n : Nat) (s : State) (u : Entry) (rest : List Entry) (t : Step) : Result State := do
   let recent := s.tape.take t.depth
   let mine := recent.filter (inside t.wires)
@@ -47,7 +59,7 @@ def replace (n : Nat) (s : State) (u : Entry) (rest : List Entry) (t : Step) : R
   unless others.all (outside t.wires) do throw "a pulse blocks this replacement"
   unless ← same n u.op.wires ((mine.reverse ++ [u]).map Entry.op) t.new t.phase do
     throw "inexact pulse replacement"
-  return ⟨others ++ s.tape.drop t.depth, t.new.map (⟨·,u.source⟩) ++ rest,
+  return ⟨others ++ s.tape.drop t.depth, t.new.map (replacement u mine) ++ rest,
     OpenQASM.addAngle s.amount t.phase⟩
 
 def run (n : Nat) (plan : Strategy) : Nat → State → Result State
@@ -89,7 +101,7 @@ def sub (s t : Turn) : Turn := s.add t.neg
 def half (t : Turn) : Turn := ⟨t.r/2, t.k/2⟩
 def pi (k : Rat) : Turn := ⟨0,k⟩
 
-/-- The approximate multiple of π. It only selects between valid forms. -/
+/-- A heuristic for proposing a form. Check the final ZZ range separately. -/
 def size (t : Turn) : Rat :=
   if t.r = 0 then t.k else t.r * (10^20) / 314159265358979323846 + t.k
 
@@ -102,7 +114,26 @@ def read (u : Op) : Option Turn := do
   let a ← (Exact.parameter u).toOption
   let (r,k) := Exact.parts a
   return ⟨r,k⟩
+
+/-- Check r + kπ ≥ 0 on both ends of a rational enclosure of π. An
+    inconclusive comparison only costs an optional pulse replacement. -/
+def nonnegative (t : Turn) : Bool :=
+  let lower : Rat := 314159265358979323846 / 10^20
+  let upper : Rat := 314159265358979323847 / 10^20
+  decide (0 ≤ t.r + t.k * (if t.k < 0 then upper else lower))
+
+def nativeZZ (t : Turn) : Bool :=
+  t.nonnegative && ((pi (1/2)).sub t).nonnegative
 end Turn
+
+/-- Limit the growth of exact sums before evaluating a replacement.
+    The raw templates remain available even for a very large input. -/
+def bounded (plan : Strategy) : Strategy := fun tape u => do
+  let t ← plan tape u
+  for op in t.new do
+    guard (op.angles.all fun a => a.utf8ByteSize ≤ 384)
+    if op.name == "zz" then guard (← Turn.read op).nativeZZ
+  return t
 
 def turnOp (name : String) (q : Nat) (t : Turn) : Op := ⟨name,[q],[t.angle.render],0⟩
 def rz := turnOp "rz"

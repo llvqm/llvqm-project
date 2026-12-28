@@ -336,7 +336,7 @@ private def assist (input : String) : LLVQM.Result String := do
     let some capacity := r.capacity | throw "missing capacity"
     let some device := r.device | throw "missing device"
     let q ← p.optimize (r.passes.getD [])
-    let merged := if r.rules.getD Routing.currentRules ≥ 3 then Target.Check.mergedResiduals
+    let merged := if r.rules.getD Routing.currentRules ≥ 3 then Target.Check.mergedResiduals (r.rules.getD Routing.currentRules)
       else fun _ _ => []
     return (← Target.Phase.preview q r.bindings device capacity
       (r.initialZero.getD false) r.placement merged).compress

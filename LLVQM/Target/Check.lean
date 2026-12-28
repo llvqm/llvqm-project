@@ -21,15 +21,17 @@ structure Proposal where
   phaseSpare : Bool := false
   rules : Nat := Routing.currentRules
 
-def backend (alt : Bool) : Phase.Family → Native.Backend
-  | .kingston => Kingston.backend alt
-  | .forte => Forte.backend alt
-  | .h2 => H2.backend alt
+def backend (alt : Bool) (f : Phase.Family) (rules := Routing.currentRules) : Native.Backend :=
+  let b := match f with
+    | .kingston => Kingston.backend alt
+    | .forte => Forte.backend alt
+    | .h2 => H2.backend alt
+  {b with legacyJoins := rules < 4}
 
 /-- The residuals of the unrouted runs after merging their pulses. A failure
 only loses the suggestion of an optional phase wire. -/
-def mergedResiduals (f : Phase.Family) (c : Flow) : List Angle :=
-  match c.blocks.mapM (Native.draftBlock (backend false f) c.qubits true) with
+def mergedResiduals (rules : Nat) (f : Phase.Family) (c : Flow) : List Angle :=
+  match c.blocks.mapM (Native.draftBlock (backend false f rules) c.qubits true) with
   | .ok drafts => Native.residuals drafts
   | .error _ => []
 
@@ -65,7 +67,7 @@ def rebuild (p : Checked) (s : Proposal) : Result Output := do
   let f ← Phase.family s.device
   checkSource p s.bindings
   let q ← p.optimize s.passes
-  let r ← Native.compile q s.bindings (backend s.alternate f) s.device s.revision
+  let r ← Native.compile q s.bindings (backend s.alternate f s.rules) s.device s.revision
     s.placement s.graph s.initialZero s.hints s.phaseSpare s.rules
   unless Routing.Transport.check p.flow.qubits r.native.ctx.n s.placement r.expanded.flow
       r.routed.program.flow r.routed.parts do

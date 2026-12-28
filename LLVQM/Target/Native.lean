@@ -14,6 +14,7 @@ structure Backend where
   /-- Proposals that merge the pulses of neighboring templates. -/
   shorten : Option Merge.Strategy := none
   finish : Merge.Strategy := fun _ _ => none
+  legacyJoins : Bool := false
 
 /-- A level of d provides one-wire multiples of π/d. -/
 def units (d : Nat) (a : Angle) : Result Nat := do
@@ -28,7 +29,7 @@ structure Data where
   ops : List Op
   sizes : List Nat
   amount : Angle
-  marks : Option (List Nat) := none
+  marks : Option (List (Nat × List Nat)) := none
 
 def raw (backend : Backend) (n : Nat) : List Op → Result Data
   | [] => .ok ⟨[],[],zero,none⟩
@@ -47,16 +48,20 @@ strategy that fails only loses the shorter form. -/
 def shorten (backend : Backend) (n : Nat) (d : Data) : Option Data := do
   let plan ← backend.shorten
   let input := (d.sizes.zipIdx.flatMap fun (k,i) => List.replicate k i).zipWith
-    (fun i op => Merge.Entry.mk op i) d.ops
+    (fun i op => Merge.Entry.mk op i {i}) d.ops
   guard (input.map (·.op) = d.ops)
   let fuel := 64 * (input.length + 1)
-  let s ← (Merge.run n plan fuel ⟨[],input,d.amount⟩).toOption
+  let strategy := if backend.legacyJoins then plan else Merge.bounded plan
+  let s ← (Merge.run n strategy fuel ⟨[],input,d.amount⟩).toOption
   let s ← (Merge.run n backend.finish fuel ⟨[],s.tape.reverse,s.amount⟩).toOption
   let (r,k) := Exact.parts s.amount
   let amount := Angle.closed r (k - 2*((k-1)/2).ceil)
   guard (Exact.wave amount = Exact.wave s.amount)
   let out := s.tape.reverse
-  return ⟨out.map (·.op), d.sizes, amount, some (out.map (·.source))⟩
+  let marks := out.map fun u =>
+    if backend.legacyJoins then (u.source, [])
+    else (u.contributors.max?.getD u.source, u.contributors.toList)
+  return ⟨out.map (·.op), d.sizes, amount, some marks⟩
 
 def scalar (backend : Backend) (n q : Nat) (a : Angle) : Result (List Op) := do
   unless q < n do throw "invalid phase carrier"
@@ -222,11 +227,16 @@ correction belongs to the last gate contributing to this coherent run. -/
 def Trace.origins (t : Trace) (sources : List Origin) : List Origin := Id.run do
   let mut rest := sources
   let mut out := #[]
-  let mut last : Origin := ⟨0,0⟩
+  let mut last : Origin := ⟨0,0,[]⟩
   for seg in t.segments do
     let inputs := rest.toArray.extract 0 seg.data.sizes.length
     match seg.data.marks with
-    | some marks => out := out ++ (marks.map fun i => inputs[i]?.getD last).toArray
+    | some marks =>
+      for (i, indices) in marks do
+        let point := inputs[i]?.getD last
+        let all := indices.foldl (fun (acc : Std.TreeSet Nat) j =>
+          acc.insert (inputs[j]?.getD point).instruction) {}
+        out := out.push (if all.size > 1 then {point with contributors := all.toList} else point)
     | none =>
       for (size,i) in seg.data.sizes.zipIdx do
         out := out ++ (List.replicate size (inputs[i]?.getD last)).toArray
