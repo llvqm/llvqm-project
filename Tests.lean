@@ -395,7 +395,7 @@ private def testMerge : IO Unit := do
   let attempt (ops : List Op) (step : Target.Merge.Step) :=
     let last := ops.length - 1
     Target.Merge.run 2 (fun tape _ => if tape.length = last then some step else none) 9
-      ⟨[],ops.map (⟨·,0⟩),Target.Phase.zero⟩
+      ⟨[],ops.zipIdx.map (fun (op, i) => ⟨op,i,{i}⟩),Target.Phase.zero⟩
   requireTest (attempt [x,x] ⟨[0],1,[],Target.Phase.zero⟩).isOk "two equal pulses cancel"
   requireTest (!(attempt [sx,sx] ⟨[0],1,[],Target.Phase.zero⟩).isOk) "pulse dropped"
   requireTest (attempt [sx,sx] ⟨[0],1,[x],Target.Phase.zero⟩).isOk "two half pulses"
