@@ -41,7 +41,7 @@ class NativeInventory(unittest.TestCase):
         args = ["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", str(ROOT/"native/inventory.c"),
                 f'-DLLVQM_BUILD_ID="{self.identity}"',
                 f'-DLLVQM_LEAN_ID="{bundle.inventory_hash(self.common)}"',
-                f'-DLLVQM_COMPONENT_ID="{bundle.inventory_hash(core)}"', "-o", str(self.helper)]
+                f'-DLLVQM_COMPONENT_ID="{bundle.inventory_hash(core)}"', "-o", str(self.helper), "-lz"]
         if sys.platform != "darwin":
             args.append("-lcrypto")
         subprocess.run(args, check=True)

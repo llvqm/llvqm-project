@@ -1,5 +1,6 @@
 import Driver.Run
-import Driver.Selection
+import Driver.Libraries
+import Driver.Binutils
 
 namespace LLVQM.CLI
 open Lean System
@@ -96,18 +97,21 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     return 0
   d.input.set a.input
   a.banner
-  if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
-  if ["driver", "qlink"].contains a.command then
-    if a.files.isEmpty && a.verbose && a.options.all (fun p => ["-v", "-###"].contains p.1) then return 0
-    checkOption (!a.files.isEmpty) "expected at least one input"
-    checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length <= 1) "conflicting driver modes"
-    if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
-    Make.validate a
-    if a.scan then return ← Make.scan (← Build.create r d a)
-    if a.has "-c" then return ← compileObjects (← Build.create r d a)
-    if a.has "--check-abi" then return ← ABI.checkObjects r a
-  if toolCommands.contains a.command then return ← tool r d a
-  usage s!"unknown command or option, see llvqm --help"
+  if Binutils.commands.contains a.command then return ← Binutils.run r d a
+  if a.command == "qar" then return ← AQ.qar r a
+  AQ.withLibraries r a fun r => do
+    if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
+    if ["driver", "qlink"].contains a.command then
+      if a.files.isEmpty && a.verbose && a.options.all (fun p => ["-v", "-###"].contains p.1) then return 0
+      checkOption (!a.files.isEmpty) "expected at least one input"
+      checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length <= 1) "conflicting driver modes"
+      if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
+      Make.validate a
+      if a.scan then return ← Make.scan (← Build.create r d a)
+      if a.has "-c" then return ← compileObjects (← Build.create r d a)
+      if a.has "--check-abi" then return ← ABI.checkObjects r a
+    if toolCommands.contains a.command then return ← tool r d a
+    usage s!"unknown command or option, see llvqm --help"
 
 def main (args : List String) : IO UInt32 := do
   try

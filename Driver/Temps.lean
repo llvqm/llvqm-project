@@ -125,7 +125,7 @@ def queue (b : Build) (output : String) (extras : Files := {}) : IO Unit := do
 def publish (b : Build) (outputs : Array String) (extra : Array String := #[]) : IO Unit := do
   let jobs ← b.snapshots.get
   if jobs.isEmpty then return
-  let mut inputs := b.args.files ++ extra
+  let mut inputs := b.args.files ++ b.runtime.libraries ++ extra
   for (_, graph) in ← b.graphs.get do
     for row in array graph "modules" do
       if string row "kind" != "sdk" then inputs := inputs.push (string row "file")

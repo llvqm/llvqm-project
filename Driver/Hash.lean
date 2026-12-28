@@ -88,7 +88,7 @@ def Runtime.scanner (r : Runtime) (write : Bool) : IO (Option FilePath) := do
       if (← path.metadata).modified >= (← src.metadata).modified then return some path
     if !write then return none
     adjacentTemp path fun work => do
-      let args := #["-std=c11", "-O2", src.toString, "-o", (work / "inventory").toString]
+      let args := #["-std=c11", "-O2", src.toString, "-o", (work / "inventory").toString, "-lz"]
       let args := if Platform.isOSX then args else args.push "-lcrypto"
       discard <| checkedOutput {cmd := "/usr/bin/cc", args}
       IO.FS.rename (work / "inventory") path

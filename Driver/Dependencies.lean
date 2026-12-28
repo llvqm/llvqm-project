@@ -187,11 +187,11 @@ def scan (b : Build) : IO UInt32 := do
   let sources ← a.files.mapM fun file => Source.read b.diagnostics file (sourceLanguage file)
   let headers := (sourceHeaders modules sources).compress
   let f ← b.runtime.frontend a.includes
-  let result ← try b.runtime.invoke #["--make-deps", (toJson f.includes).compress] headers f.env catch e =>
+  let result ← try b.runtime.importPlan #["--make-deps", (toJson f.includes).compress] headers f.env catch e =>
     if !e.toString.contains "unresolved module:" then throw e
     fail (e.toString ++ "\nPass the imported .llq explicitly, use -I DIR for .oq or .olean modules " ++
           "or -L DIR -lNAME for a library.")
-  let rows ← IO.ofExcept (← parse result).getArr?
+  let rows ← IO.ofExcept result.getArr?
   let required ← rows.mapM (getAs (α := Array Nat) · "required")
   let order ← sourceOrder sources required
   let mut rules := #[]

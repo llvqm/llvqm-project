@@ -33,7 +33,7 @@ developer bundle and optional Python library have their own prerequisites.
 Use a native build host with Git, Python 3.12, zstd, rustup with the
 [locked toolchain](../native/qlink/rust-toolchain.toml) and rust-docs, a
 system C toolchain and binutils or Xcode command line tools. Linux also
-needs OpenSSL development headers. Start from a clean checkout. Select
+needs the OpenSSL and zlib development headers. Start from a clean checkout. Select
 the host and the exact Lean 4.36.0 archive in [host_sdk.sh](../ci/host_sdk.sh).
 
 ```sh

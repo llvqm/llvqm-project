@@ -137,7 +137,7 @@ structure Imports where
 def Frontend.preflight (f : Frontend) (s : Source) (dir : FilePath)
     (options : List (String × Json) := []) : IO Imports := do
   let opts := Json.mkObj ([("inputs", .arr #[]), ("roots", toJson f.includes), ("snapshot", toJson (dir / "imports"))] ++ options)
-  let plan ← parse (← f.runtime.invoke #["--abi-imports", s.file, opts.compress] s.input f.env)
+  let plan ← f.runtime.importPlan #["--abi-imports", s.file, opts.compress] s.input f.env
   let graph := field plan "graph"
   let setup := dir / "setup.json"
   IO.FS.writeFile setup (field plan "setup").compress
@@ -250,9 +250,13 @@ def withChannel {α} (cmd : IO.Process.SpawnArgs) (marker : String)
     if code != 0 then fail ((tail ++ (← IO.ofExcept errors.get)).trimAscii.copy)
     return value
   catch e =>
-    if (← reader.tryWait).isNone then
-      try reader.kill catch _ => pure ()
-      discard reader.wait
+    -- Diagnostics after a nonzero exit already reaped the child. Cleanup
+    -- must never replace them with a second wait error.
+    try
+      if (← reader.tryWait).isNone then
+        try reader.kill catch _ => pure ()
+        discard reader.wait
+    catch _ => pure ()
     throw e
 
 abbrev Consumer (α : Type) := Program → Option Channel → IO α

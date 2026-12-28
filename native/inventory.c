@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
@@ -93,6 +94,36 @@ static void stamp_file(Hash *hash, const char *path) {
     uint64_t fields[] = {st.st_dev, st.st_ino, st.st_size, m.tv_sec, m.tv_nsec, c.tv_sec, c.tv_nsec};
     require(update(hash, path, strlen(path) + 1) && update(hash, fields, sizeof(fields)),
             "cannot stamp file", path);
+}
+
+/* Older ZIP producers can deflate individual members. Decode one raw
+ * stream bounded by its declared size and leave directory handling to Lean. */
+static void inflate_member(const char *size) {
+    char *end;
+    errno = 0;
+    unsigned long long limit = strtoull(size, &end, 10);
+    require(!errno && *size && !*end && limit <= UINT32_MAX, "invalid member size", NULL);
+    z_stream z = {0};
+    unsigned char in[65536], out[65536];
+    require(inflateInit2(&z, -MAX_WBITS) == Z_OK, "cannot initialize zlib", NULL);
+    for (;;) {
+        if (!z.avail_in && !feof(stdin)) {
+            z.next_in = in;
+            z.avail_in = (uInt)fread(in, 1, sizeof(in), stdin);
+            require(!ferror(stdin), "cannot read deflated member", NULL);
+        }
+        z.next_out = out;
+        z.avail_out = sizeof(out);
+        int status = inflate(&z, Z_NO_FLUSH);
+        require((status == Z_OK || status == Z_STREAM_END) && z.total_out <= limit,
+                "invalid deflated member", NULL);
+        size_t n = sizeof(out) - z.avail_out;
+        require(fwrite(out, 1, n, stdout) == n, "cannot write member", NULL);
+        if (status == Z_STREAM_END) break;
+    }
+    require(z.total_out == limit && !z.avail_in && getc(stdin) == EOF && !ferror(stdin),
+            "incorrect ZIP member length", NULL);
+    require(inflateEnd(&z) == Z_OK, "cannot finish zlib stream", NULL);
 }
 
 static int open_directory(int dir, const char *name) {
@@ -219,6 +250,8 @@ static void verify(const char *root, const char *layout, const char *id) {
 int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "verify")) {
         verify(argv[2], argv[3], argv[4]);
+    } else if (argc == 3 && !strcmp(argv[1], "inflate")) {
+        inflate_member(argv[2]);
     } else if (argc == 2 && !strcmp(argv[1], "sha256")) {
         char out[65];
         hash_fd(STDIN_FILENO, "stdin", out);
@@ -252,7 +285,7 @@ int main(int argc, char **argv) {
             puts(out);
         }
     } else {
-        require(0, "expected verify, sha256, files or stamp", NULL);
+        require(0, "expected verify, sha256, files, stamp or inflate", NULL);
     }
     require(fflush(stdout) == 0, "cannot write digest", NULL);
     return 0;

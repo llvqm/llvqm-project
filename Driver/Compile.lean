@@ -15,9 +15,9 @@ def planSources (r : Runtime) (sources : Array Source) (modules : ABI.Inputs)
     IO (Array Nat × Std.HashSet Nat) := do
   let headers := (sourceHeaders (modules.map Prod.fst) sources).compress
   if let some frontend := f then
-    if !inputs.isEmpty || (!frontend.includes.isEmpty && sources.size > 1) then
+    if !inputs.isEmpty || ((!frontend.includes.isEmpty || !r.libraries.isEmpty) && sources.size > 1) then
       let opts := Json.mkObj [("roots", toJson frontend.includes), ("inputs", toJson inputs)]
-      let raw ← parse (← r.invoke #["--link-deps", opts.compress] headers frontend.env)
+      let raw ← r.importPlan #["--link-deps", opts.compress] headers frontend.env
       let rows ← IO.ofExcept raw.getArr?
       let all ← rows.mapM (getAs (α := Array Nat) · "required")
       let required := Std.HashSet.ofArray all.flatten

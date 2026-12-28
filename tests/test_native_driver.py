@@ -130,6 +130,29 @@ class NativeDriver(unittest.TestCase):
         self.assertIn("host-only", self.invoke("compile", "Split.oq", "-o", "out.llcir", status=1))
         self.assertFalse((self.root/"out.llcir").exists())
 
+    def test_library_and_offline_readers(self):
+        from llvqm.objects import Object
+        import zipfile
+        for name in ("Prepare", "Bell"):
+            (self.root/f"{name}.llq").write_bytes((EX/f"qlink/{name}.llq").read_bytes())
+        self.invoke("-c", "-g", "Prepare.llq")
+        obj = Object.read(self.root/"Prepare.oq")
+        self.invoke("qar", "rcs", "libpair.aq", "Prepare.oq")
+        (self.root/"Prepare.llq").unlink()
+        (self.root/"Prepare.oq").unlink()
+        self.invoke("-c", "-MMD", "Bell.llq", "-lpair")
+        self.assertEqual((self.root/"Bell.d").read_text(), "Bell.oq: Bell.llq libpair.aq\n")
+        self.assertEqual(self.invoke("run", "Bell.oq", "-lpair", "--samples", ".25,.75"), "11\n")
+        (self.root/"lean").unlink()
+        self.assertIn("U prepare", self.invoke("qnm", "Bell.oq"))
+        self.invoke("qstrip", "libpair.aq", "-o", "plain.aq")
+        with zipfile.ZipFile(self.root/"plain.aq") as archive:
+            self.assertEqual(archive.read("objects/Prepare.oq"), obj.core)
+        original, plain = json.loads(self.invoke("qobjdump", "--json", "libpair.aq", "plain.aq"))["files"]
+        self.assertEqual(original["members"][0]["linkDigest"], plain["members"][0]["digest"])
+        self.assertEqual(plain["members"][0]["debugPathBytes"], 0)
+        self.assertIn("static insns", self.invoke("qsize", EX/"parity-v2.llcir"))
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')

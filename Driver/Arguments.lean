@@ -181,7 +181,7 @@ private def splitOption (s : String) : String × Option String := Id.run do
     | _ => (s, none)
   let key := match key with
     | "--include" => "-I" | "--output" => "-o" | "--verbose" => "-v"
-    | "-O" => "-O1" | _ => key
+    | "--strip-debug" => "-g" | "-O" => "-O1" | _ => key
   return (key, value)
 
 def read (args : List String) : IO Arguments := do

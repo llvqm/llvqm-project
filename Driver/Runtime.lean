@@ -92,6 +92,8 @@ structure Runtime where
   modules : FilePath
   bundle : Option Json := none
   shared : Option FilePath := none
+  resolveImports : Option (Array String → String → Env → IO Json) := none
+  libraries : Array String := #[]
 
 def Runtime.development (root : FilePath) : IO Bool := do
   if ← (root / "BUNDLE.json").pathExists then return false
@@ -170,6 +172,10 @@ def isolated (cmd : FilePath) (args : Array String) (env : Env) : IO.Process.Spa
 def Runtime.invoke (r : Runtime) (args : Array String) (text : String) (env : Env := #[]) :
     IO String :=
   checkedOutput (isolated r.exe args env) (some text)
+
+def Runtime.importPlan (r : Runtime) (args : Array String) (text : String) (env : Env) : IO Json := do
+  if let some resolve := r.resolveImports then resolve args text env
+  else parse (← r.invoke args text env)
 
 structure Frontend where
   runtime : Runtime
