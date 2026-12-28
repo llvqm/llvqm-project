@@ -187,12 +187,15 @@ def _decode(data):
     # The OpenQASM grammar finder imports this module during import.
     # Load it first to avoid recursively re-entering the finder.
     import importlib.util
-    import openqasm3
-    from openqasm3 import ast as a
+    try:
+        from openqasm3 import ast as a
+        from openqasm3.parser import QASM3ParsingError, parse
+    except ImportError as exc:
+        raise UnknownCapability(f"Kingston readback requires openqasm3[parser]: {exc}") from exc
 
     try:
-        ast = openqasm3.parse(data.decode("utf-8"))
-    except (UnicodeError, ValueError, openqasm3.parser.QASM3ParsingError) as exc:
+        ast = parse(data.decode("utf-8"))
+    except (UnicodeError, ValueError, QASM3ParsingError) as exc:
         raise Error(f"invalid physical OpenQASM: {exc}") from exc
     stmts = ast.statements
     if (ast.version != "3.0" or not stmts or not isinstance(stmts[0], a.Include)

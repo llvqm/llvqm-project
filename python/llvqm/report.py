@@ -10,7 +10,7 @@ from pathlib import Path
 import shlex
 import tempfile
 
-from .build import BUILD_SCHEMA, LEGACY_SCHEMA, aggregate, devices, family_info
+from .build import RULES, aggregate, devices, family_info
 from .core import Error, digest, run, same_file
 from .debug import Debugger
 from .metrics import static_size
@@ -92,7 +92,7 @@ def _artifact(receipt):
 
 def report_data(build, records=(), *, paths=(), max_qubits=20):
     """Project the saved verdicts without reranking or filtering devices by path."""
-    if (not isinstance(build, dict) or build.get("schema") not in (BUILD_SCHEMA, LEGACY_SCHEMA)
+    if (not isinstance(build, dict) or not isinstance(build.get("schema"), str) or build["schema"] not in RULES
             or not isinstance(build.get("devices"), dict)
             or not isinstance(build.get("input", {}), dict)):
         raise Error("expected a build result")

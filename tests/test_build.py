@@ -636,6 +636,18 @@ class IBM(unittest.TestCase):
                 before, after = (r["devices"]["kingston"]["transformation"]["control"] for r in (saved, again))
                 self.assertEqual([sum("slot" in x for x in view) for view in (before, after)], [1, 2])
 
+    def test_missing_parser_does_not_hide_edited_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = llvqm.build(EX/"bell.llq", targets=["kingston", "forte"], output_dir=tmp, budget=1)
+            self.assertEqual(result["status"], 0)
+            with patch.dict(sys.modules, {"openqasm3": None}):
+                with self.assertRaisesRegex(UnknownCapability, "openqasm3"):
+                    llvqm.recheck_build(result)
+                path = Path(result["directory"])/"forte.json"
+                path.write_bytes(path.read_bytes() + b" ")
+                with self.assertRaisesRegex(llvqm.Error, "stale artifact"):
+                    llvqm.recheck_build(result)
+
     def test_two_devices(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = llvqm.build(EX/"bell.llq", targets=["forte", "kingston"],

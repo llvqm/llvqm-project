@@ -33,6 +33,16 @@ def check_artifact(test, view, saved):
 
 
 class Reports(unittest.TestCase):
+    def test_original_v012_manifest(self):
+        path = EX.parent/"tests/fixtures/v0.1.2/empty-if/manifest.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp)/"report.html"
+            result = launch("report", path, "-o", page)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = model(page.read_text())
+            self.assertEqual(data["files"], ["kingston.qasm"])
+            self.assertEqual(data["status"], 0)
+
     def test_family_reference_status(self):
         with tempfile.TemporaryDirectory() as folder:
             for path, entry, kind, status in [
