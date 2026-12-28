@@ -1,0 +1,116 @@
+{
+  "deploymentTarget": "15.0",
+  "developerID": "pending",
+  "expandedLaunch": {
+    "bell": "11",
+    "checker": "pass",
+    "draws": 2,
+    "path": "empty"
+  },
+  "files": {
+    "bin/llvqm": {
+      "bytes": 108460928,
+      "image": {
+        "cpu": "arm64",
+        "glibc": null,
+        "interpreter": "/usr/lib/dyld",
+        "minimum": "15.0",
+        "os": "macos",
+        "shared": [
+          "/usr/lib/libSystem.B.dylib",
+          "/usr/lib/libc++.dylib"
+        ]
+      },
+      "mode": 493,
+      "sha256": "aa4e686ee141a2c6652ede76ae6eec9ff9a3f00f9ea1230431e4d41ca7942b3d"
+    },
+    "bin/llvqm-checker": {
+      "bytes": 107985600,
+      "image": {
+        "cpu": "arm64",
+        "glibc": null,
+        "interpreter": "/usr/lib/dyld",
+        "minimum": "15.0",
+        "os": "macos",
+        "shared": [
+          "/usr/lib/libSystem.B.dylib",
+          "/usr/lib/libc++.dylib"
+        ]
+      },
+      "mode": 493,
+      "sha256": "cc04f4f4db5fd22d7c185988f75a04d39e8b23c1cc3720b56557ebf47761f012"
+    },
+    "examples/bell.llqir": {
+      "bytes": 993,
+      "mode": 420,
+      "sha256": "11d9d0cafe12d7a7ff4d605ebbe58a2576ac196049d98cd81f392e7f7be83b1b"
+    },
+    "notices/LICENSE": {
+      "bytes": 11356,
+      "mode": 420,
+      "sha256": "a7d756b7eae96870d93e0e72febc703678d0ca54feb0b675c0c8ca0e9ef4fdda"
+    },
+    "notices/NOTICE": {
+      "bytes": 600,
+      "mode": 420,
+      "sha256": "751861506fac2a3a4dee62c39a5757cfa50bdcbc113cdf692b287bed4fa7ae15"
+    },
+    "notices/lean/LICENSE": {
+      "bytes": 9160,
+      "mode": 420,
+      "sha256": "8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e"
+    },
+    "notices/lean/LICENSES": {
+      "bytes": 81952,
+      "mode": 420,
+      "sha256": "0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa"
+    },
+    "notices/libuv/LICENSE": {
+      "bytes": 1079,
+      "mode": 420,
+      "sha256": "16de0c32b265cb7d46a6d3bd614f259dd4d693a5e26b3407b04aae8d73041f0c"
+    },
+    "notices/libuv/LICENSE-extra": {
+      "bytes": 1603,
+      "mode": 420,
+      "sha256": "262c44bd2cdba037e6d2a82fba15f5800d292bc993a6f5d6b6ea487744d02836"
+    },
+    "notices/libuv/inet-license.txt": {
+      "bytes": 850,
+      "mode": 420,
+      "sha256": "94c9ea5ff8756fbd01e307e0a3d44f2a0369df9d7ddc86abb278790e4a63ba0d"
+    },
+    "notices/libuv/tree-license.txt": {
+      "bytes": 1337,
+      "mode": 420,
+      "sha256": "05504284dee75c47d712644e7b06c6c1b1ebbaee5d03dd660646716c8be3e5c3"
+    },
+    "notices/mimalloc/LICENSE": {
+      "bytes": 1096,
+      "mode": 420,
+      "sha256": "82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9"
+    }
+  },
+  "installation": "pending",
+  "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+  "leanPin": "leanprover/lean4:v4.36.0",
+  "leanSha256": "a4c5d3dfc1672faf014e59bd17724035259ff0d22a4ffbdf5a75e142f564817e",
+  "notarization": "pending",
+  "package": {
+    "identifier": "org.llvqm.rehearsal.arm64",
+    "location": "/Library/LLVQM-Rehearsal/15b3c9cd2b778fd8422f7f57dee7fdc2aef392da/arm64",
+    "version": "0.1.3"
+  },
+  "releaseEligible": false,
+  "revision": "15b3c9cd2b778fd8422f7f57dee7fdc2aef392da",
+  "schema": "llvqm.macos-rehearsal/1",
+  "sourceSha256": "3e1aa844e5263ba6f44ccad31938043d3c21704f5760c2c75bc30c43c68997cc",
+  "stage": "dry-run",
+  "system": {
+    "cpu": "arm64",
+    "macOS": "27.3.1",
+    "xcode": "Xcode 27.3\nBuild version 27C47"
+  },
+  "target": "aarch64-apple-darwin",
+  "unsignedSha256": "ee4e10983ebb3c351b566bb91b536001ad694e4286424b9cb64a0182dd0dea93"
+}

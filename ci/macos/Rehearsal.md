@@ -10,6 +10,12 @@ for these tests. Use a disposable native Mac for each target.
 | `aarch64-apple-darwin` | arm64 on Apple Silicon | `unsigned-receipt-aarch64-apple-darwin` | separate private receipt |
 | `x86_64-apple-darwin` | x86_64 on Intel, no Rosetta | `unsigned-receipt-x86_64-apple-darwin` | separate private receipt |
 
+A [local arm64 dry run](../../evaluation/macos/arm64-15b3c9c.json) of
+`15b3c9cd2b778fd8422f7f57dee7fdc2aef392da` on macOS 27.3.1 expanded and
+checked the package and returned `11`. Intel remains unverified here. Both
+live rehearsals and both actual candidate checks remain pending. The local
+receipt is kept outside the source package alongside other evaluation data.
+
 ## Without credentials
 
 The regular CI jobs use separate native runners, Python 3.12, the pinned Lean
