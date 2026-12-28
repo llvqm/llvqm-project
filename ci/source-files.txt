@@ -50,7 +50,9 @@ Driver/HostLink.lean
 Driver/Input.lean
 Driver/Inputs.lean
 Driver/Inspection.lean
+Driver/Ionq.lean
 Driver/JointRoute.lean
+Driver/Kingston.lean
 Driver/LLVM.lean
 Driver/Libraries.lean
 Driver/LinkTarget.lean
@@ -86,6 +88,7 @@ Driver/QpyOperation.lean
 Driver/QpyRead.lean
 Driver/QpyWrite.lean
 Driver/Quantize.lean
+Driver/Readback.lean
 Driver/Reduction.lean
 Driver/Rewrites.lean
 Driver/Route.lean
