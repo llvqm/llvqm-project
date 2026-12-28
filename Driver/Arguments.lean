@@ -46,10 +46,33 @@ def fileKey (path : FilePath) : IO String := do
   return (← checkedOutput {cmd := "/usr/bin/stat", args := opts.push real.toString,
                            inheritEnv := false}).trimAscii.copy
 
+/-- Resolve existing ancestors even for outputs that do not yet exist. -/
+def futurePath (p : FilePath) : IO FilePath := do
+  let cwd ← IO.currentDir
+  let mut path := if p.isAbsolute then p else cwd / p
+  let mut tail := []
+  repeat
+    if ← path.pathExists then
+      path ← IO.FS.realPath path
+      break
+    let some parent := path.parent | break
+    tail := path.fileName.getD "" :: tail
+    path := parent
+  for part in tail do
+    if part == "." || part.isEmpty then continue
+    if part == ".." then path := path.parent.getD path else path := path / part
+  return path
+
 def aliases (left right : FilePath) : IO Bool := do
   if left.normalize == right.normalize then return true
-  if (← left.pathExists) && (← right.pathExists) then return (← fileKey left) == (← fileKey right)
-  return false
+  if (← left.pathExists) && (← right.pathExists) then
+    if (← fileKey left) == (← fileKey right) then return true
+    if System.Platform.isOSX then
+      let args := #["-f", "%d:%i", (← IO.FS.realPath left).toString, (← IO.FS.realPath right).toString]
+      let rows := (← checkedOutput {cmd := "/usr/bin/stat", args, inheritEnv := false}).trimAscii.copy.splitOn "\n"
+      if let [x, y] := rows then return x == y
+    return false
+  return (← futurePath left) == (← futurePath right)
 
 def responseArgs (args : List String) : IO (List String) := do
   let mut result := #[]

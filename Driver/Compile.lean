@@ -1,4 +1,4 @@
-import Driver.Temps
+import Driver.Dependencies
 
 /-! Compile independent units to ordinary Lean modules with a checked,
 target-independent payload. Stage the complete batch before publishing. -/
@@ -102,6 +102,7 @@ def objectOutputs (a : Arguments) : IO (Array String) := do
 def compileObjects (b : Build) : IO UInt32 := do
   let a := b.args
   let outputs ← objectOutputs a
+  Make.checkOutputs a outputs
   let first := FilePath.mk outputs[0]!
   if !a.has "-###" then ensureParent first
   let modules ← ABI.objectInputs outputs (a.value? "--root")
@@ -131,10 +132,10 @@ def compileObjects (b : Build) : IO UInt32 := do
       b.aliases.modify (·.insert path output)
       b.queue output
       b.current.set {}
-    b.publish outputs
-    for i in order do
-      IO.FS.rename staged[i]!.2 outputs[i]!
-      b.traceCmd ["write", outputs[i]!]
+    b.withDeps outputs (owners := some a.files) do
+      for i in order do
+        IO.FS.rename staged[i]!.2 outputs[i]!
+        b.traceCmd ["write", outputs[i]!]
     return 0
 
 end LLVQM.CLI

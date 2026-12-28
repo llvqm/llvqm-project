@@ -1,5 +1,5 @@
 import Driver.Run
-import Driver.Compile
+import Driver.Selection
 
 namespace LLVQM.CLI
 open Lean System
@@ -50,7 +50,10 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) : IO UInt32 := do
 def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
   d.input.set a.input
   let fmt ← a.source
-  if ["llc", "llcir"].contains fmt then
+  let classicalObject ← if fmt == "oq" && a.input != "-" then do
+      pure ((← OQ.dialect r a.input).startsWith "llc")
+    else pure false
+  if ["llc", "llcir"].contains fmt || classicalObject then
     checkOption (!a.any ["--isa", "--target"] && a.command != "check-isa")
       "LLC requires a classical command without a quantum target"
     checkOption (!a.has "--bind") "LLC does not take angle bindings"
@@ -58,12 +61,18 @@ def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
       checkOption (!a.any ["--samples", "--samples-file", "--seed", "--shots", "--counts", "--max-qubits"])
         "LLC has no sampling or quantum JIT options"
   if a.command == "run" then validateRun a
+  if a.command == "compile" then
+    if (← a.destination) == "oq" then return ← compileToolObject r d a fmt
   let consume : Consumer UInt32 := fun p c => do
     match a.command with
     | "verify" => verify p
     | "run" => run r a p c
     | "compile" | "export" => exportIR r a p
     | _ => fail s!"unsupported command: {a.command}"
+  if fmt == "oq" then
+    let inputs ← ABI.objectInputs a.files (a.value? "--root")
+    let b ← Build.create r d a
+    return ← b.withObjects inputs (a.value? "--entry") (a.command == "run" && !a.has "--jit") consume
   if ["llc", "llq"].contains fmt then return ← withSource r d a fmt consume
   if a.has "--entry" then fail "--entry requires Lean DSL input"
   if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unknown input format '{fmt}'"
@@ -93,6 +102,8 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     checkOption (!a.files.isEmpty) "expected at least one input"
     checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length <= 1) "conflicting driver modes"
     if a.any ["-E", "-fsyntax-only"] then return ← inspectSources r d a
+    Make.validate a
+    if a.scan then return ← Make.scan (← Build.create r d a)
     if a.has "-c" then return ← compileObjects (← Build.create r d a)
     if a.has "--check-abi" then return ← ABI.checkObjects r a
   if toolCommands.contains a.command then return ← tool r d a

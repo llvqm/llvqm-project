@@ -113,6 +113,23 @@ class NativeDriver(unittest.TestCase):
         self.assertFalse((self.root/"unwanted").exists())
         self.assertIn("LLVQM.emitEntry bell", self.invoke("-E", EX/"bell.llq"))
 
+    def test_source_free_callbacks_and_dependencies(self):
+        from llvqm.objects import Object
+        source = self.root/"Split.llc"
+        source.write_bytes((EX/"host-v2.llc").read_bytes())
+        self.assertEqual(self.invoke("-M", source.name), "Split.oq: Split.llc\n")
+        self.invoke("-c", "-g", "-MD", source.name)
+        source.unlink()
+        self.assertEqual((self.root/"Split.d").read_text(), "Split.oq: Split.llc\n")
+        obj = Object.read(self.root/"Split.oq")
+        self.assertEqual(obj.debug_file, "Split.llc")
+        data = json.loads(self.invoke("--check-abi", "Split.oq"))
+        self.assertEqual(data["objects"][0]["index"], obj.index)
+        self.assertEqual(self.invoke("run", "Split.oq", "--inputs", '{"n":"21"}'), "1\n")
+        self.assertEqual(self.invoke("run", "Split.oq", "--inputs", '{"n":"13"}'), "0\n")
+        self.assertIn("host-only", self.invoke("compile", "Split.oq", "-o", "out.llcir", status=1))
+        self.assertFalse((self.root/"out.llcir").exists())
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')

@@ -187,7 +187,12 @@ def Runtime.frontend (r : Runtime) (includes : Array FilePath := #[]) : IO Front
   if let some bundle := r.bundle then
     if string bundle "layout" == "embedded" && !roots.isEmpty then
       fail "embedded LLVQM accepts only the qualified module inventory"
-  let modules := #[r.modules, sysroot / "lib" / "lean"] ++ roots
+  let mut modules := #[r.modules, sysroot / "lib" / "lean"] ++ roots
+  -- Only a source checkout may opt into additional developer modules.
+  if r.bundle.isNone then
+    if let some dirs ← IO.getEnv "LEAN_PATH" then
+      for path in dirs.splitOn ":" do
+        if !path.isEmpty then modules := modules.push path
   for dir in modules do
     require (!dir.toString.contains ':') s!"module path contains a search path separator: {dir}"
   let path := String.intercalate ":" (modules.toList.map (·.toString))

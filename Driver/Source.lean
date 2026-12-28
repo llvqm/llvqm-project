@@ -143,12 +143,27 @@ def Frontend.preflight (f : Frontend) (s : Source) (dir : FilePath)
   IO.FS.writeFile setup (field plan "setup").compress
   return {setup, graph, header := string graph "header"}
 
+/-- A selected control entry may outlive the archive extraction directory.
+Keep the ABI-checked Lean and generated C bytes together until linking. -/
+structure Linked where
+  setup : Json
+  graph : Json
+  abi : Json
+  frozen : Std.HashMap String ByteArray
+  symbols : Json := .arr #[]
+  body : String := ""
+  files : Std.HashMap String String := {}
+  lines : Std.HashMap String String := {}
+  deriving Inhabited
+
 structure Program where
   ir : Json
   classical : Bool := false
   source : Option Source := none
   details : Json := .null
   sites : Json := .null
+  linked : Option Linked := none
+  owner : String := ""
   deriving Inhabited
 
 def Program.control (p : Program) := string p.ir "format" == "llvqm.ir/2" || p.source.any (·.control)
