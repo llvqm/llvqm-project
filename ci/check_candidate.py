@@ -61,6 +61,8 @@ def assess(archive, out):
     require(audit["pipeline"] in audit["results"], "missing pipeline proof")
     require(audit["projectivePipeline"] in audit["results"]
             and audit["projectivePipeline"] != audit["pipeline"], "missing distinct projective proof")
+    require({"Checker", "LLVQM.Request", "LLVQM.Control.Device"} <= set(audit["projectModules"]),
+            "missing checker modules in the proof audit")
     definitions = json.loads((BASE/"proofs"/"definitions.json").read_text())
     pins = json.loads((BASE/"proofs"/"statements.json").read_text())
     configuration = json.loads((BASE/"proofs"/"configuration.json").read_text())

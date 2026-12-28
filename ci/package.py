@@ -80,6 +80,7 @@ V013_REQUIRED = TOP | EXECUTABLES | {
     *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
 }
 REQUIRED = V013_REQUIRED | {
+    "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
     "ci/linker_bundle.py", "ci/macos/README.md", "python/llvqm/rust_link.py", "python/llvqm/control_runtime.py",
     "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
     *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),

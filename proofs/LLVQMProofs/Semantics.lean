@@ -122,3 +122,7 @@ theorem probability_sum (h : Supported p) (m : Assignment p R)
   P.normalized _ _ (readout_normalized h m)
 
 end LLVQM.IR
+
+-- Realize shared equations here so downstream modules import a single declaration.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  discard <| Lean.Meta.getEqnsFor? ``LLVQM.IR.circuit

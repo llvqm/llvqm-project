@@ -1,5 +1,5 @@
+import LLVQMProofs.Equations
 import LLVQMProofs.Dynamic
-import LLVQM.DSL
 
 /-! The meaning of a source circuit. A run returns one entry for each path of
     outcomes, with its unnormalized state and the returned Lean value. Gates,

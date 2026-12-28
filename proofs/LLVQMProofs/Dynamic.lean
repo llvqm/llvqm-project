@@ -104,3 +104,8 @@ def outputState (c : Checked) (θ : String → ℝ) (ρ : Density (Basis c.flow.
     (Vector.ofFn fun i : Fin c.flow.width => p.bits i) == word).map (·.state.matrix)).sum
 
 end LLVQM.Dynamic
+
+-- Realize shared equations here so downstream modules import a single declaration.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  for n in [``LLVQM.Dynamic.step, ``LLVQM.Dynamic.code] do
+    discard <| Lean.Meta.getEqnsFor? n

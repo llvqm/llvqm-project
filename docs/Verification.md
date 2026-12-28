@@ -330,8 +330,22 @@ declarations before updating either tracked file. The audit record includes
 
 ### Which code the audit trusts
 
-The audit replays the modules of the two project packages and trusts the
-toolchain and the Git dependencies. Three checks keep that division.
+Build the root project before running the proof audit. The audit imports
+only Lean when parsing its own code. It loads `Checker`, `LLVQM` and
+`LLVQMProofs` in a separate environment without running their initializers.
+The checker source header must agree with the compiled imports. The record
+lists the project modules in `projectModules`, including `LLVQM.Request` and
+`LLVQM.Control.Device`. The toolchain and Git dependencies form the trusted
+base for kernel replay.
+
+Every name must be unique among the project modules. Shared equation lemmas
+are generated once before the proofs that use them. The only names also
+allowed in the trusted base are the toolchain lemmas `guard.eq_1` and
+`guard.congr_simp`. Their entire declarations must match, including the proofs.
+The audit rejects project axioms and unfinished declarations, then follows
+the recorded results through their types and proof bodies in both the
+imported and replayed kernel environments. Only `propext`, `Classical.choice`
+and `Quot.sound` are approved axioms.
 
 - **Origin.** Every `LLVQM` or `LLVQMProofs` module must come from the output
   directory of its own package, and every other module from the toolchain or
@@ -343,10 +357,12 @@ toolchain and the Git dependencies. Three checks keep that division.
   `configurationHashes`.
 - **Compiled code.** A theorem about a definition says nothing if the compiler
   runs another body. The audit rejects `implemented_by`, `extern`, `init`,
-  `export` and `csimp` on project declarations, and any theorem in `LLVQM`
-  that equates two constants and could serve as a local `csimp` rule. It
-  allows the `ctorIdx` helpers that Lean generates. For recursive functions
-  the pin of the definition also covers the companion that is compiled.
+  `export` and `csimp` on project declarations, and checks every declaration
+  type for equations that could serve as local compiler rules. Proof-only
+  modules can contain generated equations for literal aliases. The inventory
+  pins both the projection and the unsafe `ctorIdx._impl` body of each
+  generated tag reader. For recursive functions the pin of the definition
+  also covers the companion that is compiled.
 
 [The audit tests](../tests/test_audit.py) try each of these in a temporary
 copy of the build. The checks compare the files on this machine. They do not

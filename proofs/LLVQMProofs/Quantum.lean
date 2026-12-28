@@ -50,3 +50,11 @@ def gate (n : ℕ) (g : Gate) (args : List ℝ) (qs : List ℕ) : Unitary (Basis
   | .swap | .cswap => Gates.swap n qs.dropLast.dropLast (qs.dropLast.getLast?.getD 0) target
 
 end LLVQM.Quantum
+
+-- Realize shared equations here so downstream modules import a single declaration.
+run_cmd Lean.Elab.Command.liftTermElabM do
+  for n in [``LLVQM.Quantum.gate, ``LLVQM.Quantum.Gates.globalPhase, ``LLVQM.Quantum.Gates.phase,
+            ``LLVQM.Quantum.Gates.phases, ``LLVQM.Quantum.Gates.ry, ``LLVQM.Quantum.Gates.rz,
+            ``LLVQM.Gate.arity, ``LLVQM.Op.asCall, ``LLVQM.IR.Angle.closed] do
+    discard <| Lean.Meta.getEqnsFor? n
+  discard <| Lean.Meta.getSparseCasesOnEq `LLVQM.Gate.arity._sparseCasesOn_1
