@@ -25,8 +25,20 @@ separate preserves its data-only interface.
 LLC 1 and LLQ 1 source execution need no compiler, LLVM, Python, network
 access, Lake, elan, mathlib or device SDK. Keep both `bin` and the other
 directories in the distribution. Check `bin/llvqm --capabilities` for the
-driver version, commands, formats, layout and build identity. The unrelated
-developer bundle and optional Python library have their own prerequisites.
+driver version, commands, formats, layout, default linker and build identity.
+The developer bundle and optional Python library have their own prerequisites.
+
+| Operation | Additional tools |
+| --- | --- |
+| Run, compile or verify LLC and LLQ, inspect objects, export textual QIR, produce Kingston and Forte files | None |
+| Assemble investigations for `reduce` and `reproduce`, generate H2 bitcode | LLVM tools |
+| Run ORC, including qJIT and JIT comparisons | LLVM with Clang, system headers and a host linker |
+| Emit `-S --stage llvm`, `bitcode` or `asm`, or link a standalone LLQ 1 application | LLVM with Clang and the host C toolchain |
+| Link a standalone version 2 application | Matching Lean 4.36.0 `leanc` and native libraries, or a [target SDK](RustLinker.md#full-lto-and-macos-target-sdks) with the macOS build tools |
+
+The runtime frontend is sufficient for source execution. Host linking is
+an optional development operation. The included Rust helper runs on the
+build host and requires no Cargo at runtime.
 
 ## Produce and inspect test archives
 

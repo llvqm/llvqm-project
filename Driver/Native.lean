@@ -17,10 +17,13 @@ def metadata (r : Runtime) : IO Json := do
   let digest ← if r.bundle.isSome then pure (string id "executableSha256") else do
     let #[value] ← r.hashFiles #[r.exe] | fail "cannot identify this build"
     pure value
+  let jit := ["run --jit","qjit","debug --jit","build --jit"]
+  let stages := ["llvm", "bitcode", "asm"]
   let kits := Json.mkObj [
-    ("llvm",toJson ["run --jit","qjit","debug --jit","build --jit","h2","bitcode","asm","host link"]),
-    ("hostCompiler",toJson ["host link","run --jit","qjit","debug --jit","build --jit"]),
-    ("targetLeanSdk",toJson ["cross-CPU host link with Lean callbacks"])]
+    ("llvm",toJson (jit ++ stages ++ ["reduce","reproduce","h2","LLQ 1 host link"])),
+    ("hostCompiler",toJson (jit ++ stages ++ ["reduce --mode jit","reproduce (jit)","host link"])),
+    ("leanc",toJson ["LLC 2 host link","LLQ 2 host link"]),
+    ("targetLeanSdk",toJson ["macOS LLC 2 or LLQ 2 host link with --lean-sdk"])]
   return Json.mkObj [
   ("schema", .str "llvqm.capabilities/1"), ("version", .str version),
   ("driver", .str "lean"), ("python", .bool false),
@@ -34,6 +37,7 @@ def metadata (r : Runtime) : IO Json := do
   ("hostABI",.str (string id "abi" System.Platform.target)),
   ("executableSha256",.str digest),
   ("buildId",.str ((r.bundle.map (string · "buildId")).getD digest)),
+  ("defaultLinker", .str (if r.bundle.isSome then "rust" else "lean")),
   ("integrations",kits),("commands",toJson ("driver" :: commands))]
 
 private def help (name : String) : IO Unit := do

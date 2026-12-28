@@ -40,7 +40,10 @@ class NativeDriver(unittest.TestCase):
         self.assertIn("compile", data["commands"])
         self.assertTrue(data["hostABI"])
         self.assertEqual(data["executableSha256"], hashlib.sha256(DRIVER.read_bytes()).hexdigest())
-        self.assertIn("qjit", data["integrations"]["llvm"])
+        self.assertTrue({"qjit", "reduce", "reproduce", "h2", "LLQ 1 host link"}
+                        <= set(data["integrations"]["llvm"]))
+        self.assertEqual(set(data["integrations"]["leanc"]), {"LLC 2 host link", "LLQ 2 host link"})
+        self.assertEqual(data["defaultLinker"], "lean")
         self.assertEqual(data, json.loads(self.invoke("--capabilities")))
         for command in data["commands"]:
             with self.subTest(command=command):
