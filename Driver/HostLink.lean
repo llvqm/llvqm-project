@@ -68,6 +68,16 @@ def Build.commitLink (b : Build) (work : FilePath) (output : String) (policy : P
   b.withDeps #[output] (extra := extra) do
     Companion.publish r image output companion a.verbose
 
+private def Build.linkPrograms (b : Build) (output : String) : IO (Array Program) := do
+  let programs ← b.programs (b.args.all "--stage")
+  -- Imported files become known during specialization. Validate the
+  -- depfile against them before looking up any external target tools.
+  if b.args.deps then
+    let mut imported := #[]
+    for (_,graph) in ← b.graphs.get do imported := imported ++ (← Make.importedFiles b graph)
+    Make.checkOutputs b.args #[output] false imported
+  return programs
+
 private def Build.linkDevice (b : Build) (policy : Policy) (output : String) (extra : Array String) : IO UInt32 := do
   let r := b.runtime
   let a := b.args
@@ -82,7 +92,7 @@ private def Build.linkDevice (b : Build) (policy : Policy) (output : String) (ex
     if let some mode := a.value? "-save-temps" then report ["save-temps",defaultTemp output mode]
     if a.deps then report ["dependencies",Make.pathFor a output]
     return 0
-  let programs ← b.programs stages
+  let programs ← b.linkPrograms output
   let unit ← b.lowerPrograms programs policy
   let mut source := programs.back!.ir
   let mut bindings ← a.bindings
@@ -114,7 +124,7 @@ def Build.link (b : Build) : IO UInt32 := do
   if a.has "-###" then return ← b.previewLink policy output t helper
   if let some sdk := t.sdk then
     require (!(← beneath (← futurePath output) (← futurePath sdk))) s!"refusing to overwrite target SDK: {output}"
-  let unit ← b.lowerPrograms (← b.programs (a.all "--stage")) policy
+  let unit ← b.lowerPrograms (← b.linkPrograms output) policy
   let doc ← Executable.index b t unit.ir unit.main policy
   ensureParent output
   adjacentTemp output fun tmp => do
