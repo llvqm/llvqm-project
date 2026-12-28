@@ -15,6 +15,10 @@ from urllib.parse import quote
 from .core import Error, same_file
 
 
+class InvalidOption(Error):
+    """An invalid command-line argument interpreted outside argparse."""
+
+
 def operation_site(message):
     """Decode Compiler.atSite before a Lean diagnostic crosses the Python API."""
     site = re.match(r"^(.+?):(\d+):(\d+):(\d+):(\d+): (.*)$", message, re.S)
@@ -237,9 +241,9 @@ class _Stream:
             else:
                 self.args.append(arg)
         if self.format not in ("text", "sarif", "sarif-stderr", "sarif-file"):
-            raise Error("expected -fdiagnostics-format=text, sarif-stderr or sarif-file")
+            raise InvalidOption("expected -fdiagnostics-format=text, sarif-stderr or sarif-file")
         if color not in ("auto", "always", "never"):
-            raise Error("expected -fdiagnostics-color=auto, always or never")
+            raise InvalidOption("expected -fdiagnostics-color=auto, always or never")
         self.color = color == "always" or (color == "auto" and sys.stderr.isatty()
                                              and not os.getenv("NO_COLOR") and os.getenv("TERM") != "dumb")
         self.results = None if self.format == "text" else []
@@ -250,7 +254,7 @@ class _Stream:
             return status
         # argparse and toolchain messages must never corrupt a JSON stream.
         other = self.other.getvalue().strip()
-        if other and (not self.results or not status):
+        if other and (not status or not any(r["level"] == "error" for r in self.results)):
             self.results.append(Diagnostic(other, "llvqm.driver", "error" if status else "note").sarif())
         rules = [{"id": k} for k in dict.fromkeys(r["ruleId"] for r in self.results)]
         run = {"tool": {"driver": {"name": "llvqm", "rules": rules}},
@@ -281,7 +285,11 @@ def dispatch(main):
             argv = expand(argv)
         except Error as exc:
             failure = exc
-    stream = _Stream(argv)
+    try:
+        stream = _Stream(argv)
+    except InvalidOption as exc:
+        print(f"llvqm: {exc}", file=sys.stderr)
+        return 2
     original, sys.argv = sys.argv, sys.argv[:1] + stream.args
     token = _stream.set(stream)
     try:
@@ -292,6 +300,9 @@ def dispatch(main):
                 status = main() or 0
             except SystemExit as exc:
                 status = exc.code or 0
+            except InvalidOption as exc:
+                emit(_legacy(str(exc)))
+                status = 2
             except LocatedError as exc:
                 for issue in exc.issues:
                     emit(issue)

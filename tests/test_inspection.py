@@ -255,6 +255,21 @@ control def capture (n : Nat) : Bool := do
                 self.cli("-fsyntax-only", src, error=fragment)
                 self.assertEqual(self.files(), before)
 
+    def test_sarif_preserves_driver_error_after_warnings(self):
+        results = self.sarif("-S", "-Wall", "-Wextra", EX/"warnings.llq", EX/"levels.llq",
+                             "-o", "out.llqir", status=2)
+        self.assertIn("warning", [r["level"] for r in results])
+        error, = [r for r in results if r["level"] == "error"]
+        self.assertIn("multiple outputs", error["message"]["text"])
+        self.assertFalse((self.root/"out.llqir").exists())
+
+    def test_invalid_diagnostic_flags(self):
+        for flag, reason in (("-fdiagnostics-color=other", "color"),
+                             ("-fdiagnostics-format=other", "format"),
+                             ("-Wnope", "unknown warning"), ("-Werror=nope", "unknown warning")):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.cli("-S", EX/"bell.llq", flag, error=reason).returncode, 2)
+
     def test_unicode_color_and_range(self):
         src = self.write("日本 語.llc", "llc 2\ncontrol def «判定» : Bool := do\n  /- 日本語 -/ return 10\n#run «判定»\n")
         args = ["-fsyntax-only", src]

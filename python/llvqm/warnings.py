@@ -1,7 +1,7 @@
 """Command-line policy and source diagnostics for checked quantum circuits."""
 from .core import Error, kernel
 from .debug_info import _points
-from .diagnostics import Diagnostic, emit
+from .diagnostics import Diagnostic, InvalidOption, emit
 
 
 GROUPS = {
@@ -40,7 +40,7 @@ class Warnings:
                 if on:
                     overrides[name[6:]] = True
             else:
-                raise Error(f"unknown warning option -W{flag}, see llvqm -S --help")
+                raise InvalidOption(f"unknown warning option -W{flag}, see llvqm -S --help")
         self.enabled = {code: severity.get(code, fatal) for code in CODES
                         if overrides.get(code, code in enabled)}
         self.errors = 0
