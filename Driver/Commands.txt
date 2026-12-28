@@ -1,0 +1,934 @@
+[driver]
+usage: llvqm [-h] [-W OPTION] [-v] [-###] [-save-temps] [-save-temps=cwd]
+             [-M | -MM | -MD | -MMD] [-MF FILE] [-MT TARGET] [-MQ TARGET] [-MP]
+             [-E | -fsyntax-only | -c | -S] [-O0] [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz]
+             [--passes PASSES] [-fopt-info] [-fopt-info-missed] [-flto] [-fno-lto]
+             [-fhost-lto] [-fno-host-lto] [-g] [-g0]
+             [-march {generic,kingston,forte,h2}] [-mtune {generic,kingston,forte,h2}]
+             [--inputs JSON] [--calibration CALIBRATION] [--noise-model NOISE_MODEL]
+             [--profile-use PROFILE_USE] [--prefer-estimated] [-arch {arm64,x86_64}]
+             [--lean-sdk LEAN_SDK] [--linker {lean,rust,python}]
+             [-mmacosx-version-min VERSION] [-o OUTPUT] [-I INCLUDE] [-L DIR]
+             [-l NAME] [--root ROOT] [--check-abi] [--abi-profile] [--allow-legacy]
+             [--entry ENTRY] [--stage NAME|EXPR] [--max-qubits MAX_QUBITS]
+             [--bind NAME=ANGLE]
+             [INPUT ...]
+
+Build a local simulator, a checked device file, .oq modules or intermediate
+representations.
+
+positional arguments:
+  INPUT                 .llq, .llc, .lean and .oq in any order (imports first), or one
+                        .llqir or .llcir
+
+options:
+  -h, --help            show this help message and exit
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -v, --verbose         print the toolchain and commands to stderr
+  -###                  show the plan on stderr without compiling or writing files
+  -save-temps, -save-temps=obj
+                        retain intermediates in OUTPUT.temps beside the output
+  -save-temps=cwd       retain OUTPUT.temps in the current directory
+  -M                    print Make rules for the named .llq sources without compiling
+  -MM                   like -M, omit .olean modules found outside -I directories
+  -MD                   also write a .d file beside each output
+  -MMD                  like -MD, omit .olean modules found outside -I directories
+  -MF FILE              combine dependency rules in FILE (- for stdout)
+  -MT TARGET            set the Make target verbatim
+  -MQ TARGET            set a literal Make target with quoting
+  -MP                   add dummy rules for imported modules
+  -E                    show LLVQM syntax expansion before type checking
+  -fsyntax-only         check imports, declarations and entries without running the
+                        program
+  -c                    compile each .llq, .llc or .lean to NAME.oq without executing
+                        its entries
+  -S                    save each entry at the requested --stage (default: NAME.llqir)
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -flto                 enable quantum IR optimization across coherent --stage
+                        boundaries
+  -fno-lto              disable quantum IR optimization across coherent --stage
+                        boundaries
+  -fhost-lto            enable LLVM link-time optimization of host code
+  -fno-host-lto         disable LLVM link-time optimization of host code
+  -g                    write OUTPUT.debug.json for llvqm debug, retain source paths
+                        in .oq
+  -g0                   disable -g (default)
+  -march {generic,kingston,forte,h2}
+                        generate a checked device file (generic builds the local
+                        simulator)
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: -march)
+  --inputs JSON         bind version 2 input ports to constants for a device file
+  --calibration CALIBRATION
+                        physical operation weights for one device
+  --noise-model NOISE_MODEL
+                        versioned operation cost model
+  --profile-use PROFILE_USE, -fprofile-use PROFILE_USE
+                        counts from llvqm profile
+  --prefer-estimated    rank checked candidates by the estimate, then by the normal
+                        objective
+  -arch {arm64,x86_64}  host executable CPU (default: native, cross builds on macOS)
+  --lean-sdk LEAN_SDK   target Lean installation for a macOS version 2 executable
+  --linker {lean,rust,python}
+                        host executable linker (checkout default Lean, bundle default Rust)
+                        python selects the direct Lean plan for compatibility
+  -mmacosx-version-min VERSION
+                        minimum macOS version for the host executable
+  -o OUTPUT, --output OUTPUT
+                        output path (a.out locally, a.qasm, a.json or a.bc with
+                        -march). Use one output with -c or -S
+  -I INCLUDE, --include INCLUDE
+                        directory of .oq or .olean dependencies
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --root ROOT           base directory for module names
+  --check-abi           validate .oq dependencies and print ABI manifests as JSON
+                        without linking
+  --abi-profile         print the local ABI profile and its artifact inventory as
+                        JSON, without inputs
+  --allow-legacy        allow trusted unmarked .oq inputs when linking, with a warning
+  --entry ENTRY         override defaults with a public Lean expression or control
+                        application
+  --stage NAME|EXPR     with -S: checked, bound, llqir, lowered, qir, llvm, bitcode,
+                        asm, device (requires -march), all (repeatable). When linking:
+                        prepend a coherent, zero-output circuit (repeatable). Use an
+                        expression for modules or a .llqir path for a saved .llqir
+                        entry
+  --max-qubits MAX_QUBITS
+                        simulation limit (default 20, maximum 24)
+  --bind NAME=ANGLE
+
+@FILE reads arguments from a UTF-8 response file, with quotes and nested @FILE.
+
+[compile]
+usage: llvqm compile [-h]
+                     [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                     [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION] [-O0]
+                     [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES]
+                     [-fopt-info] [-fopt-info-missed]
+                     [-mtune {generic,kingston,forte,h2}] [-g] [-g0] [--root ROOT]
+                     [--inputs INPUTS] [--input-bits INPUT_BITS]
+                     [--to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir,oq}]
+                     [--target {ibm-kingston-composer-v1}] [--qasm-version {3.0,3.1}]
+                     [--consumer {standard,ibm-composer-v1}] [-o OUTPUT]
+                     [--bind NAME=ANGLE]
+                     input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  -g                    write OUTPUT.debug.json for llvqm debug, retain source paths
+                        in .oq
+  -g0                   disable -g (default)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  --inputs INPUTS       bind version 2 input ports with a JSON object
+  --input-bits INPUT_BITS
+                        width of unbound Nat inputs (1 to 64)
+  --to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir,oq}
+  --target {ibm-kingston-composer-v1}
+  --qasm-version {3.0,3.1}
+  --consumer {standard,ibm-composer-v1}
+  -o OUTPUT, --output OUTPUT
+  --bind NAME=ANGLE
+
+[verify]
+usage: llvqm verify [-h]
+                    [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                    [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION]
+                    [--root ROOT] [--isa ISA | --target {ibm-kingston-composer-v1}]
+                    input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  --isa ISA
+  --target {ibm-kingston-composer-v1}
+
+[run]
+usage: llvqm run [-h]
+                 [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                 [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION] [-O0]
+                 [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [-fopt-info] [-fopt-info-missed]
+                 [-mtune {generic,kingston,forte,h2}] [--root ROOT] [-o OUTPUT]
+                 [--bind NAME=ANGLE]
+                 [--samples SAMPLES | --samples-file SAMPLES_FILE | --seed SEED]
+                 [--shots SHOTS] [--jit] [--json] [--counts] [--max-qubits MAX_QUBITS]
+                 [--inputs INPUTS] [--trace-limit TRACE_LIMIT]
+                 [--save-checkpoint SAVE_CHECKPOINT]
+                 [--restore-checkpoint RESTORE_CHECKPOINT]
+                 [--max-steps MAX_STEPS | --session]
+                 input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  -o OUTPUT, --output OUTPUT
+  --bind NAME=ANGLE
+  --samples SAMPLES     comma-separated draws for one shot
+  --samples-file SAMPLES_FILE
+                        version 1 ORC header and one draw row per shot
+  --seed SEED
+  --shots SHOTS
+  --jit                 execute with LLVM ORC
+  --json
+  --counts              group results by bitstring
+  --max-qubits MAX_QUBITS
+                        simulation width limit (default 20)
+  --inputs INPUTS       version 2 classical inputs as a JSON object
+  --trace-limit TRACE_LIMIT
+                        include the first N events of each shot in JSON
+  --save-checkpoint SAVE_CHECKPOINT
+                        save a live shot after --max-steps
+  --restore-checkpoint RESTORE_CHECKPOINT
+                        continue a saved interpreter shot
+  --max-steps MAX_STEPS
+                        limit each shot to N steps
+  --session             advance one live shot by a step count per line, emitting JSON
+
+[inspect]
+usage: llvqm inspect [-h]
+                     [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                     [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION] [-O0]
+                     [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES]
+                     [-fopt-info] [-fopt-info-missed]
+                     [-mtune {generic,kingston,forte,h2}] [--root ROOT] [-o OUTPUT]
+                     input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  -o OUTPUT, --output OUTPUT
+
+[opt]
+usage: llvqm opt [-h]
+                 [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                 [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION] [-O0]
+                 [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES] [-fopt-info]
+                 [-fopt-info-missed] [-mtune {generic,kingston,forte,h2}] [-g] [-g0]
+                 [--root ROOT] [--trace TRACE]
+                 [--to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir}]
+                 [--target {ibm-kingston-composer-v1}] [--qasm-version {3.0,3.1}]
+                 [--consumer {standard,ibm-composer-v1}] [-o OUTPUT]
+                 [--bind NAME=ANGLE]
+                 input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  -g                    write OUTPUT.debug.json for llvqm debug, retain source paths
+                        in .oq
+  -g0                   disable -g (default)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  --trace TRACE
+  --to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir}
+  --target {ibm-kingston-composer-v1}
+  --qasm-version {3.0,3.1}
+  --consumer {standard,ibm-composer-v1}
+  -o OUTPUT, --output OUTPUT
+  --bind NAME=ANGLE
+
+[export]
+usage: llvqm export [-h]
+                    [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                    [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [-W OPTION] [-O0]
+                    [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES] [-fopt-info]
+                    [-fopt-info-missed] [-mtune {generic,kingston,forte,h2}] [-g]
+                    [-g0] [--root ROOT] [--inputs INPUTS] [--input-bits INPUT_BITS]
+                    [--to {llq,llqir,ir,json,qasm,qpy,ll,qir,cudaq,llcir}]
+                    [--global-phase {exact}] [--target {ibm-kingston-composer-v1}]
+                    [--qasm-version {3.0,3.1}] [--consumer {standard,ibm-composer-v1}]
+                    [-o OUTPUT] [--bind NAME=ANGLE]
+                    input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  -g                    write OUTPUT.debug.json for llvqm debug, retain source paths
+                        in .oq
+  -g0                   disable -g (default)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  --inputs INPUTS       bind version 2 input ports with a JSON object
+  --input-bits INPUT_BITS
+                        width of unbound Nat inputs (1 to 64)
+  --to {llq,llqir,ir,json,qasm,qpy,ll,qir,cudaq,llcir}
+  --global-phase {exact}
+                        reusable exports preserve exact global phase
+  --target {ibm-kingston-composer-v1}
+  --qasm-version {3.0,3.1}
+  --consumer {standard,ibm-composer-v1}
+  -o OUTPUT, --output OUTPUT
+  --bind NAME=ANGLE
+
+[replay]
+usage: llvqm replay [-h]
+                    [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}]
+                    [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [--root ROOT]
+                    --trace TRACE [--to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir}]
+                    [--target {ibm-kingston-composer-v1}] [--qasm-version {3.0,3.1}]
+                    [--consumer {standard,ibm-composer-v1}] [-o OUTPUT]
+                    [--bind NAME=ANGLE]
+                    input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,llc,llcir,qasm-ir2,qir-ir2,qpy-ir2,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --root ROOT           base directory for the .oq module name (default: its parent)
+  --trace TRACE
+  --to {llq,llqir,ir,json,qasm,qpy,ll,qir,llcir}
+  --target {ibm-kingston-composer-v1}
+  --qasm-version {3.0,3.1}
+  --consumer {standard,ibm-composer-v1}
+  -o OUTPUT, --output OUTPUT
+  --bind NAME=ANGLE
+
+[check-isa]
+usage: llvqm check-isa [-h] [--from {llq,llqir,ir,json,qasm,qpy,ll,qir}]
+                       [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME]
+                       (--isa ISA | --target {ibm-kingston-composer-v1})
+                       input
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --isa ISA
+  --target {ibm-kingston-composer-v1}
+
+[qjit]
+usage: llvqm qjit [-h] [--max-steps MAX_STEPS] [--bind NAME=ANGLE] [-I INCLUDE]
+                  [--request REQUEST] [--max-qubits MAX_QUBITS]
+                  [--samples SAMPLES | --seed SEED] [--shots SHOTS] [--counts]
+                  input
+
+Load a portable control program or trusted .llq host. Read JSON requests, one per
+line, and write one LLVM ORC execution record per request.
+
+positional arguments:
+  input                 LLC/LLQ 2, checked IR 2 or a trusted LLQ 1 qjit host
+
+options:
+  -h, --help            show this help message and exit
+  --max-steps MAX_STEPS
+                        per-shot limit for version 2
+  --bind NAME=ANGLE
+  -I INCLUDE, --include INCLUDE
+                        built Lean modules
+  --request REQUEST     JSON request, repeat or omit to read stdin
+  --max-qubits MAX_QUBITS
+  --samples SAMPLES
+  --seed SEED
+  --shots SHOTS         run each instance several times in one batch
+  --counts              group the shots by decoded value
+
+[debug]
+usage: llvqm debug [-h] [--from {llq,llqir,ir,json,qasm,qpy,ll,qir}] [--entry ENTRY]
+                   [-I INCLUDE] [-L DIR] [-l NAME] [--bind NAME=ANGLE]
+                   [--samples SAMPLES] [--seed SEED] [--step STEP]
+                   [--break {gate,barrier,measure,reset,branch,jump,return,compute,host,fail}]
+                   [--inputs INPUTS] [--events EVENTS] [--max-steps MAX_STEPS]
+                   [--occurrence OCCURRENCE] [--wire WIRE] [--line LINE] [--file FILE]
+                   [--back BACK] [--max-qubits MAX_QUBITS]
+                   [--max-amplitudes MAX_AMPLITUDES] [--offset OFFSET] [--diff] [-O0]
+                   [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES]
+                   [-mtune {generic,kingston,forte,h2}] [--jit] [--against AGAINST]
+                   [--json]
+                   input
+
+Replay a circuit or an executable built with -g. Read INPUT.debug.json automatically
+when available.
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --bind NAME=ANGLE
+  --samples SAMPLES     comma-separated replay draws including resets
+  --seed SEED
+  --step STEP           starting event index, zero based
+  --break {gate,barrier,measure,reset,branch,jump,return,compute,host,fail}
+  --inputs INPUTS       input ports for a portable version 2 debug build
+  --events EVENTS       recorded version 2 observation with --trace-limit N
+  --max-steps MAX_STEPS
+                        limit a live version 2 breakpoint search
+  --occurrence OCCURRENCE
+                        nth matching event starting at --step
+  --wire WIRE
+  --line LINE           match any source line contributing to an instruction
+  --file FILE           match the recorded source path, optionally together with
+                        --line
+  --back BACK           move backward after the breakpoint
+  --max-qubits MAX_QUBITS
+  --max-amplitudes MAX_AMPLITUDES
+  --offset OFFSET       first amplitude index
+  --diff                compare every optimization stage
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: generic)
+  --jit                 compare Lean and the local ORC path at each stage
+  --against AGAINST     append a comparison file after the chosen passes (repeatable)
+  --json
+
+[reduce]
+usage: llvqm reduce [-h] [--from {llq,llqir,ir,json,qasm,qpy,ll,qir}] [--entry ENTRY]
+                    [-I INCLUDE] [-L DIR] [-l NAME] [--bind NAME=ANGLE]
+                    [--mode {jit,passes,omit,ux}] [--gate GATE] [--wire WIRE]
+                    [--passes PASSES] [--samples SAMPLES] [--seed SEED]
+                    [--max-qubits MAX_QUBITS] [--max-trials MAX_TRIALS] [-o OUTPUT]
+                    [--json]
+                    input
+
+Shrink a local diagnostic example.
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --bind NAME=ANGLE
+  --mode {jit,passes,omit,ux}
+                        compare local executors, passes, a gate omission or the shared
+                        UX predicate
+  --gate GATE           gate name for omit mode
+  --wire WIRE           wire for omit mode
+  --passes PASSES
+  --samples SAMPLES
+  --seed SEED
+  --max-qubits MAX_QUBITS
+  --max-trials MAX_TRIALS
+  -o OUTPUT, --output OUTPUT
+  --json
+
+[reproduce]
+usage: llvqm reproduce [-h] [--max-qubits MAX_QUBITS] [--json] manifest
+
+Recheck a reduced QIR investigation.
+
+positional arguments:
+  manifest
+
+options:
+  -h, --help            show this help message and exit
+  --max-qubits MAX_QUBITS
+  --json
+
+[build]
+usage: llvqm build [-h] [--from {llq,llqir,ir,json,qasm,qpy,ll,qir,oq}]
+                   [--entry ENTRY] [-I INCLUDE] [-L DIR] [-l NAME] [--inputs JSON]
+                   [--calibration CALIBRATION] [--noise-model NOISE_MODEL]
+                   [--profile-use PROFILE_USE] [--prefer-estimated] [-W OPTION]
+                   [-o OUTPUT] [--report REPORT] [--path-samples PATH_SAMPLES]
+                   [--target TARGET | -march {kingston,forte,h2}] [--bind NAME=ANGLE]
+                   [--global-phase {exact,projective}]
+                   [--objective {kingston,forte,h2,two-qubit,depth,total} | -mtune {generic,kingston,forte,h2}]
+                   [--budget BUDGET] [--seed SEED] [--simulate] [--samples SAMPLES]
+                   [--jit] [--max-qubits MAX_QUBITS] [--json]
+                   input
+
+Check, optimize and compile device files offline.
+
+positional arguments:
+  input                 source file or - for standard input
+
+options:
+  -h, --help            show this help message and exit
+  --from {llq,llqir,ir,json,qasm,qpy,ll,qir,oq}
+  --entry ENTRY         Lean expression, optionally followed by with { ... }
+  -I INCLUDE, --include INCLUDE
+                        directory of .olean or .oq modules
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --inputs JSON         bind version 2 input ports to constants for a device file
+  --calibration CALIBRATION
+                        physical operation weights for one device
+  --noise-model NOISE_MODEL
+                        versioned operation cost model
+  --profile-use PROFILE_USE, -fprofile-use PROFILE_USE
+                        counts from llvqm profile
+  --prefer-estimated    rank checked candidates by the estimate, then by the normal
+                        objective
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -o OUTPUT, --output OUTPUT
+                        parent of the new run directory
+  --report REPORT       write a self-contained HTML report
+  --path-samples PATH_SAMPLES
+                        replay additional paths for --report (repeatable)
+  --target TARGET       repeat or comma-separate kingston, forte, h2 or use all
+  -march {kingston,forte,h2}
+                        build for one pinned device
+  --bind NAME=ANGLE
+  --global-phase {exact,projective}
+                        preserve the scalar (default) or certify a standalone terminal
+                        readout
+  --objective {kingston,forte,h2,two-qubit,depth,total}
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: -march)
+  --budget BUDGET       1 through 64
+  --seed SEED
+  --simulate
+  --samples SAMPLES     comma-separated draws, implies --simulate
+  --jit                 also compare with the local LLVM JIT
+  --max-qubits MAX_QUBITS
+  --json
+
+[verify-build]
+usage: llvqm verify-build [-h] [--directory DIRECTORY] [--json] manifest
+
+Recheck the selected files in a saved build result.
+
+positional arguments:
+  manifest              JSON from llvqm build --json
+
+options:
+  -h, --help            show this help message and exit
+  --directory DIRECTORY
+                        override the recorded run directory
+  --json
+
+[report]
+usage: llvqm report [-h] -o OUTPUT [--debug RECORDS] [--path-samples PATH_SAMPLES]
+                    [--max-qubits MAX_QUBITS]
+                    manifest
+
+Explore saved verdicts and replay paths in offline HTML.
+
+positional arguments:
+  manifest              JSON from llvqm build --json
+
+options:
+  -h, --help            show this help message and exit
+  -o OUTPUT, --output OUTPUT
+  --debug RECORDS       JSON from llvqm debug --json (repeatable)
+  --path-samples PATH_SAMPLES
+                        replay extra draws for this report (repeatable)
+  --max-qubits MAX_QUBITS
+
+[profile]
+usage: llvqm profile [-h] [--replay REPLAY] [-o OUTPUT] [--entry ENTRY] [--from FMT]
+                     [-I INCLUDE] [-L LIBRARY_DIRS] [-l LIBRARIES] [--bind BIND]
+                     [--inputs INPUTS] [--samples SAMPLES] [--shots SHOTS]
+                     [--seed SEED] [--max-qubits MAX_QUBITS] [--max-steps MAX_STEPS]
+                     [--session] [--placements PLACEMENTS] [--calibration CALIBRATION]
+                     [--noise-model NOISE_MODEL] [--profile-use PROFILE_USE]
+                     [--prefer-estimated]
+                     [input]
+
+Count block visits and outcomes or replay placement estimates.
+
+positional arguments:
+  input                 LLVQM program to sample or analyze
+
+options:
+  -h, --help            show this help message and exit
+  --replay REPLAY       repeat a recorded cost comparison without executing the
+                        program
+  -o OUTPUT, --output OUTPUT
+                        save JSON (default stdout)
+  --entry ENTRY
+  --from FMT
+  -I INCLUDE, --include INCLUDE
+  -L LIBRARY_DIRS
+  -l LIBRARIES
+  --bind BIND
+  --inputs INPUTS       version 2 runtime inputs as JSON
+  --samples SAMPLES     comma-separated draws for one shot (repeatable)
+  --shots SHOTS
+  --seed SEED           default 0
+  --max-qubits MAX_QUBITS
+  --max-steps MAX_STEPS
+                        per-shot step budget
+  --session             read step increments for one shot from stdin
+  --placements PLACEMENTS
+                        compare a JSON array of wire assignments without emitting a
+                        device file
+  --calibration CALIBRATION
+                        physical operation weights for one device
+  --noise-model NOISE_MODEL
+                        versioned operation cost model
+  --profile-use PROFILE_USE, -fprofile-use PROFILE_USE
+                        counts from llvqm profile
+  --prefer-estimated    rank checked candidates by the estimate, then by the normal
+                        objective
+
+[qlink]
+usage: llvqm qlink [-h] [-W OPTION] [-v] [-###] [-save-temps] [-save-temps=cwd] [-O0]
+                   [-O1] [-O2] [-O3] [-Og] [-Os] [-Oz] [--passes PASSES] [-fopt-info]
+                   [-fopt-info-missed] [-flto] [-fno-lto] [-fhost-lto] [-fno-host-lto]
+                   [-g] [-g0] [-march {generic,kingston,forte,h2}]
+                   [-mtune {generic,kingston,forte,h2}] [--inputs JSON]
+                   [--calibration CALIBRATION] [--noise-model NOISE_MODEL]
+                   [--profile-use PROFILE_USE] [--prefer-estimated]
+                   [-arch {arm64,x86_64}] [--lean-sdk LEAN_SDK]
+                   [--linker {lean,rust,python}] [-mmacosx-version-min VERSION] [-o OUTPUT]
+                   [-I INCLUDE] [-L DIR] [-l NAME] [--root ROOT] [--check-abi]
+                   [--abi-profile] [--allow-legacy] [--entry ENTRY] [--stage EXPR]
+                   [--max-qubits MAX_QUBITS] [--bind NAME=ANGLE]
+                   [INPUT ...]
+
+Link LLVQM modules or one saved IR into a simulator or checked device file.
+
+positional arguments:
+  INPUT                 .llq, .llc, .lean and .oq in any order (imports first), or one
+                        .llqir or .llcir
+
+options:
+  -h, --help            show this help message and exit
+  -W OPTION             circuit checks: -Wall, -Wextra, -Werror, -W[no-]NAME,
+                        -W[no-]error=NAME. Names: inverse-pair, redundant-reset,
+                        repeated-measurement, unused-measurement, unused-parameter,
+                        unused-qubit, zero-rotation
+  -v, --verbose         print the toolchain and commands to stderr
+  -###                  show the plan on stderr without compiling or writing files
+  -save-temps, -save-temps=obj
+                        retain intermediates in OUTPUT.temps beside the output
+  -save-temps=cwd       retain OUTPUT.temps in the current directory
+  -O0                   preserve the input circuit (driver default)
+  -O1                   cancel adjacent inverse gates
+  -O2                   also merge compatible Rz rotations
+  -O3                   also group independent gates to reduce worst-path multi-qubit
+                        gates, then depth
+  -Og                   preserve every checked IR stop and its execution order
+  -Os                   minimize static instructions with local simplification
+  -Oz                   also search independent groupings for a strict size reduction
+  --passes PASSES       ordered list of passes from fold-phase, fold-rotations, x, cx,
+                        ccx, h, y, z, cy, cz, ch, swap, cswap, s, t, merge-rz, fold-
+                        nested, control-const, control-dead, control-hoist
+  -fopt-info            explain applied logical optimizations
+  -fopt-info-missed     explain missed logical optimizations
+  -flto                 enable quantum IR optimization across coherent --stage
+                        boundaries
+  -fno-lto              disable quantum IR optimization across coherent --stage
+                        boundaries
+  -fhost-lto            enable LLVM link-time optimization of host code
+  -fno-host-lto         disable LLVM link-time optimization of host code
+  -g                    write OUTPUT.debug.json for llvqm debug, retain source paths
+                        in .oq
+  -g0                   disable -g (default)
+  -march {generic,kingston,forte,h2}
+                        generate a checked device file (generic builds the local
+                        simulator)
+  -mtune {generic,kingston,forte,h2}
+                        choose the optimization cost model (default: -march)
+  --inputs JSON         bind version 2 input ports to constants for a device file
+  --calibration CALIBRATION
+                        physical operation weights for one device
+  --noise-model NOISE_MODEL
+                        versioned operation cost model
+  --profile-use PROFILE_USE, -fprofile-use PROFILE_USE
+                        counts from llvqm profile
+  --prefer-estimated    rank checked candidates by the estimate, then by the normal
+                        objective
+  -arch {arm64,x86_64}  host executable CPU (default: native, cross builds on macOS)
+  --lean-sdk LEAN_SDK   target Lean installation for a macOS version 2 executable
+  --linker {lean,rust,python}
+                        host executable linker (checkout default Lean, bundle default Rust)
+                        python selects the direct Lean plan for compatibility
+  -mmacosx-version-min VERSION
+                        minimum macOS version for the host executable
+  -o OUTPUT, --output OUTPUT
+                        output path (a.out locally, a.qasm, a.json or a.bc with
+                        -march)
+  -I INCLUDE, --include INCLUDE
+                        directory of .oq or .olean dependencies
+  -L DIR                search DIR for .aq libraries in order (default: current
+                        directory)
+  -l NAME               resolve imports from libNAME.aq (repeatable)
+  --root ROOT           base directory for module names
+  --check-abi           validate .oq dependencies and print ABI manifests as JSON
+                        without linking
+  --abi-profile         print the local ABI profile and its artifact inventory as
+                        JSON, without inputs
+  --allow-legacy        allow trusted unmarked .oq inputs when linking, with a warning
+  --entry ENTRY         override defaults with a public Lean expression or control
+                        application
+  --stage EXPR          prepend a coherent, zero-output circuit (repeatable). Use an
+                        expression for modules or a .llqir path for a saved .llqir
+                        entry
+  --max-qubits MAX_QUBITS
+                        simulation limit (default 20, maximum 24)
+  --bind NAME=ANGLE
+
+@FILE reads arguments from a UTF-8 response file, with quotes and nested @FILE.
+
+[qar]
+usage: qar [-h] [--root ROOT] [--bundle-deps] [-I INCLUDE]
+           {rcs,t} LIBRARY.aq [INPUT.oq ...]
+
+Create or update a ZIP library of LLVQM ABI v1 objects, or list it.
+
+positional arguments:
+  {rcs,t}               rcs adds or replaces modules, t lists members
+  LIBRARY.aq
+  INPUT.oq
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT           base directory for logical module names
+  --bundle-deps         include transitive .oq imports
+  -I INCLUDE, --include INCLUDE
+                        dependency search directory
+
+[qnm]
+usage: qnm [-h] [--json] FILE [FILE ...]
+
+List public definitions (D), controls (C), external references (U), host uses (H) and
+executable entries (E).
+
+positional arguments:
+  FILE
+
+options:
+  -h, --help  show this help message and exit
+  --json      emit a versioned JSON report
+
+[qobjdump]
+usage: qobjdump [-h] [--json] FILE [FILE ...]
+
+Read object and executable indices or list instructions and control flow from saved
+IR.
+
+positional arguments:
+  FILE
+
+options:
+  -h, --help  show this help message and exit
+  --json      emit a versioned JSON report
+
+[qsize]
+usage: qsize [-h] [--json] FILE [FILE ...]
+
+Report file sizes, generated C bytes and known static instruction counts.
+
+positional arguments:
+  FILE
+
+options:
+  -h, --help  show this help message and exit
+  --json      emit a versioned JSON report
+
+[qstrip]
+usage: qstrip [-h] [-g] -o OUTPUT INPUT
+
+Write a separate distribution copy without optional LLVQM debug paths or sidecars.
+
+positional arguments:
+  INPUT
+
+options:
+  -h, --help         show this help message and exit
+  -g, --strip-debug  remove optional debug data (default)
+  -o OUTPUT

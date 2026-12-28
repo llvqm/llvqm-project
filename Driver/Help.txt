@@ -16,7 +16,8 @@ Usage
   qar rcs [--bundle-deps] LIBRARY.aq INPUT.oq...
   llvqm COMMAND INPUT [options]
   llvqm COMMAND --help
-  llvqm --version
+  llvqm --version [--json]
+  llvqm --capabilities
 
 Device files
   build         Check, optimize and write files for kingston, forte, h2 or all
@@ -66,7 +67,7 @@ Circuit tools
   @FILE         Read UTF-8 arguments in place, including quotes and nested @FILE
   --passes LIST       Select an exact pipeline instead of a level or individual flags
   -arch CPU           Select arm64 or x86_64 on macOS, --lean-sdk DIR supplies a target Lean SDK
-  --linker=rust       Use the native Rust linker
+  --linker=lean|rust  Select direct Lean linking or the standalone Rust linker
   -L DIR -lNAME Resolve imports from DIR/libNAME.aq during compilation, scanning or linking
   qar           Add or replace .oq members (rcs) or list a library (t)
   qnm, qobjdump, qsize  Inspect symbols, contents and sizes offline

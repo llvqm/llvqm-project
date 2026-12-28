@@ -12,7 +12,16 @@ import Driver.BuildCommand
 namespace LLVQM.CLI
 open Lean System
 
-def metadata (r : Runtime) : Json := Json.mkObj [
+def metadata (r : Runtime) : IO Json := do
+  let id := (r.bundle.map (field · "identity")).getD .null
+  let digest ← if r.bundle.isSome then pure (string id "executableSha256") else do
+    let #[value] ← r.hashFiles #[r.exe] | fail "cannot identify this build"
+    pure value
+  let kits := Json.mkObj [
+    ("llvm",toJson ["run --jit","qjit","debug --jit","build --jit","h2","bitcode","asm","host link"]),
+    ("hostCompiler",toJson ["host link","run --jit","qjit","debug --jit","build --jit"]),
+    ("targetLeanSdk",toJson ["cross-CPU host link with Lean callbacks"])]
+  return Json.mkObj [
   ("schema", .str "llvqm.capabilities/1"), ("version", .str version),
   ("driver", .str "lean"), ("python", .bool false),
   ("lean", Json.mkObj [("pin", .str leanPin), ("version", .str Lean.versionString),
@@ -20,8 +29,18 @@ def metadata (r : Runtime) : Json := Json.mkObj [
   ("installation", (r.bundle.map (field · "identity")).getD (.str "development")),
   ("layout", .str ((r.bundle.map (string · "layout")).getD "development")),
   ("componentSha256", (r.bundle.map (fun b => field (field b "component") "sha256")).getD .null),
-  ("formats", toJson ["llc 1", "llc 2", "llq 1", "llq 2", "llvqm.ir/1", "llvqm.ir/2"]),
-  ("commands", toJson ["compile", "verify", "run", "export"])]
+  ("formats", toJson ["llc 1","llc 2","llq 1","llq 2","llvqm.ir/1","llvqm.ir/2",
+    "llcir","llqir","oq","aq","qir","qir-ir2","qasm","qasm-ir2","qpy","qpy-ir2","cudaq"]),
+  ("hostABI",.str (string id "abi" System.Platform.target)),
+  ("executableSha256",.str digest),
+  ("buildId",.str ((r.bundle.map (string · "buildId")).getD digest)),
+  ("integrations",kits),("commands",toJson ("driver" :: commands))]
+
+private def help (name : String) : IO Unit := do
+  let marker := "[" ++ name ++ "]\n"
+  let rows := (include_str "Commands.txt").splitOn marker
+  let [_,rest] := rows | fail s!"missing help for {name}"
+  IO.println ((rest.splitOn "\n\n[").head!.trimAscii.copy)
 
 def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
   a.validateTool
@@ -52,7 +71,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   match args with
   | ["--version"] => IO.println ("llvqm " ++ version); return 0
   | ["--version", "--json"] | ["--capabilities"] | ["--capabilities", "--json"] =>
-    IO.println (metadata r).compress
+    IO.println (← metadata r).compress
     return 0
   | ["--help"] | ["-h"] =>
     IO.print ("LLVQM " ++ version ++ " · " ++ (include_str "Help.txt"))
@@ -60,7 +79,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
   | _ => pure ()
   let a ← Arguments.read args
   if a.any ["-h", "--help"] then
-    IO.println s!"usage: llvqm {a.command} INPUT [options]"
+    help a.command
     return 0
   d.input.set a.input
   a.commonOptions

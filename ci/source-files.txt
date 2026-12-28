@@ -25,6 +25,7 @@ Driver/CheckIsa.lean
 Driver/Checkpoint.lean
 Driver/Circuit.lean
 Driver/CommandOptions.lean
+Driver/Commands.txt
 Driver/Companion.lean
 Driver/Comparison.lean
 Driver/Compile.lean

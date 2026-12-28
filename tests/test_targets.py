@@ -199,7 +199,7 @@ for int i in [0:12] { c[i] = measure q[i]; if (c[i]) { o = c[i]; } }
         for ir in (all_gates(), feedback_chain(5), swap(), arithmetic(), count_up()):
             control = ir["format"] == "llvqm.ir/2"
             args = ["--input-bits", "64"] if control else []
-            cmd = [DRIVER, "--native-cli", "export", "-", "--from", "llqir", "--to", "qpy", *args]
+            cmd = [DRIVER, "export", "-", "--from", "llqir", "--to", "qpy", *args]
             with self.subTest(control=control, blocks=len(ir["blocks"])):
                 p = subprocess.run(cmd, input=json.dumps(ir).encode(), capture_output=True, timeout=30)
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -226,7 +226,7 @@ for int i in [0:12] { c[i] = measure q[i]; if (c[i]) { o = c[i]; } }
                                        "qpy", input_bits=64))]
         for fmt, payload in samples:
             circuit, = qpy.load(io.BytesIO(payload))
-            cmd = [DRIVER, "--native-cli", "compile", "-", "--from", fmt]
+            cmd = [DRIVER, "compile", "-", "--from", fmt]
             for version in sorted({13, qpy.common.QPY_VERSION}):
                 with self.subTest(version=version, fmt=fmt):
                     data = io.BytesIO()

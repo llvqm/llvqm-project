@@ -1,4 +1,5 @@
 """End-to-end native driver checks, with only the selected lean on PATH."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ class NativeDriver(unittest.TestCase):
                         LEAN_PATH="/absent", LLVQM_PYTHON="/absent", LLVQM_OUTPUT="/absent")
 
     def invoke(self, *args, text=None, status=0):
-        result = subprocess.run([DRIVER, "--native-cli", *args], cwd=self.root, env=self.env,
+        result = subprocess.run([DRIVER, *args], cwd=self.root, env=self.env,
                                 input=text, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, status, (args, result.stdout, result.stderr))
         self.assertEqual(result.stderr if status == 0 else result.stdout, "")
@@ -37,7 +38,25 @@ class NativeDriver(unittest.TestCase):
         self.assertIn("llc 1", data["formats"])
         self.assertIn("llvqm.ir/2", data["formats"])
         self.assertIn("compile", data["commands"])
+        self.assertTrue(data["hostABI"])
+        self.assertEqual(data["executableSha256"], hashlib.sha256(DRIVER.read_bytes()).hexdigest())
+        self.assertIn("qjit", data["integrations"]["llvm"])
         self.assertEqual(data, json.loads(self.invoke("--capabilities")))
+        for command in data["commands"]:
+            with self.subTest(command=command):
+                help_text = self.invoke("-S" if command == "driver" else command, "--help")
+                self.assertIn("usage:", help_text)
+                self.assertIn("--help", help_text)
+
+    def test_public_launcher_without_python(self):
+        for tool, args in (("llvqm", ["run", EX/"parity.llc"]), ("qlink", ["--help"])):
+            p = subprocess.run([ROOT/"bin"/tool, *args], cwd=self.root, env=self.env,
+                               text=True, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            if tool == "llvqm":
+                self.assertEqual(p.stdout, "1\n")
+            else:
+                self.assertIn("--linker", p.stdout)
 
     def test_parity_and_selection(self):
         for file, old, new in [("parity.llc", "true false", "true true"),
@@ -130,7 +149,7 @@ if (b) { x $0; }
 """
         self.assertIn("uninitialized condition bit", self.invoke(*flags, text=text, status=1))
         complete = text.replace("if (b)", "else { b = measure $0; } if (b)")
-        result = subprocess.run([DRIVER, "--native-cli", *flags], cwd=self.root, env=self.env,
+        result = subprocess.run([DRIVER, *flags], cwd=self.root, env=self.env,
                                 input=complete, text=True, capture_output=True, timeout=20)
         report = json.loads(result.stdout)
         self.assertEqual(result.returncode, report["status"], result.stderr)

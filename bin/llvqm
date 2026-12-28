@@ -2,14 +2,11 @@
 set -eu
 script=$0
 while [ -L "$script" ]; do
-  link=$(readlink "$script")
+  link=$(/usr/bin/readlink "$script")
   case $link in
     /*) script=$link ;;
-    *) script=$(dirname -- "$script")/$link ;;
+    *) script=$(/usr/bin/dirname -- "$script")/$link ;;
   esac
 done
-root=$(CDPATH= cd -P -- "$(dirname -- "$script")/.." && pwd)
-# Source inspection and relocated distributions leave no bytecode caches.
-export PYTHONDONTWRITEBYTECODE=1
-# Main.lean also checks that a relocated environment can load the standard library.
+root=$(CDPATH= cd -P -- "$(/usr/bin/dirname -- "$script")/.." && pwd)
 exec "$root/.lake/build/bin/llvqm" "$@"

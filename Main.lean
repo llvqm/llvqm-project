@@ -378,21 +378,9 @@ private def assist (input : String) : LLVQM.Result String := do
     return shot.json.compress
   | _ => throw "unknown driver operation"
 
-private def pythonCommand (root : System.FilePath) : IO String := do
-  if let some py ← IO.getEnv "LLVQM_PYTHON" then return py
-  let localPy := root / ".venv" / "bin" / "python"
-  -- A relocated virtualenv may still have an executable but no standard library.
-  if ← localPy.pathExists then
-    try
-      let check ← IO.Process.output { cmd := localPy.toString, args := #["-I", "-S", "-c", "pass"] }
-      if check.exitCode == 0 then return localPy.toString
-    catch _ => pure ()
-  return "python3"
-
 def main (args : List String) : IO UInt32 := do
   try
     match args with
-    | "--native-cli" :: rest => CLI.main rest
     | ["--link-native"] =>
       -- Internal llvqm.link/1 transport. The frontend has already staged
       -- the selected inputs. Inherit its working directory and all streams.
@@ -483,13 +471,7 @@ def main (args : List String) : IO UInt32 := do
     | ["--assist"] =>
       IO.println (← IO.ofExcept (assist (← (← IO.getStdin).readToEnd)))
       return 0
-    | _ =>
-      let build := (← IO.appPath).parent.get!.parent.get!
-      unless ← CLI.Runtime.development build do return ← CLI.main args
-      let root := build.parent.get!.parent.get!
-      let py ← pythonCommand root
-      let child ← IO.Process.spawn { cmd := py, args := #[toString (root / "python" / "cli.py")] ++ args.toArray }
-      child.wait
+    | _ => CLI.main args
   catch e =>
     IO.eprintln e.toString
     return 1
