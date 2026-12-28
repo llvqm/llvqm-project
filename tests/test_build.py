@@ -109,22 +109,6 @@ class Batch(unittest.TestCase):
         with self.assertRaisesRegex(llvqm.Error, r"candidate #1: .*path_two_qubit_max"):
             llvqm.recheck_build(good)
 
-    def test_skipped_merged_phase_wire(self):
-        from llvqm.build import describe
-        # Produced by v0.1.3 with examples/bell.llq --target kingston --budget 1.
-        fixture = ROOT/"tests/fixtures/v0.1.3/merged-phase"
-        saved = json.loads((fixture/"manifest.json").read_bytes())
-        self.assertEqual(saved["devices"]["kingston"]["search"]["notTried"], [])
-        self.assertEqual(llvqm.recheck_build(saved, fixture)["rechecked"], 1)
-        with tempfile.TemporaryDirectory() as tmp:
-            for budget in (1, 2):
-                result = llvqm.build(saved["input"]["ir"], targets="kingston", budget=budget, output_dir=tmp)
-                report = result["devices"]["kingston"]["search"]
-                expected = [dict(variant="phaseSpare", reason="budget", budget=2)] if budget == 1 else []
-                self.assertEqual(report["notTried"], expected)
-                self.assertEqual("--budget 2 includes it" in describe(result), budget == 1)
-                self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
-
     def test_skipped_spare_wire(self):
         from llvqm.build import describe
         ops = [op("h", q) for q in range(5)] + [op("cp", 0, 1, angles=["pi/4"]), op("h", 0), op("h", 1)]
@@ -630,6 +614,22 @@ def tof : Circuit (Bool × Bool) := do
 
 
 class IBM(unittest.TestCase):
+    def test_skipped_merged_phase_wire(self):
+        from llvqm.build import describe
+        # Produced by v0.1.3 with examples/bell.llq --target kingston --budget 1.
+        fixture = ROOT/"tests/fixtures/v0.1.3/merged-phase"
+        saved = json.loads((fixture/"manifest.json").read_bytes())
+        self.assertEqual(saved["devices"]["kingston"]["search"]["notTried"], [])
+        self.assertEqual(llvqm.recheck_build(saved, fixture)["rechecked"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for budget in (1, 2):
+                result = llvqm.build(saved["input"]["ir"], targets="kingston", budget=budget, output_dir=tmp)
+                report = result["devices"]["kingston"]["search"]
+                expected = [dict(variant="phaseSpare", reason="budget", budget=2)] if budget == 1 else []
+                self.assertEqual(report["notTried"], expected)
+                self.assertEqual("--budget 2 includes it" in describe(result), budget == 1)
+                self.assertEqual(llvqm.recheck_build(result)["rechecked"], 1)
+
     def test_phase_limit_is_per_candidate(self):
         case = flow(8, [block([op("p", 0, angles=["pi/64"]), op("measure", 0)], [0])], 1)
         with tempfile.TemporaryDirectory() as tmp:

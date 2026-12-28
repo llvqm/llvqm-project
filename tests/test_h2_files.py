@@ -7,8 +7,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from quantinuum_qircheck import qircheck
-
 from llvqm import core, h2, qir
 from llvqm.artifacts import Artifacts, Rounding, radians, recheck, verify
 from llvqm.core import Error, ROOT, ToolUnavailable, block, flow, instruction as op, load
@@ -150,6 +148,8 @@ class Contract(unittest.TestCase):
 
 class Files(unittest.TestCase):
     def test_native_receipt_still_runs_upstream_validator(self):
+        from quantinuum_qircheck import qircheck
+
         p = program()
         with tempfile.TemporaryDirectory() as folder, Artifacts(folder) as store:
             report = store.publish(store.stage(p, h2.CODEC), "native.bc")
