@@ -107,6 +107,23 @@ class NativeDriver(unittest.TestCase):
             self.assertEqual(len(rows), 705)
             self.assertEqual(rows, expected)
 
+    def test_count_fractions_preserve_binary64(self):
+        for filename, options, expected in [
+            ("bell.llq", ["--shots", "3"], [("00", 2), ("11", 1)]),
+            ("first-hit-v2.llqir", ["--inputs", '{"want":true}', "--shots", "6"],
+             [("0", 1), ("1", 5)]),
+        ]:
+            with self.subTest(filename=filename):
+                args = ["run", EX / filename, *options, "--seed", "0", "--counts"]
+                total = sum(count for _, count in expected)
+                self.assertEqual(json.loads(self.invoke(*args, "--json")), [
+                    {"bits": bits, "count": count, "fraction": count / total}
+                    for bits, count in expected
+                ])
+                self.assertEqual(self.invoke(*args), "".join(
+                    f"{bits}\t{count}\t{count / total:.10g}\n" for bits, count in expected
+                ))
+
     def test_text_exports_from_stdin(self):
         from llvqm import export
         for filename, options in [("first-hit-v2.llqir", ["--inputs", '{"want":true}']),

@@ -149,9 +149,9 @@ def Results.publish (s : Results) (a : Arguments) : IO UInt32 := do
   let mut lines := s.lines
   if a.has "--counts" then
     if a.has "--json" then
-      let rows := s.counts.toList.map fun (key, count) =>
-        let value := count.toUInt64.toFloat / s.total.toUInt64.toFloat
-        Json.mkObj [("bits", .str key), ("count", toJson count), ("fraction", toJson value)]
+      let rows ← s.counts.toList.mapM fun (key, count) => do
+        let value ← floatJson (count.toUInt64.toFloat / s.total.toUInt64.toFloat)
+        return Json.mkObj [("bits", .str key), ("count", toJson count), ("fraction", value)]
       lines := #[(toJson rows).compress]
     else
       lines := (s.counts.toList.map fun (key, count) =>
