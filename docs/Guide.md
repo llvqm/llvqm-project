@@ -1121,7 +1121,10 @@ values, in time proportional to its length. Start with an empty `Array Bool`,
 append every measured value in order and read the array only in the vector
 that you return. Loops can be nested or follow each other. Gates, resets, new
 qubits, conditions on loop indices and calls to helper functions can stand
-between the observations.
+between the observations. Reducible abbreviations for `Bool`, `Array Bool`
+and `Vector Bool n` work here. A mutable loop counter can supply a wire
+index even when Lean's generated bound proof mentions the accumulator,
+provided the bound can be checked independently of the collected bits.
 
 ```lean
 def parity (a b s : Qubit) : Circuit Unit := do

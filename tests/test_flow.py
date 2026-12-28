@@ -293,6 +293,49 @@ def inverted : Circuit (Vector Bool 1) := do
         self.assertEqual(word(l.run(feedback, [.25]*2)), "10")
         self.assertEqual(word(l.run(feedback, [.75]*2)), "00")
 
+    def test_readout_aliases_and_counter_bounds(self):
+        source = """llq 1
+abbrev Flag := Bool
+abbrev Syndrome (n : Nat) := Vector Flag n
+abbrev Buffer := Array Flag
+
+def collect (n : Nat) : Circuit (Syndrome n) := do
+  let q ← qubit
+  let mut out : Syndrome n := Vector.replicate n false
+  for h : i in [0:n] do
+    gate .h q
+    let b : Flag ← measure q
+    out := out.set! i b
+  return out
+
+def countBits (n : Nat) : Circuit (Syndrome n) := do
+  let qs ← (Vector.range 100).mapM fun _ => qubit
+  let mut seen : Buffer := #[]
+  let mut i := 0
+  for _ in [:n] do
+    if h : i < 50 then
+      seen := seen.push (← measure qs[i])
+    i := i + 1
+  return Vector.ofFn fun i => seen.getD i.val false
+
+def feedback : Circuit (Syndrome 2) := do
+  let q ← qubit
+  let mut seen : Buffer := #[]
+  for _ in [:2] do
+    gate .h q
+    if seen.getD 0 false then gate .x q
+    seen := seen.push (← measure q)
+  return Vector.ofFn fun i => seen.getD i.val false
+"""
+        ir = l.compile_source(source, "collect 64")
+        ops = [gate for k in range(64) for gate in (op("h", 0), op("measure", 0, slot=k))]
+        self.assertEqual(ir, flow(1, [block(ops, list(range(64)))], 64))
+        ir = l.compile_source(source, "countBits 60")
+        ops = [op("measure", k, slot=k) for k in range(50)]
+        self.assertEqual(ir, flow(100, [block(ops, [*range(50), *([-1]*10)])], 60))
+        feedback = l.compile_source(source, "feedback")
+        self.assertTrue(any(b["test"] >= 0 for b in feedback["blocks"]))
+
     def test_collected_rounds(self):
         source = """llq 1
 def parity (a b s : Qubit) : Circuit Unit := do
