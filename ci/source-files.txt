@@ -5,10 +5,13 @@
 Checker.lean
 Driver/Arguments.lean
 Driver/Diagnostics.lean
+Driver/Hash.lean
 Driver/Help.txt
 Driver/Inspection.lean
+Driver/Manifest.lean
 Driver/Modules.lean
 Driver/Native.lean
+Driver/Profile.lean
 Driver/Run.lean
 Driver/Runtime.lean
 Driver/Sampling.lean

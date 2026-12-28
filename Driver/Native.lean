@@ -1,5 +1,6 @@
 import Driver.Run
 import Driver.Inspection
+import Driver.Profile
 
 namespace LLVQM.CLI
 open Lean System
@@ -100,6 +101,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     return 0
   d.input.set a.input
   a.banner
+  if ["driver", "qlink"].contains a.command && a.has "--abi-profile" then return ← ABI.inventoryReport r a
   if a.command == "driver" && a.any ["-E", "-fsyntax-only"] then
     checkOption (!a.files.isEmpty) "expected at least one input"
     checkOption ((["-E", "-fsyntax-only", "-S", "-c"].filter a.has).length == 1) "conflicting driver modes"

@@ -1,5 +1,6 @@
 """Exercise native installation checks on small local fixture inventories."""
 import copy
+import hashlib
 from pathlib import Path
 import os
 import subprocess
@@ -95,6 +96,25 @@ class NativeInventory(unittest.TestCase):
         self.check(layout="embedded")
         (target/"lean").mkdir()
         self.check(layout="embedded", fail=True)
+
+    def test_binary_hash_and_cache_stamp(self):
+        binary = b"\0\xff" * 200000
+        p = subprocess.run([self.helper, "sha256"], input=binary, capture_output=True, check=True)
+        self.assertEqual(p.stdout.strip().decode(), hashlib.sha256(binary).hexdigest())
+        inputs = b"".join(os.fsencode(path)+b"\0" for path in (self.binary, self.mod))
+
+        def scan(command):
+            return subprocess.check_output([self.helper, command], input=inputs).decode().splitlines()
+
+        self.assertEqual(scan("files"), [bundle.sha(self.binary), bundle.sha(self.mod)])
+        original = scan("stamp")
+        self.assertEqual(scan("stamp"), original)
+        date = self.mod.stat().st_mtime_ns
+        replacement = self.mod.with_name("different")
+        replacement.write_bytes(b"replaced")
+        os.utime(replacement, ns=(date, date))
+        replacement.replace(self.mod)
+        self.assertNotEqual(scan("stamp"), original)
 
     def test_archives_and_modes(self):
         host = bundle.platform_id()

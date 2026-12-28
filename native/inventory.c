@@ -80,6 +80,21 @@ static void hash_fd(int fd, const char *name, char out[65]) {
     hex_digest(&hash, out);
 }
 
+/* The checkout may cache a large, unmodified toolchain. This key never
+ * enters a portable ABI identity. Installed files are always checked. */
+static void stamp_file(Hash *hash, const char *path) {
+    struct stat st;
+    require(stat(path, &st) == 0 && S_ISREG(st.st_mode), "cannot stat file", path);
+#ifdef __APPLE__
+    const struct timespec m = st.st_mtimespec, c = st.st_ctimespec;
+#else
+    const struct timespec m = st.st_mtim, c = st.st_ctim;
+#endif
+    uint64_t fields[] = {st.st_dev, st.st_ino, st.st_size, m.tv_sec, m.tv_nsec, c.tv_sec, c.tv_nsec};
+    require(update(hash, path, strlen(path) + 1) && update(hash, fields, sizeof(fields)),
+            "cannot stamp file", path);
+}
+
 static int open_directory(int dir, const char *name) {
     int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     require(fd >= 0, "missing or redirected directory", name);
@@ -208,12 +223,19 @@ int main(int argc, char **argv) {
         char out[65];
         hash_fd(STDIN_FILENO, "stdin", out);
         puts(out);
-    } else if (argc == 2 && !strcmp(argv[1], "files")) {
+    } else if (argc == 2 && (!strcmp(argv[1], "files") || !strcmp(argv[1], "stamp"))) {
+        bool stamp = !strcmp(argv[1], "stamp");
+        Hash hash;
+        if (stamp) require(begin(&hash), "cannot initialize inventory stamp", NULL);
         char *path = NULL;
         size_t capacity = 0;
         ssize_t n;
         while ((n = getdelim(&path, &capacity, '\0', stdin)) > 0) {
             require(n > 1 && path[n-1] == '\0', "expected NUL-terminated paths", NULL);
+            if (stamp) {
+                stamp_file(&hash, path);
+                continue;
+            }
             int fd = open(path, O_RDONLY | O_CLOEXEC);
             struct stat st;
             require(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode), "cannot open file", path);
@@ -224,8 +246,13 @@ int main(int argc, char **argv) {
         }
         free(path);
         require(!ferror(stdin), "error reading file list", NULL);
+        if (stamp) {
+            char out[65];
+            hex_digest(&hash, out);
+            puts(out);
+        }
     } else {
-        require(0, "expected verify, sha256 or files", NULL);
+        require(0, "expected verify, sha256, files or stamp", NULL);
     }
     require(fflush(stdout) == 0, "cannot write digest", NULL);
     return 0;

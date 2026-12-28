@@ -84,8 +84,8 @@ REQUIRED = V013_REQUIRED | {
     "ci/native_qualification.py", ".github/workflows/native.yml", "tests/test_native_qualification.py",
     "Driver/Help.txt", "tests/test_native_driver.py", "ci/native_bundle.py", "native/inventory.c",
     *("Driver/"+name+".lean" for name in (
-        "Arguments", "Diagnostics", "Inspection", "Modules", "Native", "Run",
-        "Runtime", "Sampling", "Source",
+        "Arguments", "Diagnostics", "Hash", "Inspection", "Manifest", "Modules",
+        "Native", "Profile", "Run", "Runtime", "Sampling", "Source",
     )),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
