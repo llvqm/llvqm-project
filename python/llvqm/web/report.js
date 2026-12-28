@@ -320,9 +320,9 @@
     next.setAttribute("aria-label", next.title);
     next.disabled = selector.options.length < 2;
     const skipped = (search.notTried || []).map(row => muted(
-      tr("Not tried (budget): the same plan with one clean spare wire for the phase correction. --budget " +
+      tr("The budget excluded a candidate with one clean spare wire for the phase correction. --budget " +
            row.budget + " includes it.",
-         "未試行（探索数の上限）: 同じ計画で、位相補正に予備の量子ビットを1個使う候補があります。--budget " +
+         "探索数の上限により、位相補正に予備の量子ビットを1個使う候補は未試行です。--budget " +
            row.budget + " にすると試します。")));
     right.append(box("row", caption, box("picker", selector, next)),
       muted(search.eligible + " / " + search.tried + tr(" eligible · seed ", " 件合格 · シード ") + search.seed),

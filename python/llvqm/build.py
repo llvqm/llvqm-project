@@ -414,7 +414,7 @@ def describe(result):
         for issue in item["diagnostics"]:
             lines.append(f"    {issue['message']}  {issue['suggestion']}")
         for skipped in item.get("search", {}).get("notTried", ()):
-            lines.append("    Not tried (budget): the same plan with one clean spare wire for the phase correction. "
+            lines.append("    The budget excluded a candidate with one clean spare wire for the phase correction. "
                          f"--budget {skipped['budget']} includes it.")
     for issue in result["diagnostics"]:
         if "device" in issue:
