@@ -330,7 +330,7 @@ def reconcile(paths, output):
         require(route not in table, f"duplicate route {route}")
         build = doc["build"]
         selected = build.get("linker", "python")
-        require(selected in ("python", "rust") and linker in (None, selected), "mixed or unknown host linkers")
+        require(selected in ("python", "lean", "rust") and linker in (None, selected), "mixed or unknown host linkers")
         linker = selected
         source = source or build["identity"]
         require(source == build["identity"], "mixed source revisions")
@@ -373,7 +373,8 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     b = sub.add_parser("build", help="build all target combinations on this developer machine")
     b.add_argument("--cross-sdk", type=Path, help="other Mac architecture's Lean SDK")
-    b.add_argument("--linker", choices=("python", "rust"), default="python", help="host linker for every route")
+    b.add_argument("--linker", choices=("lean", "rust", "python"), default="lean",
+                   help="host linker for every route (python is a legacy spelling of lean)")
     b.add_argument("--output", type=Path, required=True, help="new directory for transfer packages")
     r = sub.add_parser("run", help="run one trusted transfer package on its native target")
     r.add_argument("source", type=Path)

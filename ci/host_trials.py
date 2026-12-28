@@ -9,7 +9,6 @@ import platform
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from time import perf_counter
 
@@ -28,7 +27,7 @@ ENTRY = 'retry (input Bool "want")'
 
 def command(work, *args, reject=(), diagnostics=False, overrides=None):
     cmd = list(map(str,args))
-    env = dict(os.environ, LLVQM_PYTHON=sys.executable)
+    env = dict(os.environ, LLVQM_PYTHON="/absent")
     if overrides:
         env.update(overrides)
     p = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=1200)
@@ -91,7 +90,7 @@ def relink_inputs(work, inputs):
     return json.loads(cli(work,"qlink","--check-abi",*OBJECTS))["profile"]
 
 
-def check_negative(scratch, inputs, sdks, *, linker="python"):
+def check_negative(scratch, inputs, sdks, *, linker="lean"):
     """Check dependency drift, SDK version and a wrong-CPU library before publishing."""
     results = {}
     work = scratch/"mismatch"
@@ -175,7 +174,7 @@ def stages(work, inputs, flags):
     return exact, sha(json.dumps(logical, sort_keys=True, ensure_ascii=False).encode())
 
 
-def link(work, output, inputs, target, sdk, flags, variant, *, linker="python"):
+def link(work, output, inputs, target, sdk, flags, variant, *, linker="lean"):
     output.mkdir()
     args = OBJECTS if variant=="objects" else ARCHIVE
     saved = {name:(work/name).stat() for name in (OBJECTS if variant=="objects"
@@ -222,7 +221,7 @@ def pack(out, key, app):
         shutil.copyfileobj(source,dest)
 
 
-def portable_link(work, app, target, sdk, *, linker="python"):
+def portable_link(work, app, target, sdk, *, linker="lean"):
     """Use the same archive, selecting only the feedback loop without hosts."""
     options = ["-v", "--linker", linker, "-O1", "-fhost-lto", *ARCHIVE, "--entry", ENTRY, "-o", app]
     if target in MAC:
@@ -280,7 +279,12 @@ def route(package, scratch, common, target, sdk, info):
                                     programs=programs, comparisons=comparisons))
 
 
-def build(output, cross_sdk, *, linker="python"):
+def build(output, cross_sdk, *, linker="lean"):
+    # Store the actual implementation used by the public CLI. Historical
+    # "python" records must remain distinct during offline reconciliation.
+    if linker == "python":
+        linker = "lean"
+    require(linker in ("lean", "rust"), "unknown linker")
     developer = machine()
     sdk = Path(command(ROOT,"lean","--print-prefix")).resolve()
     sdks = {developer:sdk}

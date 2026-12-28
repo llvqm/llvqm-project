@@ -5,8 +5,8 @@ on:
       linker:
         description: Host executable linker
         type: choice
-        default: python
-        options: [python, rust]
+        default: lean
+        options: [lean, rust]
   push:
     branches: [check-166-kl]
 permissions:
@@ -58,7 +58,7 @@ jobs:
       - name: Compare clean intermediates and reuse the same objects
         shell: bash
         env:
-          LINKER: ${{ inputs.linker || 'python' }}
+          LINKER: ${{ inputs.linker || 'lean' }}
         run: |
           if [ -n "${CROSS_SDK:-}" ]; then
             python ci/check_hosts.py build --linker "$LINKER" --cross-sdk "$CROSS_SDK" --output transfers

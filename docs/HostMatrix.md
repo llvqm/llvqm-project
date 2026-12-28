@@ -58,9 +58,10 @@ OS cannot be linked unchanged into a program targeting an older one.
 To exercise the [Rust linker](RustLinker.md#use-the-rust-linker), build
 the helper and add `--linker rust` to `ci/check_hosts.py build`. The
 manual workflow also accepts `linker: rust` and builds the helper on
-each developer host. The default is `python`. Each build record and
-the summary identify the linker. Reconciliation rejects a mixture of
-linkers across the five routes.
+each developer host. The default is `lean`. Current runs record the direct
+compiler plan as `lean` even when the old `--linker python` option is
+given to the harness. Reconciliation preserves historical Python records
+and rejects a mixture of linkers across the five routes.
 
 Each output directory such as `transfers/macos-arm64-to-macos-x86_64`
 contains `build.json` and 14 compressed programs. The manifest records
