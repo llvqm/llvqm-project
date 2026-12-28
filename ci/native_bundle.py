@@ -375,7 +375,8 @@ def extract(archive, record, folder, host):
     """Verify the external record and archive before extracting any bytes."""
     name = archive_name(host)
     require(record["schema"] == RECORD and record["host"] == host == platform_id()
-            and record["name"] == name+".tar.gz" and record["archiveSha256"] == sha(archive),
+            and record["name"] == name+".tar.gz" and record["archiveSha256"] == sha(archive)
+            and record["archiveBytes"] == archive.stat().st_size,
             "archive or target differs from the approved record")
     root = folder/name
     require(folder.resolve() == folder.absolute() and not root.exists() and not root.is_symlink(),
@@ -395,6 +396,7 @@ def extract(archive, record, folder, host):
             with tar.extractfile(entry) as src, dest.open("xb") as output:
                 shutil.copyfileobj(src, output, length=1024*1024)
             dest.chmod(entry.mode)
+    require(record["installedBytes"] == total, "wrong installed size")
     require(record["manifestSha256"] == sha(root/"BUNDLE.json"), "wrong bundle manifest digest")
     data = validate(root)
     require(data["identity"] == record["identity"] and data["buildId"] == record["buildId"]

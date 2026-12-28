@@ -1,6 +1,7 @@
 .github/workflows/check.yml
 .github/workflows/host-matrix.yml
 .github/workflows/macos-rehearsal.yml
+.github/workflows/native.yml
 Checker.lean
 Driver/Arguments.lean
 Driver/Diagnostics.lean
@@ -113,6 +114,7 @@ ci/macos/README.md
 ci/macos/Rehearsal.md
 ci/macos_rehearsal.py
 ci/native_bundle.py
+ci/native_qualification.py
 ci/native_smoke.sh
 ci/package.py
 ci/source-files.txt
@@ -135,6 +137,7 @@ docs/Inspection.md
 docs/LogicalLTO.md
 docs/Metrics.md
 docs/Native.md
+docs/NativeDistribution.md
 docs/Objects.md
 docs/Phase.md
 docs/ProfileCost.md
@@ -438,6 +441,7 @@ tests/test_macos_rehearsal.py
 tests/test_metrics.py
 tests/test_native_bundle.py
 tests/test_native_driver.py
+tests/test_native_qualification.py
 tests/test_objects.py
 tests/test_optimization.py
 tests/test_package.py

@@ -1,0 +1,258 @@
+"""Check the exact same native archive in both layouts on each selected host."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tempfile
+
+import native_bundle as nb
+from native_bundle import require, save, sha
+
+HOST = {"linux-x64": "linux-x86_64", "windows-wsl2": "linux-x86_64",
+        "macos-intel": "macos-x86_64", "macos-arm64": "macos-arm64"}
+SCHEMA = "llvqm.native-test/1"
+SMOKE = Path(__file__).resolve().with_name("native_smoke.sh")
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def binding(record, destination, revision, run, artifact):
+    data = read(record)
+    require(data["identity"]["revision"] == revision and data["host"] in nb.HOSTS, "wrong build")
+    require(run.isdigit() and artifact.isdigit(), "expected numeric workflow and artifact IDs")
+    save(destination, dict(schema="llvqm.artifact/1", revision=revision, run=run, artifact=artifact,
+                           host=data["host"], recordSha256=sha(record), archiveSha256=data["archiveSha256"]))
+
+
+def wsl_identity(listing):
+    text = listing.read_text(encoding="utf-8-sig").replace("\0", "")
+    rows = [line for line in text.splitlines() if re.match(r"^\s*\*?\s*Ubuntu-24\.04\s+", line)]
+    require(len(rows) == 1 and re.search(r"\s2\s*$", rows[0]), "Ubuntu-24.04 must be WSL version 2")
+    info = platform.freedesktop_os_release()
+    require(info["ID"] == "ubuntu" and info["VERSION_ID"] == "24.04" and
+            "wsl2" in platform.release().lower() and platform.machine() == "x86_64",
+            "expected Ubuntu 24.04 x86_64 under WSL2")
+    return dict(distribution="Ubuntu-24.04", version=2, kernel=platform.release(),
+                machine=platform.machine(), observed=rows[0].strip())
+
+
+def smoke(root, work, layout, log):
+    with log.open("xb") as out:
+        # A Windows checkout may have CRLF endings. Read in universal newline mode.
+        p = subprocess.run(["bash", "-s", "--", root, work, layout], cwd=work.parent,
+                           input=SMOKE.read_text().encode(), stdout=out, stderr=subprocess.STDOUT)
+    require(p.returncode == 0 and log.read_text().endswith(f"{layout} offline checks passed\n"),
+            f"offline smoke failed, see {log}")
+    return sha(log)
+
+
+def isolation_checks(root, cwd):
+    """Test rejection on disposable copies. Restore each fixture before the next case."""
+    tool = root/"bin/llvqm"
+    common = root.parents[1]/"lean"
+    module = common/"lib/lean/Init.olean"
+    env = {"PATH": "", "LEAN_PATH": str(common/"lib/lean"), "LEAN_SYSROOT": str(common)}
+
+    def reject(label):
+        p = subprocess.run([tool, "--version", "--json"], cwd=cwd, env=env, capture_output=True, timeout=120)
+        require(p.returncode == 1 and not p.stdout and p.stderr, f"unexpected acceptance of {label}")
+
+    with tempfile.TemporaryDirectory(dir=cwd) as tmp:
+        saved = Path(tmp)/"saved"
+        for file, label in [(module, "missing standard module"), (root/"lib/lean/LLVQM.olean", "missing LLVQM")]:
+            file.rename(saved)
+            try:
+                reject(label)
+            finally:
+                saved.rename(file)
+        # Keep the build's version, file name and size. Change one installed byte.
+        with module.open("r+b") as stream:
+            old = stream.read(1)
+            stream.seek(0)
+            stream.write(bytes([old[0] ^ 1]))
+        try:
+            reject("modified same-version toolchain")
+        finally:
+            with module.open("r+b") as stream:
+                stream.write(old)
+        (root/"lean").mkdir()
+        try:
+            reject("duplicate toolchain")
+        finally:
+            (root/"lean").rmdir()
+        file = root/"BUNDLE.json"
+        old = file.read_bytes()
+        try:
+            changed = read(file)
+            changed["identity"]["platform"] = "wrong-host"
+            save(file, changed)
+            reject("wrong architecture")
+        finally:
+            file.write_bytes(old)
+    return ["missing-standard", "missing-backend", "same-version", "duplicate", "wrong-host"]
+
+
+def check(args):
+    job, payload = args.job, args.artifacts.resolve()
+    host = HOST[job]
+    require(nb.platform_id() == host, "wrong consumer OS or architecture")
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    link = read(args.binding)
+    record = payload/"record.json"
+    require(link["schema"] == "llvqm.artifact/1" and link["run"] == args.build_run and
+            link["host"] == host and link["revision"] == args.revision and link["recordSha256"] == sha(record),
+            "unexpected workflow artifact binding")
+    data = read(record)
+    require(link["archiveSha256"] == data["archiveSha256"] and data["identity"]["revision"] == args.revision,
+            "source or archive digest differs")
+    require(sha(payload/nb.package.NAME) == data["identity"]["sourceSha256"] and
+            sha(payload/"capabilities.json") == data["capabilitiesSha256"], "source or capabilities differ")
+    wsl = None
+    if job == "windows-wsl2":
+        require(args.wsl_list and args.mounted and args.mounted.as_posix().startswith("/mnt/c/") and
+                " " in args.mounted.as_posix(), "missing WSL2 evidence or mounted path with spaces")
+        wsl = wsl_identity(args.wsl_list)
+    elif job == "linux-x64":
+        info = platform.freedesktop_os_release()
+        require(info["ID"] == "ubuntu" and info["VERSION_ID"] == "24.04" and
+                "microsoft" not in platform.release().lower(), "expected native Ubuntu 24.04")
+    logs = {}
+    with tempfile.TemporaryDirectory(prefix="LLVQM offline ") as folder:
+        work = Path(folder).resolve()
+        fresh = nb.extract(payload/(nb.archive_name(host)+".tar.gz"), data, work/"unpack", host)
+        root = work/"relocated standalone"
+        fresh.rename(root)
+        for layout in ("standalone", "embedded"):
+            current = nb.embed(root, work/"combined distribution") if layout == "embedded" else root
+            logs[layout] = smoke(current, work/("files "+layout), layout, out/(layout+".log"))
+            if wsl:
+                args.mounted.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix="mounted LLVQM ", dir=args.mounted) as mounted:
+                    key = layout+"-mounted"
+                    logs[key] = smoke(current, Path(mounted), layout, out/(key+".log"))
+        rejected = isolation_checks(current, work)
+        nb.validate(current, embedded=True)
+        nb.validate(root)
+        shutil.copyfile(root/"BUNDLE.json", out/"BUNDLE.json")
+        shutil.copyfile(record, out/"record.json")
+    report = dict(schema=SCHEMA, job=job, runnerOS=args.runner_os, runnerArch=args.runner_arch,
+                  system=platform.platform(), machine=platform.machine(), wsl=wsl, host=host,
+                  run=args.run, attempt=args.attempt, binding=link, identity=data["identity"],
+                  buildId=data["buildId"], componentSha256=data["componentSha256"],
+                  sharedSha256=data["sharedSha256"], archiveSha256=data["archiveSha256"],
+                  manifestSha256=data["manifestSha256"], archiveBytes=data["archiveBytes"],
+                  installedBytes=data["installedBytes"], apple=data["apple"], logs=logs, rejected=rejected,
+                  status="passed", releaseEligible=False)
+    save(out/"report.json", report)
+    print(json.dumps(report, indent=2))
+
+
+def join(folder, tasks, revision, run, build_run):
+    require(run.isdigit() and build_run.isdigit(), "expected an Actions run")
+    rows = {}
+    for job, host in HOST.items():
+        directory = folder/("report-"+job)
+        result = read(directory/"report.json")
+        link, identity = result["binding"], result["identity"]
+        require(result["schema"] == SCHEMA and result["run"] == run and result["status"] == "passed"
+                and result["job"] == job and result["host"] == host == link["host"] == identity["platform"]
+                and link["schema"] == "llvqm.artifact/1" and link["run"] == build_run and link["artifact"].isdigit()
+                and identity["revision"] == link["revision"] == revision
+                and identity["leanPin"] == nb.PIN and identity["leanCommit"] == nb.LEAN_COMMIT
+                and identity["sdkArchiveVerified"] is True and identity["leanArchiveSha256"] == nb.HOSTS[host][3],
+                f"wrong run, source or SDK for {job}")
+        candidates = [item for item in tasks if item["name"] == job and str(item["run_id"]) == run
+                      and str(item["run_attempt"]) == str(result["attempt"]) and item["conclusion"] == "success"]
+        require(len(candidates) == 1, f"missing passing Actions job {job}")
+        result["jobId"] = candidates[0]["id"]
+        require(sha(directory/"record.json") == link["recordSha256"], f"changed build record on {job}")
+        record = read(directory/"record.json")
+        require(record["schema"] == nb.RECORD and all(record[field] == result[field] for field in (
+                "identity", "host", "buildId", "archiveSha256", "manifestSha256", "componentSha256",
+                "sharedSha256", "archiveBytes", "installedBytes", "apple")), f"wrong build record on {job}")
+        require(sha(directory/"BUNDLE.json") == result["manifestSha256"], f"changed manifest on {job}")
+        manifest = read(directory/"BUNDLE.json")
+        require(manifest["schema"] == nb.SCHEMA and manifest["identity"] == identity
+                and manifest["buildId"] == result["buildId"] == nb.package.sha(nb.canonical(identity))
+                and manifest["common"] == nb.table(manifest["common"]["files"], "lean")
+                and manifest["component"] == nb.table(manifest["component"]["files"], ".")
+                and result["sharedSha256"] == manifest["common"]["sha256"] == identity["sharedSha256"]
+                and result["componentSha256"] == manifest["component"]["sha256"]
+                and result["archiveSha256"] == link["archiveSha256"], f"changed hashes on {job}")
+        expected = {"standalone", "embedded"}
+        expected_runner = {"linux-x64": ("Linux", "X64"), "windows-wsl2": ("Windows", "X64"),
+                           "macos-arm64": ("macOS", "ARM64"), "macos-intel": ("macOS", "X64")}[job]
+        require((result["runnerOS"], result["runnerArch"]) == expected_runner
+                and result["machine"] == nb.HOSTS[host][1], f"unexpected runner for {job}")
+        if job == "windows-wsl2":
+            expected.update({"standalone-mounted", "embedded-mounted"})
+            info = result["wsl"]
+            require(info and info["version"] == 2 and info["distribution"] == "Ubuntu-24.04"
+                    and info["machine"] == "x86_64" and "wsl2" in info["kernel"].lower(), "wrong WSL evidence")
+        else:
+            require(result["wsl"] is None, f"unexpected WSL record on {job}")
+        require(result["logs"].keys() == expected and all(
+                sha(directory/(key+".log")) == result["logs"][key]
+                and (directory/(key+".log")).read_text().endswith(key.split("-")[0]+" offline checks passed\n")
+                for key in expected), f"missing or changed smoke logs on {job}")
+        require(set(result["rejected"]) == {"missing-standard", "missing-backend", "same-version",
+                                            "duplicate", "wrong-host"}, "incomplete negative checks")
+        rows[job] = result
+    linux, windows = rows["linux-x64"], rows["windows-wsl2"]
+    for key in ("binding", "identity", "buildId", "componentSha256", "sharedSha256",
+                "archiveSha256", "manifestSha256", "archiveBytes", "installedBytes"):
+        require(linux[key] == windows[key], f"WSL2 did not consume the identical Linux artifact ({key})")
+    require(len({r["identity"]["sourceSha256"] for r in rows.values()}) == 1, "source archives differ")
+    require(len({r["binding"]["artifact"] for r in rows.values()}) == 3, "expected exactly three native artifacts")
+    return dict(schema="llvqm.native-matrix/1", run=run, buildRun=build_run, revision=revision,
+                rows=rows, linuxSha256=linux["archiveSha256"], offlineChecks="passed",
+                apple="pending", releaseEligible=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    make = actions.add_parser("bind")
+    make.add_argument("--record", type=Path, required=True)
+    make.add_argument("--artifact", required=True)
+    test = actions.add_parser("check")
+    test.add_argument("--job", required=True, choices=HOST)
+    test.add_argument("--artifacts", type=Path, required=True)
+    test.add_argument("--binding", type=Path, required=True)
+    test.add_argument("--attempt", required=True)
+    test.add_argument("--runner-os", required=True)
+    test.add_argument("--runner-arch", required=True)
+    test.add_argument("--wsl-list", type=Path)
+    test.add_argument("--mounted", type=Path)
+    combine = actions.add_parser("join")
+    combine.add_argument("--reports", type=Path, required=True)
+    combine.add_argument("--jobs", type=Path, required=True)
+    for action in (make, test, combine):
+        action.add_argument("--revision", required=True)
+        action.add_argument("--run", required=True)
+        action.add_argument("--output", type=Path, required=True)
+        if action != make:
+            action.add_argument("--build-run", required=True)
+    args = parser.parse_args()
+    try:
+        if args.action == "bind":
+            binding(args.record, args.output, args.revision, args.run, args.artifact)
+        elif args.action == "check":
+            check(args)
+        else:
+            result = join(args.reports, read(args.jobs)["jobs"], args.revision, args.run, args.build_run)
+            save(args.output, result)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

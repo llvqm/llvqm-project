@@ -8,6 +8,8 @@ from the CLI, Python or a self-contained English and Japanese HTML report.
 
 [LLVQM releases](https://github.com/llvqm/llvqm-project/releases) include a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. [Build and verify a new bundle](docs/Verification.md#check-a-linux-x86_64-bundle) from its matching source archive. Keep the hidden `.lake` directory when moving it.
 
+For the upcoming native archives, see [offline installation and qualification](docs/NativeDistribution.md). These test builds remain unsigned.
+
 ## Build a standalone executable
 
 With Lean 4.36.0, Python 3.12, LLVM (`clang`, `llvm-link`, `opt`) and a system

@@ -80,7 +80,8 @@ V013_REQUIRED = TOP | EXECUTABLES | {
     *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
 }
 REQUIRED = V013_REQUIRED | {
-    "ci/native_smoke.sh", "tests/test_native_bundle.py",
+    "ci/native_smoke.sh", "tests/test_native_bundle.py", "docs/NativeDistribution.md",
+    "ci/native_qualification.py", ".github/workflows/native.yml", "tests/test_native_qualification.py",
     "Driver/Help.txt", "tests/test_native_driver.py", "ci/native_bundle.py", "native/inventory.c",
     *("Driver/"+name+".lean" for name in ("Runtime", "Arguments", "Diagnostics", "Source", "Sampling", "Run", "Native")),
     ".github/workflows/macos-rehearsal.yml",
@@ -92,7 +93,7 @@ REQUIRED = V013_REQUIRED | {
 }
 
 
-TOP.add(".github/workflows/macos-rehearsal.yml")
+TOP.update({".github/workflows/macos-rehearsal.yml", ".github/workflows/native.yml"})
 EXECUTABLES.add("ci/native_smoke.sh")
 
 
