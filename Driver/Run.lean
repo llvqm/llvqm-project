@@ -75,7 +75,7 @@ def Channel.step (c : Channel) (n : Nat) : IO Json := do
   c.send (toString n)
   c.receive
 
-def controlRun (a : Arguments) (p : Program) (c : Channel) : IO UInt32 := do
+def controlRun (a : Arguments) (p : Program) (c : Channel) (gateChanges := "") : IO UInt32 := do
   checkOption (!a.has "--samples-file") "live execution accepts --samples or --seed"
   let bits ← inputsFor a
   let seed ← seedFor a
@@ -95,7 +95,7 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) : IO UInt32 := do
       rng := next
     let row := Json.mkObj [("seed", toJson seed), ("shot", toJson i), ("samples", toJson explicit)]
     if i == 0 then
-      if p.hosted then c.send "" -- No gate changes for an unspecialized shot.
+      if p.hosted then c.send gateChanges
       let cfg := Json.mkObj [("inputs", bits), ("bindings", toJson bindings),
         ("maxQubits", toJson limit), ("traceLimit", toJson traceLimit),
         ("classicalOnly", toJson (p.control && p.classical)), ("row", row)]
@@ -122,7 +122,8 @@ def controlRun (a : Arguments) (p : Program) (c : Channel) : IO UInt32 := do
     results := results.record a result
   results.publish a
 
-def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel) : IO UInt32 := do
+def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel)
+    (gateChanges := "") : IO UInt32 := do
   if !p.control then checkOption (!a.has "--inputs") "--inputs requires version 2 control"
   if a.any ["--save-checkpoint", "--restore-checkpoint"] then
     checkOption (p.control && !p.hosted) "checkpoints require portable IR version 2"
@@ -131,7 +132,7 @@ def run (r : Runtime) (a : Arguments) (p : Program) (channel : Option Channel) :
   if a.has "--jit" then fail "execution with --jit requires the LLVM ORC integration"
   if !p.control && !a.any ["--max-steps", "--session"] && (← a.natural "--trace-limit") == 0 then
     return ← legacyRun a p
-  if let some c := channel then return ← controlRun a p c
+  if let some c := channel then return ← controlRun a p c gateChanges
   let mode := if p.control then "2" else "1"
   withChannel {cmd := r.exe.toString, args := #["--shot-session", mode], inheritEnv := false} "" fun c => do
     c.send p.ir.compress

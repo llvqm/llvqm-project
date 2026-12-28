@@ -153,6 +153,23 @@ class NativeDriver(unittest.TestCase):
         self.assertEqual(plain["members"][0]["debugPathBytes"], 0)
         self.assertIn("static insns", self.invoke("qsize", EX/"parity-v2.llcir"))
 
+    def test_optimization_history(self):
+        from llvqm import load, optimization
+        from llvqm.debug_info import read_info
+        src = EX/"levels.llq"
+        self.invoke("opt", src, "-Oz", "-g", "-o", "small.llqir", "--trace", "edits.json")
+        before = load(src)
+        expected, log = optimization.run(before, "z")
+        self.assertEqual(json.loads((self.root/"edits.json").read_bytes()), log.trace)
+        self.assertEqual(read_info(self.root/"small.llqir")["ir"], expected)
+        again = self.invoke("replay", src, "--trace", "edits.json")
+        self.assertEqual(json.loads(again), expected)
+        log.trace[-1]["after"] = "0"*64
+        (self.root/"edits.json").write_text(json.dumps(log.trace))
+        self.assertIn("rewrite result mismatch", self.invoke("replay", src, "--trace", "edits.json",
+                                                             "-o", "small.llqir", status=1))
+        self.assertEqual(read_info(self.root/"small.llqir")["ir"], expected)
+
     def test_response(self):
         (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
         (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')
