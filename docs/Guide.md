@@ -759,10 +759,10 @@ The last level on the command line wins. The table shows results for
 | --- | --- | ---: | ---: | ---: |
 | `-O0` (driver default) | Keep the input operations. | 7 | 9 | 2 |
 | `-O1`, `-O` | Cancel adjacent inverse gates, including pairs exposed by cancellation. | 5 | 7 | 2 |
-| `-O2` | Also fuse adjacent Rz gates on the same wire, drop exact zero rotations and retry exposed pairs. | 4 | 6 | 2 |
+| `-O2` | Also merge Rz gates, fold exact phases and rotations and cancel nested inverse pairs. | 4 | 6 | 2 |
 | `-O3` | Also group independent gates and compare the resulting circuits. | 2 | 4 | 0 |
 | `-Og` | Preserve the order and identity of every checked IR stop. | 7 | 9 | 2 |
-| `-Os` | Try adjacent cancellations and rotation fusion to reduce static size. | 4 | 6 | 2 |
+| `-Os` | Apply the same local folds and cancellations as `-O2` to reduce static size. | 4 | 6 | 2 |
 | `-Oz` | Start at the `-Os` result and try grouping to expose further size reductions. | 2 | 4 | 0 |
 
 ```sh
@@ -862,6 +862,18 @@ An individual pass flag such as `-fx`, `-fno-cancel-x`, `-fmerge-rz` or
 flag for a given rule wins. For instance, `-O0 -fmerge-rz` fuses the
 rotations on lines 13 and 14 while keeping the two X operations.
 `-Og` skips stop-changing overrides and reports the reason.
+
+`-O2`, `-O3`, `-Os` and `-Oz` run `fold-phase`, `fold-rotations` and
+`fold-nested` after the cancellation and Rz passes when the coefficient
+model permits them. Use `-ffold-nested` to request the combined pass at a
+lower level. Disabling a rule also disables implicit folds that include it.
+For example, `-fno-cancel-x` suppresses the implicit nested pass.
+
+With unbound dyadic parameters, `opt` and the level presets defer these
+folds and `merge-rz`. The saved IR retains each operand's stage constraints.
+Supply all bindings before explicitly requesting these rules with
+`--passes`. A device build validates the original operands with its
+bindings before accepting a folded circuit.
 
 `--passes` selects an ordered kernel pipeline and conflicts with both
 level and individual flags. With `run`, choose a level or individual flags.
@@ -1420,7 +1432,8 @@ The other inverse rules use only ring operations. The checks for using a
 gate in the source still apply. For example, a T gate also requires
 the stated cyclotomic root. Requesting an unavailable pass explicitly
 fails even when there is no matching window. Use `p.defaultPasses` in Lean
-or `llvqm.kernel(ir, "passes")` in Python to see the available subset.
+for the rules supported by the model and `p.safePasses` or
+`llvqm.kernel(ir, "passes")` for those available before binding.
 
 `fold-phase` uses `cyclotomic` and `phase`. It sums adjacent `z`, `s`, `sdg`,
 `t`, `tdg` and `p` angles on the same wire. It emits a named gate when

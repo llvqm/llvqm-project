@@ -653,12 +653,13 @@ def digest(ir):
     return hashlib.sha256(json.dumps(ir, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def default_passes(ir, *, omit=()):
+def default_passes(ir, *, omit=(), check_original=False):
     """Use the declared model. An older receipt omits the passes added after it."""
     available = PASSES
     if ir.get("coefficients", {}).get("name") is not None:
         from .control_opt import gate_kernel
-        available = (kernel if ir["format"] == "llvqm.ir/1" else gate_kernel)(ir, "passes")
+        action = "availablePasses" if check_original else "passes"
+        available = (kernel if ir["format"] == "llvqm.ir/1" else gate_kernel)(ir, action)
     return [name for name in available if name not in omit]
 
 

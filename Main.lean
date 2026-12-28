@@ -360,7 +360,8 @@ private def assist (input : String) : LLVQM.Result String := do
     let positions ← p.flow.blocks.mapM fun b =>
       Optimize.erased p.flow.params (b.ops.length+1) b.ops
     return (toJson positions).compress
-  | "passes" => return (toJson p.defaultPasses).compress
+  | "passes" => return (toJson p.safePasses).compress
+  | "availablePasses" => return (toJson p.defaultPasses).compress
   | "projectivePreview" => return (← Target.Projective.preview p r.bindings (r.projectivePrefix.getD 0)).compress
   | "expand" => return (← LLVQM.OpenQASM.kingston p r.bindings false).render
   | "runMany" =>

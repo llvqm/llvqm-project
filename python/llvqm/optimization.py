@@ -10,6 +10,8 @@ from .metrics import static_size
 
 LEVELS = (0, 1, 2, 3, "g", "s", "z")
 GROUP = "group-wires"
+ANGLE_PASSES = (*FOLD_PASSES, "merge-rz")
+BIND_FIRST = "Bind all dyadic angles first to preserve operand constraints."
 
 
 @dataclass(frozen=True)
@@ -34,9 +36,12 @@ class Options:
         return f"-O{level}" if level is not None else "default passes"
 
     def resolve(self, ir, level):
+        symbolic = ir["params"] and (ir["coefficients"]["name"] or "").startswith("llvqm.dyadic/")
         if self.passes is not None:
             if self.overrides or level is not None:
                 raise Error("choose --passes or an optimization level and individual pass flags")
+            if symbolic and any(p in ANGLE_PASSES for p in self.passes):
+                raise Error(BIND_FIRST)
             return list(self.passes), False, {}
         flags = dict(self.overrides)
         for name in flags:
@@ -47,10 +52,14 @@ class Options:
         available = default_passes(ir)
         deferred = {}
         rules = []
-        symbolic = ir["params"] and (ir["coefficients"]["name"] or "").startswith("llvqm.dyadic/")
-        for name in PASSES:
-            default = level is None or (level != 0 and name not in FOLD_PASSES and
-                                        (level != 1 or name in CANCELLATIONS))
+        # Preserve the existing order and locations of level-based edits,
+        # then fold remaining phases, rotations and nested inverse pairs.
+        order = PASSES if level is None else (*CANCELLATIONS, "merge-rz", *FOLD_PASSES)
+        disabled = {name for name, enabled in flags.items() if not enabled}
+        overlap = {"fold-phase": {"z", "cz", "s", "t"}, "fold-rotations": {"merge-rz"},
+                   "fold-nested": {*CANCELLATIONS, "merge-rz", "fold-phase", "fold-rotations"}}
+        for name in order:
+            default = level != 0 and (level != 1 or name in CANCELLATIONS)
             if not flags.get(name, default):
                 if default:
                     deferred[name] = "Disabled by the individual pass flag."
@@ -58,12 +67,15 @@ class Options:
             if level == "g":
                 rules.append(name)
                 continue
+            if symbolic and name in ANGLE_PASSES:
+                deferred[name] = BIND_FIRST
+                continue
+            if name not in flags and disabled.intersection(overlap.get(name, ())):
+                deferred[name] = "An overlapping rule was explicitly disabled."
+                continue
             if name not in available:
                 if flags.get(name):
                     raise Error(f"unsupported optimization pass '{name}' for this coefficient model")
-                continue
-            if level is not None and symbolic and name in (*FOLD_PASSES, "merge-rz"):
-                deferred[name] = "Bind all dyadic angles first to preserve operand constraints."
                 continue
             rules.append(name)
         group = flags.get(GROUP, level in (3, "z"))
@@ -152,8 +164,13 @@ def _pairs(ir):
             if left is not None:
                 prev = ops[left]
                 rule = inverse_rule(prev["name"], prev["wires"], op["name"], op["wires"])
-                if prev["name"] == op["name"] == "rz" and prev["wires"] == op["wires"]:
-                    rule = "merge-rz"
+                if not rule and prev["wires"] == op["wires"]:
+                    if prev["name"] == op["name"] == "rz":
+                        rule = "merge-rz"
+                    elif prev["name"] == op["name"] and op["name"] in ("rx", "ry", "crx", "cry", "crz"):
+                        rule = "fold-rotations"
+                    elif prev["name"] == op["name"] and op["name"] in ("p", "cp", "gphase", "s", "t"):
+                        rule = "fold-phase"
                 if rule:
                     yield rule, label, left, right, [_kind(x) for x in ops[left+1:right]]
             left = right

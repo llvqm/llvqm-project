@@ -199,7 +199,7 @@ def _layouts(ir, data, budget, seed, *, lookahead=True, omit=(), rules=None, phy
     layout = _layout(ir, data, graph=graph)
     # A driver input has already gone through the requested -O level.
     # No search candidate may silently enable another logical pass.
-    passes = [] if physical_only else default_passes(ir, omit=omit)
+    passes = [] if physical_only else default_passes(ir, omit=omit, check_original=True)
     rz = ["merge-rz"] if "merge-rz" in passes else []
     orders = [passes, rz + passes, passes + [p for p in passes if p != "merge-rz"], []]
     seen = set()

@@ -329,7 +329,15 @@ def Checked.defaultPasses (p : Checked) : List String :=
   | .ok m => Optimize.registered.filter (Optimize.available m)
   | .error _ => []
 
-def Checked.optimize (p : Checked) (passes := p.defaultPasses) : Result Checked :=
+/-- A saved symbolic dyadic flow must retain every constraint on a future
+    binding. Device proposals can separately validate the original operands
+    before asking for an explicit pipeline. -/
+def Checked.safePasses (p : Checked) : List String :=
+  if !p.flow.params.isEmpty && p.flow.coefficients.name.any (·.startsWith "llvqm.dyadic/") then
+    p.defaultPasses.filter fun n => !Optimize.Fold.registered n && n != "merge-rz"
+  else p.defaultPasses
+
+def Checked.optimize (p : Checked) (passes := p.safePasses) : Result Checked :=
   match passes.find? (!p.defaultPasses.contains ·) with
   | some x => .error (if Optimize.registered.contains x then
       s!"pass {x}: missing coefficient law {Optimize.missing p x}"

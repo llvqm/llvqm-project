@@ -122,7 +122,7 @@ def _optimize(ir, timings, *, omit=(), lines=None):
         from .control_opt import metrics as measure
     optimized, records, rewrites = ir, [], []
     origins = _origins(ir, lines or {})
-    passes = default_passes(ir, omit=omit)
+    passes = default_passes(ir, omit=omit, check_original=True)
     for current, record in trace_steps(ir, passes, timings=timings):
         origins, edits = _advance(optimized, current, record, origins)
         records.append(record)
