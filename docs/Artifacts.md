@@ -21,11 +21,11 @@ device revision or a changed file with identical decoded instructions.
 
 ## Build manifest versions
 
-Current builds write `llvqm.build/3`. The verifier also accepts
-`llvqm.build/2` of v0.1.2, and `llvqm.build/1` with the full phase evidence
-introduced in v0.1.1. The schema selects the rules that the release used:
-the default passes, the structure of Kingston conditionals, and the pulses
-for a zero phase debt, which v0.1.1 wrote out. An older rule only changes
+Current builds write `llvqm.build/4`. The verifier also accepts
+`llvqm.build/3` of v0.1.3, `llvqm.build/2` of v0.1.2 and `llvqm.build/1`
+with the full phase evidence introduced in v0.1.1. The schema selects
+the original rules for optimization passes, Kingston conditionals, pulse
+joins, phase-wire previews and corrections for zero phase debt. An older rule only changes
 which proposal is rebuilt. Every proposal passes the same kernel checks.
 Use the v0.1.0 `verify-build` command for a v0.1.0 manifest and its
 original artifacts. That version recorded no phase contract. The report

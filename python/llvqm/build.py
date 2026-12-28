@@ -13,10 +13,10 @@ from .search import (CODECS, DEFAULT_BUDGET, TRANSFORMATION, check_capacity, dia
                      options, proposals, rank, ranking_order, search, transformation_fields)
 
 
-BUILD_SCHEMA = "llvqm.build/3"
+BUILD_SCHEMA = "llvqm.build/4"
 LEGACY_SCHEMA = "llvqm.build/1"
 # The kernel rebuilds a manifest with the rules of the release that wrote it.
-RULES = {LEGACY_SCHEMA: 1, "llvqm.build/2": 2, BUILD_SCHEMA: 3}
+RULES = {LEGACY_SCHEMA: 1, "llvqm.build/2": 2, "llvqm.build/3": 3, BUILD_SCHEMA: 4}
 
 
 def devices(targets):
@@ -475,7 +475,7 @@ def _recheck_device(ir, bindings, item, folder, global_phase, *, omit, rules, co
     if winner is None:
         raise Error("unverified or inconsistent winner")
     if rules >= 3:
-        compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase),
+        compare(not_tried(ir, data, plans, report["budget"], bindings=bindings, global_phase=global_phase, rules=rules),
                 report["notTried"], "$.notTried")
     programs = {}
     for row in ordered:
@@ -536,7 +536,7 @@ def recheck_build(result, directory=None):
         omit = _omitted(rules, result["optimization"]["passes"])
         control = None
         if ir["format"] == "llvqm.ir/2":
-            if result["schema"] != BUILD_SCHEMA:
+            if rules < 3:
                 raise Error("unsupported version 2 build manifest")
             lines = {(p["block"], p["instruction"]): p for p in result["input"]["locations"]}
             optimization, _, control = _control(result["input"], result["bindings"], result["inputs"],

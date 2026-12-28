@@ -159,7 +159,8 @@ A small budget can end the search before the variant with a clean spare
 wire for the phase correction. If a bounded preview shows that this variant
 is eligible, the search record lists it under `notTried` with the reason
 `budget` and the budget that includes it. The CLI and the report show the
-same note. The preview does not route or check the variant and says nothing
+same note. This includes the case where only a join of adjacent pulses
+leaves a phase to correct. The preview does not route or check the variant and says nothing
 about its cost. The note does not affect the verdict.
 
 Metrics refer to the checked physical graph. They count CZ on Kingston,

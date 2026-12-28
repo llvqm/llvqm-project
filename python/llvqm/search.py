@@ -286,7 +286,7 @@ def proposals(ir, data, budget, seed, *, bindings=(), global_phase="exact", lega
                 return
 
 
-def not_tried(ir, data, plans, budget, *, bindings=(), global_phase="exact"):
+def not_tried(ir, data, plans, budget, *, bindings=(), global_phase="exact", rules=None):
     """Name an eligible clean-spare variant that the budget excluded.
 
     This is only the bounded preview of the allocation. The variant was not
@@ -297,7 +297,10 @@ def not_tried(ir, data, plans, budget, *, bindings=(), global_phase="exact"):
         return []
     # An earlier proposal with the same passes already had an ineligible preview.
     order = plans[-1]["passes"]
-    if any(p["passes"] == order for p in plans[:-1]) or _optional_wire(ir, data, order, bindings) != "optional":
+    if any(p["passes"] == order for p in plans[:-1]):
+        return []
+    kind = _optional_wire(ir, data, order, bindings, rules)
+    if kind is None or (kind == "merged" and rules is not None and rules < 4):
         return []
     return [dict(variant="phaseSpare", reason="budget", budget=budget+1)]
 
