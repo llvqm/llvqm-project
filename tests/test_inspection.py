@@ -181,6 +181,59 @@ def pairGate : Circuit Bool := do
         self.assertEqual(self.span(header["locations"][0]), ("Bad.llc", 1, 1, 1, 8))
         self.assertEqual(self.files(), before)
 
+    def test_control_namespace_resolution(self):
+        root = "control def flag : Bool := do\n  return false\n"
+        library = "namespace A\ncontrol def flag : Bool := do\n  return true\n"
+        use = "control def top : Bool := do\n  let x ← flag\n  return x\n"
+        src = self.write("Scope.llc", "llc 2\n" + root + library + "namespace B\n" + use +
+                         "end B\nend A\n#run A.B.top\n")
+        self.cli("-fsyntax-only", src)
+        self.cli("-c", src)
+        for name in (src, "Scope.oq"):
+            self.assertEqual(self.cli("run", name).stdout, "1\n")
+        self.write(src, "llc 2\n" + library + "end A\nopen A\n" + use + "#run top\n")
+        self.assertEqual(self.cli("run", src).stdout, "1\n")
+        self.write(src, "llc 2\n" + root + library + "end A\nopen A\n" + use + "#run top\n")
+        for action in ("run", "-fsyntax-only", "-c"):
+            self.cli(action, src, error="ambiguous control declaration 'flag'")
+
+    def test_dotted_local_never_uses_a_global(self):
+        header = ("llc 2\ndef n : Nat := 5\ndef same (k : Nat) := k\n"
+                  "control def six (n : Nat) : Bool := do\n")
+        end = '#run six (input Nat "n")\n'
+        for body in ("  return n.succ == 6\n", "  let x ← host same n.succ\n  return x == 6\n"):
+            src = self.write("Dot.llc", header + body + end)
+            self.cli("run", src, "--inputs", '{"n":"7"}', error="unknown field 'succ'")
+            self.cli("-fsyntax-only", src, error="unknown field 'succ'")
+        self.write(src, header + "  return n + 1 == 6\n" + end)
+        self.assertEqual(self.cli("run", src, "--inputs", '{"n":"7"}').stdout, "0\n")
+
+    def test_control_type_error_ranges(self):
+        header = "llc 2\n\ndef earlier (x : Nat) := x\n\n"
+        src = self.write("TypeError.llc", header +
+                         "control def bad (x : Float) : Bool := do\n  return false\n#run bad 1\n")
+        issue = self.sarif("-fsyntax-only", src)[0]
+        self.assertEqual(self.span(issue["locations"][0])[1:], (5, 22, 5, 27))
+        self.write(src, header + 'def table := [1, 2]\ncontrol def bad : Bool := do\n'
+                   '  let y := table\n  return false\n#run bad\n')
+        issue = self.sarif("-fsyntax-only", src)[0]
+        self.assertEqual(self.span(issue["locations"][0])[1:], (7, 12, 7, 17))
+
+    def test_long_control_blocks(self):
+        gates = "  gate .x q\n" * 301
+        src = self.write("Many.llq", "llq 2\ncontrol def many : Bool := do\n  let q ← qubit\n" +
+                         gates + "  let m ← measure q\n  return m\n#run many\n")
+        self.cli("-fsyntax-only", src)
+        self.cli("-c", src)
+        self.assertEqual(self.cli("run", "Many.oq", "--samples", ".25").stdout, "1\n")
+        for n, body in [(300, "  x := x + 1\n" * 300),
+                        (150, "".join(f"  if x == {i} then x := x + 1\n" for i in range(150)))]:
+            src = self.write("Long.llc", "llc 2\ncontrol def long (start : Nat) : Bool := do\n"
+                             "  let mut x := start\n" + body +
+                             f'  return x == {n}\n#run long (input Nat "v")\n')
+            self.cli("compile", src, "-o", "long.llcir")
+            self.assertEqual(self.cli("run", "long.llcir", "--inputs", '{"v":"0"}').stdout, "1\n")
+
     def test_control_layouts_and_repeated_definition(self):
         src = self.write("Shapes.llc", """llc 2
 abbrev Size := Nat

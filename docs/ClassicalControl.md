@@ -471,7 +471,15 @@ branch always has two checked edges, even for a literal condition.
 | LLQ 2 static expansion | [Helper parameters of type `Qubit` and `qfor static`](#reuse-wires-and-expand-a-finite-loop) |
 | LLQ 2 runtime loops | [`qwhile condition using [a, b] do` and `qrepeat using [a]`](#restrict-the-wires-of-a-runtime-loop) |
 
-Define helpers before calling them. Calls inline with a size budget.
+Define helpers before calling them. The frontend looks for a helper in
+the current namespace, then its enclosing namespaces. If the root and
+an opened namespace both provide the same name, qualify the call, for
+example `Lib.flag`. A dotted expression starting with a runtime local
+always refers to that local. Only supported field projections are allowed.
+
+The elaboration budget for a `control def` grows with its source size.
+For very large bodies, split the work into smaller helpers. Calls inline
+with a shared expansion budget.
 Use loop edges for recurrence. Recursive control functions are rejected.
 Place effects in statements and use branches to skip them. Primitive
 operands, including those of `select`, are evaluated eagerly. Wires have

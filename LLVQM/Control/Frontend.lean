@@ -28,29 +28,39 @@ open Lean.Parser Lean.Parser.Term in
     "[" >> sepBy Parser.ident ", " >> "]" >> optional " do " >> doSeq
 
 private structure Scope where
-  functions : List Name
+  current : Name := .anonymous
   locals : NameSet := {}
-  inspecting : Bool := false
   /-- Only for the current definition of an object build, including nested branches. -/
   hosts : Option (IO.Ref (Array Json)) := none
 
 private def Scope.dynamic (s : Scope) (e : Syntax) : Bool :=
-  (e.find? fun x => x.isIdent && s.locals.contains x.getId).isSome
+  (e.find? fun x => x.isIdent && s.locals.contains x.getId.getRoot).isSome
 
 private def Scope.helper (s : Scope) (n : Name) : CommandElabM (Option String) := do
-  if s.locals.contains n then return none
-  let full := (← getCurrNamespace) ++ n
-  if s.functions.contains full then return some full.toString
-  if s.functions.contains n then return some n.toString
-  if s.inspecting && !n.isAnonymous then
-    let env ← getEnv
-    let matches' := (← resolveGlobalName (Inspect.descriptor n) false).filter fun (id, fields) =>
-      fields.isEmpty && ((env.find? id).any fun info => info.type.isConstOf ``Fn)
-    match matches' with
-    | [(id, _)] => return some id.getPrefix.toString
-    | [] => pure ()
-    | _ => throwError "ambiguous control declaration '{n}', use its qualified name"
-  return none
+  if n.isAnonymous || s.locals.contains n.getRoot then return none
+  -- The definition under construction has no descriptor yet. Keep the
+  -- lowerer's explicit recursion diagnostic for a call to itself.
+  if (← getCurrNamespace) ++ n == s.current || n == s.current then
+    return some s.current.toString
+  let env ← getEnv
+  let typed := fun id => (env.find? id).any fun info => info.type.isConstOf ``Fn
+  let descriptor := Inspect.descriptor n
+  let mut matches' := (← resolveGlobalName descriptor false).filterMap fun (id, fields) =>
+    if fields.isEmpty && typed id then some id else none
+  -- Appending the descriptor suffix makes even a bare identifier
+  -- qualified. For a root match Lean would then skip the open namespaces
+  -- that it considers alongside an unqualified root declaration.
+  if n.isAtomic && matches'.contains descriptor then
+    for decl in ← getOpenDecls do
+      let candidate ← match decl with
+        | .simple ns hidden => if hidden.contains n then continue else pure (ns ++ descriptor)
+        | .explicit alias target => if alias == n then pure (Inspect.descriptor target) else continue
+      if typed candidate && !matches'.contains candidate then
+        matches' := candidate :: matches'
+  match matches' with
+  | [id] => return some id.getPrefix.toString
+  | [] => return none
+  | _ => throwError "ambiguous control declaration '{n}', use its qualified name"
 
 private partial def unparen (e : Syntax) : Syntax :=
   if e.isOfKind ``Parser.Term.paren then unparen e[1] else e
@@ -75,7 +85,7 @@ private def shapeTerm : Shape → CommandElabM Term
   | .array n a => do `(LLVQM.Control.Source.Shape.array $(quote n) $(← shapeTerm a))
   | .vector n => `(LLVQM.Control.Source.Shape.vector $(quote n))
 
-private def dataShape (ty : Syntax) (value : Syntax := .missing) : CommandElabM Shape := do
+private def dataShape (ty : Syntax) (value : Syntax := .missing) : CommandElabM Shape := withRef ty do
   let (fn,args) := application ty
   let array := fn == `Array && args.size == 1
   if array && (unparen value)[0].getAtomVal != "#[" then
@@ -87,7 +97,7 @@ private def dataShape (ty : Syntax) (value : Syntax := .missing) : CommandElabM 
   if shape.width > 100000 then throwErrorAt ty "data layout exceeds 100000 lanes"
   return shape
 
-private def layout (ty : Syntax) (value : Syntax := .missing) : CommandElabM Term := do
+private def layout (ty : Syntax) (value : Syntax := .missing) : CommandElabM Term := withRef ty do
   let shape ← dataShape ty value
   match shape with
   | .scalar _ => `(LLVQM.Control.Source.Layout.shape $(⟨ty⟩):term)
@@ -173,7 +183,7 @@ private def dataExpr (expression : ReadExpr) (s : Scope) (e : Syntax) : CommandE
     return some (← `(.inject $(quote (tag == `inr)) $(← expression s e[1][0])))
   return none
 
-private partial def expression (s : Scope) (raw : Syntax) : CommandElabM Term := do
+private partial def expression (s : Scope) (raw : Syntax) : CommandElabM Term := withRef raw do
   let e := unparen raw
   let t : Term := ⟨e⟩
   if let some x ← dataExpr expression s e then return x
@@ -263,7 +273,7 @@ private def checkHost (s : Scope) (f : Syntax) : CommandElabM Ident := do
 private def action (s : Scope) (name : String) (mutFlag : Bool) (ty : Term)
     (e : Syntax) : CommandElabM Term := do
   let (fn, args) := application e
-  if let some target ← s.helper fn then
+  if let some target ← withRef e (s.helper fn) then
     let xs ← args.mapM (expression s)
     return ← `(.call (some $(quote name)) $(quote mutFlag) $ty $(quote target) [$xs,*])
   if fn == `qubit && args.isEmpty && !mutFlag then
@@ -394,7 +404,7 @@ private partial def statements (initial : Scope) (seq : Syntax) : CommandElabM (
       else
         let e := st[1][0]
         let (fn, args) := application e
-        if let some target ← s.helper fn then
+        if let some target ← withRef e (s.helper fn) then
           let xs ← args.mapM (expression s)
           result ← `(.call none false none $(quote target) [$xs,*])
         else result ← `(.ret $(← expression s e))
@@ -413,7 +423,7 @@ private def isWireType (ty : Term) : CommandElabM Bool := do
     let type ← Term.elabType ty
     return (← Lean.Meta.whnf type).isConstOf ``LLVQM.Qubit
 
-private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspecting : Bool)
+private def definition (name : Name) (cmd : Syntax)
     (hosts : Option (IO.Ref (Array Json))) :
     CommandElabM Term := do
   let mut params := #[]
@@ -424,7 +434,8 @@ private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspect
     let shape ← if isWire then pure Shape.unit else dataShape ty
     for id in group[1].getArgs do
       let n ← named id
-      let param ← if isWire then `(LLVQM.Control.Source.Formal.wire $(quote n))
+      let param ← withRef ty do
+        if isWire then `(LLVQM.Control.Source.Formal.wire $(quote n))
         else if !(shape matches .scalar _) then
           `(LLVQM.Control.Source.Formal.data $(quote n) $(← shapeTerm shape))
         else `(LLVQM.Control.Source.Formal.scalar
@@ -434,10 +445,10 @@ private def definition (names : List Name) (name : Name) (cmd : Syntax) (inspect
   let ret ← layout cmd[5]
   let doTerm := cmd[7]
   unless doTerm.isOfKind ``Parser.Term.«do» do throwErrorAt doTerm "expected a control do block"
-  let body ← statements ⟨names, locals, inspecting, hosts⟩ doTerm[1]
+  let body ← statements ⟨name, locals, hosts⟩ doTerm[1]
   `(LLVQM.Control.Source.Fn.mk $(quote name.toString) [$params,*] $ret [$body,*])
 
-private def argument (arg : Syntax) : CommandElabM Term := do
+private def argument (arg : Syntax) : CommandElabM Term := withRef arg do
   if let some ds := digits? (unparen arg) then return ← `(.number $(quote ds))
   let (fn, args) := application arg
   if fn == `input then
@@ -460,7 +471,7 @@ private def capture (ref : Syntax) (value : Term) (persist := false) : CommandEl
 private def select (ref value : Syntax) (scope : Scope) (persist : Bool) :
     CommandElabM (Name × Ident) := do
   let (fn, args) := application value
-  let some target ← scope.helper fn
+  let some target ← withRef value (scope.helper fn)
     | throwErrorAt value "expected #run of a control def"
   let .ok name := fromJson? (α := Name) (.str target)
     | throwErrorAt value "invalid control name '{target}'"
@@ -478,19 +489,31 @@ private def linkedCall (name : Name) (id : Ident) (classical : Bool) (site : Str
 
 elab "#llvqm_control_entry " mode:str value:term : command => do
   let classical := mode.getString == "llc"
-  let (name, id) ← select value value {functions := [], inspecting := true} false
+  let (name, id) ← select value value {} false
   if (← get).messages.hasErrors then return
   Inspect.validate value classical name (some id.getId)
   let call ← linkedCall name id classical ""
   let main := mkIdent `main
   elabCommand (← `(def $main : IO Unit := $call))
 
+/-- The generated descriptor elaborates as a single definition, independent
+    of the number of statements. Scale its local budget with the source. -/
+private def withControlBudget (cmd : Syntax) (act : CommandElabM α) : CommandElabM α := do
+  let bytes := (cmd.getTailPos?.getD 0).byteIdx - (cmd.getPos?.getD 0).byteIdx
+  let limit := maxHeartbeats.get (← getOptions)
+  let budget := if limit == 0 then 0 else limit + min 12000000 (160 * bytes)
+  let depth := (← get).maxRecDepth
+  try
+    modify fun s => { s with maxRecDepth := max depth 4096 }
+    withScope (fun s => { s with opts := maxHeartbeats.set s.opts budget }) act
+  finally
+    modify fun s => { s with maxRecDepth := depth }
+
 private def processFile (input : Parser.InputContext) (classical asModule : Bool)
     (checkOnly := false) : CommandElabM Unit := do
   let (_, initial, errors) ← Parser.parseHeader input
   if errors.hasErrors then throwError "invalid imports"
   let mut state := initial
-  let mut names := []
   let mut defs := #[]
   let mut entry : Option (Ident × String) := none
   let persist := checkOnly && (← LLVQM.Object.emitting)
@@ -498,24 +521,24 @@ private def processFile (input : Parser.InputContext) (classical asModule : Bool
     state := next
     if cmd.isOfKind ``controlDef then
       let name := (← getCurrNamespace) ++ cmd[2].getId
-      if names.contains name || (checkOnly && (← getEnv).contains (Inspect.descriptor name)) then
+      if (← getEnv).contains (Inspect.descriptor name) then
         throwErrorAt cmd[2] "duplicate control definition '{name}'"
-      names := name :: names
-      let hosts ← if persist then pure (some (← IO.mkRef #[])) else pure none
-      let value ← definition names name cmd checkOnly hosts
-      if checkOnly then
-        -- The descriptor is also the typed definition in a compiled module.
+      withRef cmd <| withControlBudget cmd do
+        let hosts ← if persist then pure (some (← IO.mkRef #[])) else pure none
+        let value ← definition name cmd hosts
+        -- Every path registers the same typed descriptor. Lean resolves
+        -- namespace prefixes, opened namespaces and ambiguities for us.
         let id := mkIdentFrom cmd[2] (Inspect.descriptor cmd[2].getId)
-        withRef cmd do LLC.checkedCommand (← `(def $id := $value)) true
-        unless (← get).messages.hasErrors do
+        LLC.checkedCommand (← `(def $id := $value)) true
+        if checkOnly && !(← get).messages.hasErrors then
           Inspect.validate cmd classical name
           unless (← get).messages.hasErrors do
             if let some records := hosts then Inspect.record cmd name (← records.get)
-      else
-        defs := defs.push (← capture cmd value)
+      unless checkOnly do
+        defs := defs.push (mkIdentFrom cmd[2] (`_root_ ++ Inspect.descriptor name))
     else if let `(#run $value:term) := cmd then
       if entry.isSome && !persist then throwErrorAt cmd "multiple entry points"
-      let (name, id) ← select cmd value {functions := names, inspecting := checkOnly} persist
+      let (name, id) ← select cmd value {} persist
       let site ← location cmd
       entry := some (id, site)
       if checkOnly && !(← get).messages.hasErrors then

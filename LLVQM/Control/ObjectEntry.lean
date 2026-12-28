@@ -26,16 +26,7 @@ private def natural (e : Lean.Expr) : Option Nat := do
   n.rawNatLit?
 
 private def many (xs : Lean.Expr) (read : Lean.Expr → Option α) : Option (List α) := do
-  let mut tail := xs
-  let mut items := []
-  repeat
-    match_expr (meta := false) tail with
-    | List.nil _ => return items.reverse
-    | List.cons _ x xs =>
-      items := (← read x) :: items
-      tail := xs
-    | _ => failure
-  failure
+  (← Inspect.listTerms xs).mapM read
 
 private def optional (e : Lean.Expr) (read : Lean.Expr → Option α) : Option (Option α) := do
   match_expr (meta := false) e with

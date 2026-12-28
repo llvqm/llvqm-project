@@ -31,6 +31,8 @@ def explain(message):
         return message, "select one with --entry"
     if "argument type or count mismatch" in message:
         return message, "Match the number and types of the arguments to the function declaration."
+    if "maximum number of heartbeats" in message or "maximum recursion depth" in message:
+        return message.split("\n\n")[0], "Split large definitions into smaller helpers."
     if "LLVQM.Control.Source.Scalar" in message:
         return message.split("\n\nHint:")[0], "Use Bool or Nat for a control parameter or argument."
     if "LLVQM.Control.Source.Callable" in message:
