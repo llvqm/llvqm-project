@@ -49,6 +49,7 @@ Driver/Profile.lean
 Driver/QIR.lean
 Driver/QIRRead.lean
 Driver/QJIT.lean
+Driver/Reduction.lean
 Driver/Rewrites.lean
 Driver/Run.lean
 Driver/Runtime.lean
