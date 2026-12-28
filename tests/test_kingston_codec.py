@@ -353,7 +353,7 @@ class LeanFile(unittest.TestCase):
 
         def compare(seed):
             p, rng = programs[seed], random.Random(seed)
-            text = texts[3][seed]
+            text = texts[4][seed]
             i = rng.randrange(len(text))
             self.assertTrue(refused(p, text[:i] + text[i+1:]), seed)
             for rules in texts:
@@ -364,7 +364,7 @@ class LeanFile(unittest.TestCase):
             return kingston._layout(p["flow"])[0], "\n  if" in text
 
         with ThreadPoolExecutor(4) as pool:
-            for rules in (1, 2, 3):
+            for rules in (1, 2, 3, 4):
                 with patch.object(kingston, "check_control", lambda ir, profile, rules=rules: schedule(ir, rules)):
                     texts[rules] = [data.decode() for data in pool.map(write, programs)]
             kinds = set(pool.map(compare, range(80)))
@@ -372,6 +372,7 @@ class LeanFile(unittest.TestCase):
         # The versions of the rules differ on some of these flows.
         self.assertNotEqual(texts[1], texts[3])
         self.assertNotEqual(texts[2], texts[3])
+        self.assertEqual(texts[3], texts[4])  # The scheduling rules are unchanged.
 
     def test_untouched_releases(self):
         """Lean checks an older file with the branch structure of its release, and with no other."""
@@ -386,10 +387,10 @@ class LeanFile(unittest.TestCase):
                 text = data.decode()
                 self.assertEqual(text, (fixture/"kingston.qasm").read_text())
                 self.assertFalse(refused(program, text, rules=rules))
-                for other in (None, 3):
+                for other in (None, 3, 4):
                     with self.assertRaisesRegex(Error, "text of the exact target"):
                         lean(program, text, rules=other)
-                for unknown in (0, 4):
+                for unknown in (0, 5):
                     with self.assertRaisesRegex(Error, "unknown version of the build rules"):
                         lean(program, text, rules=unknown)
 
