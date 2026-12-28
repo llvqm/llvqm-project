@@ -6,6 +6,7 @@ Checker.lean
 Driver/ABI.lean
 Driver/Archive.lean
 Driver/Arguments.lean
+Driver/Artifact.lean
 Driver/Base64.lean
 Driver/Binutils.lean
 Driver/Breakpoint.lean
@@ -22,9 +23,11 @@ Driver/ControlSDK.lean
 Driver/ControlUnits.lean
 Driver/DebugReplay.lean
 Driver/Dependencies.lean
+Driver/DeviceProfile.lean
 Driver/Diagnostics.lean
 Driver/Executable.lean
 Driver/FloatText.lean
+Driver/Frequency.lean
 Driver/Hash.lean
 Driver/Help.txt
 Driver/HostLTO.lean
@@ -44,6 +47,7 @@ Driver/ORC.lean
 Driver/Object.lean
 Driver/OptLog.lean
 Driver/Optimize.lean
+Driver/PlacementCost.lean
 Driver/Policy.lean
 Driver/Profile.lean
 Driver/QIR.lean
