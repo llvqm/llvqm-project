@@ -69,7 +69,10 @@ With the example's index and rule, `false` returns `Flag.on` (bit 1) and
 
 The `.llc` frontend checks the whole file, including unused declarations,
 unselected branches, referenced instances and declarations after `#run`.
-It follows dependencies into imported helpers. An unrelated quantum
+It follows dependencies into imported helpers. User definitions named
+`ctorIdx` undergo the same checks as other definitions. LLC 2 and LLQ 2
+host calls also follow possible local compiler replacements in imported
+code using the [qJIT rule](QJIT.md). An unrelated quantum
 definition in an imported module is fine. Quantum allocation, gates
 (including zero-wire `gphase`), measurement, reset, barriers and direct
 quantum circuit constructors are forbidden. The selected entry is held

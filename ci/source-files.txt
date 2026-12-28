@@ -50,6 +50,7 @@ LLVQM/Request.lean
 LLVQM/Routing.lean
 LLVQM/RuntimeFamily.lean
 LLVQM/Simulator.lean
+LLVQM/SourceCheck.lean
 LLVQM/Target.lean
 LLVQM/Target/Check.lean
 LLVQM/Target/Exact.lean

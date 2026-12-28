@@ -555,6 +555,21 @@ control def choose (x : Bool) : Bool := do
             with self.assertRaisesRegex(llvqm.Error, "LLC 2"):
                 compile_body("import Library\n" + SIMPLE + "def unusedAlias := hidden\n", paths=[d])
 
+    def test_local_host_rule_in_an_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "Library.lean").write_text("""import LLVQM
+def firstId (x : Bool) := x
+def secondId (x : Bool) := x
+@[local csimp] theorem same : @firstId = @secondId := by sorry
+def pick (x : Bool) := firstId x
+""")
+            subprocess.run(["lean", "-o", "Library.olean", "Library.lean"], cwd=d,
+                           env=lean_env(), check=True, capture_output=True)
+            for kind in ("llc", "llq"):
+                src = kind + " 2\nimport Library\n" + SIMPLE.replace("return x", "let y ← host pick x\n  return y")
+                with self.subTest(kind=kind), self.assertRaisesRegex(llvqm.Error, "cannot inspect sorry"):
+                    llvqm.compile_source(src, paths=[d])
+
     def test_typed_host_and_classical_dependencies(self):
         for definition in (
             "def rule (x : Bool) : IO Bool := pure x",

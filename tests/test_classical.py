@@ -48,6 +48,9 @@ class Classical(unittest.TestCase):
     def test_1a_whole_file(self):
         self.rejected(QUANTUM + RUN, r"bad.llc:2:.*LLC 1")
         self.rejected(RUN + QUANTUM, r"bad.llc:3:.*LLC 1")
+        self.rejected("inductive P : Prop where | witness\n" +
+                      QUANTUM.replace("unused", "P.ctorIdx") + RUN, "quantum or unsupported")
+        llvqm.compile_source("llc 1\ninductive Choice (α : Type) where | a | b (value : α)\n" + RUN)
 
     def test_1b_quantum_constructors_and_branches(self):
         for body in ("def aliasQ := qubit", "def hidden := LLVQM.Circuit.alloc (α := Bool)",

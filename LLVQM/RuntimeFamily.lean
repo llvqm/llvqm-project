@@ -1,6 +1,6 @@
 import LLVQM.Family
 import Lean.Elab.Command
-import Lean.Compiler.ImplementedByAttr
+import LLVQM.SourceCheck
 import Lean.Util.CollectAxioms
 
 /-! Runtime specialization of an open, trusted family. Only the closed
@@ -119,29 +119,15 @@ end LLVQM.QJIT
 namespace LLVQM.QJIT
 open Lean Elab Command
 
-private def trusted (module : Name) : Bool :=
-  [`Init,`Lean,`Std].contains module.getRoot
-
-/-- With `@[csimp]` on a proof of `@f = @g` the compiler calls `g` instead
-    of `f`. A local attribute leaves no entry behind, so read every equality
-    of two constants outside the trusted modules as such a replacement. -/
-private def replacements (env : Environment) : NameMap (List (Name × Name)) := Id.run do
-  let add (found : NameMap (List (Name × Name))) (info : ConstantInfo) :=
-    match info.type.eq? with
-    | some (_, .const f _, .const g _) => found.insert f ((g, info.name) :: (found.find? f).getD [])
-    | _ => found
-  let mut found := {}
-  for name in env.header.moduleNames, data in env.header.moduleData do
-    unless trusted name do found := data.constants.foldl add found
-  return env.constants.foldStage2 (fun found _ info => add found info) found
-
 /-- Check producer definitions, including user imports, before the host
     starts. Follow the code that the compiler uses, then the axioms behind
     the producer's proofs. Lean's compiler checks executability after erasure.
     The host loop, standard library and compiler itself are trusted. -/
 private def checkProducer (env : Environment) (entry : Name) : CommandElabM Unit := do
-  let replaced := replacements env
-  let mut pending := [entry]
+  let replaced := SourceCheck.replacements env
+  -- main calls both constants. Trust the compiled loop itself only after
+  -- following any rules that replace it at this call site.
+  let mut pending := [entry, ``Host.serve]
   let mut roots := [entry]
   let mut seen : NameSet := {}
   while let name :: rest := pending do
@@ -151,13 +137,11 @@ private def checkProducer (env : Environment) (entry : Name) : CommandElabM Unit
     for (code, proof) in (replaced.find? name).getD [] do
       pending := code :: proof :: pending
       roots := proof :: roots
+    if name == ``Host.serve then continue
     if let some idx := env.getModuleIdxFor? name then
-      if trusted env.header.moduleNames[idx.toNat]! then continue
+      if SourceCheck.trusted env.header.moduleNames[idx.toNat]! then continue
     let some info := env.find? name | continue
     if info.isTheorem then continue
-    -- Lean generates this runtime projection for inductive types.
-    if let .str parent "ctorIdx" := name then
-      if let some (.inductInfo _) := env.find? parent then continue
     -- Lean compiles a recursive function from a generated companion with the
     -- partial flag. A partial function itself is opaque to the kernel. Any
     -- other companion was declared by hand and is unrelated to the kernel term.
@@ -165,7 +149,7 @@ private def checkProducer (env : Environment) (entry : Name) : CommandElabM Unit
     let otherBody := companion.any fun c => (info matches .opaqueInfo _) || !c.isPartial
     -- An initializer replaces the value at startup with the result of an IO action.
     if info.isPartial || otherBody || info.isUnsafe || isExtern env name || hasInitAttr env name ||
-        (Compiler.implementedByAttr.getParam? env name).isSome then
+        SourceCheck.hasOverride env name then
       throwError "qJIT needs a total Lean producer, unsupported definition '{name}'"
     if let some body := (companion.getD info).value? (allowOpaque := true) then
       let used := body.getUsedConstants.map fun c => (Compiler.isUnsafeRecName? c).getD c
