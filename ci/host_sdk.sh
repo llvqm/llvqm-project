@@ -36,6 +36,6 @@ unpack_lean() {
 }
 
 unpack_lean "$host"
-if [ -n "$other" ]; then
+if [ -n "$other" ] && [ "${NATIVE_SDK_ONLY:-0}" != 1 ]; then
     unpack_lean "$other"
 fi

@@ -1,0 +1,47 @@
+name: Private LLVQM installer rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Native disposable runner
+        type: choice
+        options: [aarch64-apple-darwin, x86_64-apple-darwin]
+        required: true
+      revision:
+        description: Reviewed main commit (40 hexadecimal digits)
+        required: true
+      receipt_sha256:
+        description: Reviewed dry-run receipt digest
+        required: true
+      unsigned_sha256:
+        description: Reviewed unsigned package digest
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  private:
+    if: github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    environment: llvqm-private-rehearsal
+    runs-on: [self-hosted, macOS, llvqm-disposable, "${{ inputs.target }}"]
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the authorized private input and rehearse on this host
+        env:
+          TARGET: ${{ inputs.target }}
+          EXPECTED_RECEIPT: ${{ inputs.receipt_sha256 }}
+          EXPECTED_PACKAGE: ${{ inputs.unsigned_sha256 }}
+          LLVQM_PRIVATE_REHEARSAL: approved
+          LLVQM_TEAM_ID: ${{ vars.LLVQM_TEAM_ID }}
+          LLVQM_DEVELOPER_ID_APPLICATION: ${{ vars.LLVQM_DEVELOPER_ID_APPLICATION }}
+          LLVQM_DEVELOPER_ID_INSTALLER: ${{ vars.LLVQM_DEVELOPER_ID_INSTALLER }}
+          LLVQM_NOTARY_PROFILE: ${{ vars.LLVQM_NOTARY_PROFILE }}
+        run: |
+          python3.12 -I -B -c 'import runpy,sys; sys.path.insert(0,"ci"); runpy.run_path("ci/macos_rehearsal.py",run_name="__main__")' private \
+            --target "$TARGET" --revision "$GITHUB_SHA" \
+            --input "/Users/Shared/LLVQM-Rehearsal/input/$TARGET" \
+            --receipt-sha256 "$EXPECTED_RECEIPT" --unsigned-sha256 "$EXPECTED_PACKAGE" \
+            --output "/Users/Shared/LLVQM-Rehearsal/records/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/$TARGET"

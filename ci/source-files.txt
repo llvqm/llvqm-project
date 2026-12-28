@@ -1,5 +1,6 @@
 .github/workflows/check.yml
 .github/workflows/host-matrix.yml
+.github/workflows/macos-rehearsal.yml
 Checker.lean
 LICENSE
 LLVQM.lean
@@ -101,6 +102,8 @@ ci/linux/libuv/tree-license.txt
 ci/linux/mimalloc/LICENSE
 ci/linux_bundle.py
 ci/macos/README.md
+ci/macos/Rehearsal.md
+ci/macos_rehearsal.py
 ci/package.py
 ci/source-files.txt
 docs/ABI.md
@@ -420,6 +423,7 @@ tests/test_kingston_codec.py
 tests/test_levels.py
 tests/test_logical_link.py
 tests/test_machine.py
+tests/test_macos_rehearsal.py
 tests/test_metrics.py
 tests/test_objects.py
 tests/test_optimization.py
