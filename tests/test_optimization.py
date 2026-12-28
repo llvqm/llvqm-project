@@ -363,6 +363,29 @@ control def once (b : Bool) : Bool := do
 
 
 class Native(Project):
+    def test_host_recording_uses_realized_angles(self):
+        (self.root/"Turn.llq").write_text("""llq 2
+def same (b : Bool) : Bool := b
+control def turn : Bool := do
+  let q ← qubit
+  applyGate .ry [q] ["pi/2"]
+  applyGate .rz [q] ["-0.25"]
+  let b ← measure q
+  let r ← host same b
+  return r
+#run turn
+""")
+        app, events = self.root/"turn", self.root/"events.jsonl"
+        self.cli("-g", "Turn.llq", "-o", app)
+        raw = self.cli("--samples", ".25", "--trace-limit", "10", "--json", tool=app).stdout
+        events.write_text(raw)
+        args = ["debug", app, "--events", events, "--break", "host", "--json"]
+        self.assertEqual(json.loads(self.cli(*args).stdout)["event"]["name"], "same")
+        wrong = json.loads(raw)
+        wrong["events"][0]["angles"] = ["0e-0"]
+        events.write_text(json.dumps(wrong))
+        self.cli(*args, error="recorded event disagrees")
+
     def test_host_loop_and_resumption(self):
         host = EX/"qlink/host"
         src = (host/"Hit.llq").read_text().replace("    gate .h q", "    gate .x q\n    gate .x q\n    gate .h q")

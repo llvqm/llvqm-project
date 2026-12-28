@@ -434,6 +434,11 @@ def feedback : Circuit (Bool × Bool) := do
         issue, = self.sarif(*args)
         self.assertNotIn("locations", issue)
         self.assertEqual([issue["properties"][k] for k in ("stage", "block", "instruction")], ["input", 0, 1])
+        ir["blocks"][0]["ops"][:0] = [instruction("x", 0), instruction("x", 0)]
+        self.write("Unknown.llqir", json.dumps(ir))
+        self.cli(*args, "-O3", error="stage input, block 0, instruction 3")
+        issue, = self.sarif(*args, "-O3")
+        self.assertEqual([issue["properties"][k] for k in ("stage", "block", "instruction")], ["input", 0, 3])
         issue, = self.sarif("build", "Merged.llqir", "--target", "forte", "--budget", "1")
         self.assertEqual([self.span(loc)[1] for loc in issue["locations"]+issue["relatedLocations"]], [7, 8])
 

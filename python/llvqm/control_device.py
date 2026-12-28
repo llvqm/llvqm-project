@@ -85,13 +85,15 @@ def positions(control, lines):
     return sites
 
 
-def locate(control, report, lines):
-    """Restore sparse labels also when only saved IR was provided."""
+def locate(control, report, lines, origins=None):
+    """Map a rejected native operation back through scheduling and driver passes."""
+    if control is not None:
+        origins = control.get("origins")
     for row in report["candidates"]:
         if row["status"] == 0:
             continue
         issue = row["diagnostic"]
-        if (report["device"] == "kingston" and issue["code"] == "readback"
+        if (control is not None and report["device"] == "kingston" and issue["code"] == "readback"
                 and issue["message"].startswith("classical output assignment is outside the pinned ISA")):
             # An OpenQASM store is produced by the return, outside the list
             # of quantum operations. Point to the affected return sites.
@@ -112,14 +114,19 @@ def locate(control, report, lines):
         i, j = issue.get("block"), issue.get("instruction")
         if i is None or j is None:
             continue
-        label = control["labels"][i]
-        index = control["sites"][i][j]
+        label, index = (control["labels"][i], control["sites"][i][j]) if control else (i, j)
         # A local gate rewrite may have shifted the terminator even in a
         # saved graph without a source file or a line table.
-        origins = control.get("origins", {}).get((label, index), [])
-        if len(origins) == 1:
-            label, index = origins[0]["block"], origins[0]["instruction"]
-        issue.update(block=label, instruction=index)
+        points = (origins or {}).get((label, index), [])
+        if len(points) == 1:
+            label, index = points[0]["block"], points[0]["instruction"]
+        if origins and len(points) != 1:
+            # Several inputs can contribute to one fused gate.
+            issue.pop("block")
+            issue.pop("instruction")
+            issue.update(transformed=dict(stage="optimized", block=label, instruction=index))
+        else:
+            issue.update(block=label, instruction=index)
         issue["message"] = re.sub(r"^block \d+, instruction \d+: ",
                                   f"block {label}, instruction {index}: ", issue["message"])
         row["reason"] = issue["message"]

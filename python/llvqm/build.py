@@ -233,8 +233,9 @@ def _device(ir, name, store, bindings, seed, budget, objective, timings, lines, 
     result = dict(device=name, backend=data["backend"], revision=data["revision"],
                   profileHash=digest(data), sources=data["sources"], search=report,
                   status=report["status"], verdict=report["verdict"], diagnostics=[])
+    if control is not None or origins:
+        control_device.locate(control, report, lines, origins)
     if control is not None:
-        control_device.locate(control, report, lines)
         result["control"] = control["record"]
     if report["status"]:
         # Report a common cause once. Placement-specific details stay with
