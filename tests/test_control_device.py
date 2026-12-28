@@ -38,6 +38,27 @@ def aliases():
 
 
 class Contracts(Project):
+    def test_computed_readout_explains_output_restriction(self):
+        src = self.root/"Parity.llq"
+        src.write_text("""llq 2
+control def parity : Bool := do
+  let a ← qubit
+  let b ← qubit
+  gate .h a
+  gate .h b
+  let x ← measure a
+  let y ← measure b
+  return x ^^ y
+#run parity
+""")
+        for device in ("kingston", "forte"):
+            result = llvqm.build(src, targets=device, budget=1, output_dir=self.root)
+            issue, = result["diagnostics"]
+            self.assertEqual((issue["code"], issue["line"]), ("computed-output", 9))
+            self.assertIn("measurement bits", issue["message"])
+            self.assertIn("after the shot", issue["suggestion"])
+            self.assertNotIn("nested", issue["message"])
+
     def test_classical_values_and_decisions(self):
         schedule = control_device.validate(arithmetic())["schedule"]
         self.assertEqual(schedule["blocks"][0]["output"], [-2, -1])

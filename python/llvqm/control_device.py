@@ -67,7 +67,10 @@ def schedule(ir, bindings, inputs, sites, *, source=None, arch=None):
     doc = dict(schema="llvqm.device-control/1", source=digest(source), optimized=digest(ir),
                inputs=inputs, bindings=bindings, nativeSchedule=digest(schedule),
                labels=labels, sites=indices, ranges=plan["ranges"])
-    return dict(ir=source, bindings=bindings, inputs=inputs, labels=labels, sites=indices,
+    # A computed result may expand to decision blocks. Retain the distinction
+    # between those decisions and a branch written by the programmer.
+    returns = {b["id"] for b in ir["blocks"] if b["term"]["op"] == "return"}
+    return dict(ir=source, bindings=bindings, inputs=inputs, labels=labels, sites=indices, returns=returns,
                 schedule=schedule, record=dict(doc, hash=digest(doc)))
 
 
@@ -111,6 +114,13 @@ def locate(control, report, lines, origins=None):
         if i is None or j is None:
             continue
         label, index = (control["labels"][i], control["sites"][i][j]) if control else (i, j)
+        if (control is not None and issue["code"] in ("branch", "nested")
+                and label in control["returns"] and control["schedule"]["blocks"][i]["test"] >= 0):
+            issue.update(code="computed-output",
+                         message=f"block {i}, instruction {j}: {report['device']} requires direct measurement "
+                                 "bits for this output. Computing the return value would require conditional execution.",
+                         suggestion="Return the same distinct measured bits in order on every path, "
+                                    "then compute the value after the shot.")
         # A local gate rewrite may have shifted the terminator even in a
         # saved graph without a source file or a line table.
         points = (origins or {}).get((label, index), [])
