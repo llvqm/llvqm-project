@@ -107,6 +107,9 @@ class Distribution(unittest.TestCase):
             index = json.loads((root/package.MANIFEST).read_text())
             self.assertEqual(index["version"], llvqm.__version__)
             self.assertEqual(index["ir"], "llvqm.ir/1")
+            self.assertEqual(index["supportedIR"], ["llvqm.ir/1", "llvqm.ir/2"])
+            example = json.loads((root/"examples/first-hit-v2.llqir").read_bytes())
+            self.assertIn(example["format"], index["supportedIR"])
             self.assertEqual(index["schema"], "llvqm.source/1")
             self.assertEqual(set(index["files"]), set(package.source_names()))
             for name, sha in index["files"].items():
@@ -126,6 +129,35 @@ class Distribution(unittest.TestCase):
                 (root/package.MANIFEST).write_bytes(checksum_list)
                 (root/"profiles/forte.json").write_text("{}")
                 with self.assertRaisesRegex(ValueError, "mismatch"):
+                    package.check(archive)
+
+    def test_legacy_source_inventory(self):
+        files = package.source_files()
+        inventory = json.loads(files[package.MANIFEST])
+        inventory.pop("supportedIR", None)
+        inventory["version"] = "0.1.3"
+        def encode():
+            return (json.dumps(inventory, sort_keys=True, indent=2) + "\n").encode()
+        files[package.MANIFEST] = encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(package, "VERSION", "0.1.3"), \
+                patch.object(package, "ROOT", "llvqm-0.1.3"):
+            folder = Path(tmp).resolve()
+            archive = folder/"legacy.tar.gz"
+            package.write_payload(archive, package.ROOT, files, package.EXECUTABLES)
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            root = folder/package.ROOT
+            with patch.object(package, "BASE", root):
+                repacked = folder/"repacked.tar.gz"
+                self.assertEqual(package.check(archive), package.write(repacked))
+                self.assertEqual(archive.read_bytes(), repacked.read_bytes())
+                inventory["supportedIR"] = ["llvqm.ir/1"]
+                (root/package.MANIFEST).write_bytes(encode())
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                    package.write(repacked)
+                del inventory["supportedIR"], inventory["files"]["python/llvqm/rust_link.py"]
+                (root/package.MANIFEST).write_bytes(encode())
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
                     package.check(archive)
 
     def test_extension_records_stay_unread(self):

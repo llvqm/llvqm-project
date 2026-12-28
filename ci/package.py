@@ -19,6 +19,7 @@ VERSION = tomllib.loads((BASE/"lakefile.toml").read_text())["version"]
 ROOT = "llvqm-" + VERSION
 NAME = ROOT + ".tar.gz"
 MANIFEST = "SOURCE.json"
+SUPPORTED_IR = ("llvqm.ir/1", "llvqm.ir/2")
 INDEX = "ci/source-files.txt"
 MAX_SOURCE = 64 * 1024**2
 EXECUTABLES = {"bin/llvqm", "bin/qar", "bin/qlink", "bin/qnm", "bin/qobjdump",
@@ -27,10 +28,8 @@ TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Checker.lean", "Tests.le
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml",
        ".github/workflows/host-matrix.yml"}
 FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
-REQUIRED = TOP | EXECUTABLES | {
-    "ci/linux_bundle.py", "ci/linker_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md", "ci/macos/README.md",
-    "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
-    *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),
+V013_REQUIRED = TOP | EXECUTABLES | {
+    "ci/linux_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md",
     "ci/linux/libuv/LICENSE", "ci/linux/libuv/LICENSE-extra", "ci/linux/mimalloc/LICENSE",
     "ci/linux/libuv/inet-license.txt", "ci/linux/libuv/tree-license.txt",
     INDEX, "ci/package.py", "ci/check_ux.py", "ci/check_candidate.py", "python/cli.py",
@@ -66,9 +65,9 @@ REQUIRED = TOP | EXECUTABLES | {
     "examples/device/bell.llq", "examples/device/feedback.llq",
     "examples/cost/h2-calibration.json", "examples/cost/h2-noise.json",
     "examples/qlink/host/Decide.lean", "examples/qlink/host/Hit.llq",
-    "native/qlink.c", "python/llvqm/qlink.py", "python/llvqm/rust_link.py", "python/llvqm/abi.py", "python/llvqm/deps.py",
+    "native/qlink.c", "python/llvqm/qlink.py", "python/llvqm/abi.py", "python/llvqm/deps.py",
     "python/llvqm/archive.py", "tests/test_archive.py", "python/llvqm/driver.py", "tests/test_driver.py",
-    "python/llvqm/entries.py", "python/llvqm/control_runtime.py",
+    "python/llvqm/entries.py",
     "LLVQM/Warnings.lean", "python/llvqm/warnings.py", "examples/warnings.llq", "tests/test_warnings.py",
     "python/llvqm/debug_info.py", "tests/test_debug_info.py",
     "LLVQM/Expansion.lean", "LLVQM/Control/Inspection.lean", "python/llvqm/inspection.py",
@@ -79,6 +78,11 @@ REQUIRED = TOP | EXECUTABLES | {
     "tests/test_package.py", "tests/test_release.py", "tests/ux/paths.json", "examples/order.llq", "examples/bell.llq",
     *("python/llvqm/web/report."+ext for ext in ["html", "js", "css"]),
     *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
+}
+REQUIRED = V013_REQUIRED | {
+    "ci/linker_bundle.py", "ci/macos/README.md", "python/llvqm/rust_link.py", "python/llvqm/control_runtime.py",
+    "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
+    *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),
 }
 
 
@@ -95,13 +99,17 @@ def allowed(name):
             and path.parts[:2] != ("docs", "releases"))
 
 
-def source_names():
+def _sources():
+    original, legacy = None, False
     if (BASE/".git").exists():
         raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=BASE)
         names = {p.decode() for p in raw.split(b"\0") if p and allowed(p.decode())}
     elif (BASE/MANIFEST).exists():
         # Preserve the original manifest even after building in the extracted tree.
-        names = set(json.loads((BASE/MANIFEST).read_text())["files"])
+        original = (BASE/MANIFEST).read_bytes()
+        inventory = json.loads(original)
+        names = set(inventory["files"])
+        legacy = "supportedIR" not in inventory and inventory.get("version") == "0.1.3"
     elif (BASE/INDEX).is_file():
         # GitHub's automatic archives have no Git database or generated manifest.
         # Only collect known sources, even if new files have appeared in the tree.
@@ -112,23 +120,33 @@ def source_names():
     else:
         raise ValueError(f"expected a Git checkout, a distribution with {MANIFEST}, "
                          f"or an exported tree with {INDEX}")
-    if not REQUIRED <= names:
-        raise ValueError(f"missing required sources: {sorted(REQUIRED - names)}")
-    return sorted(names)
+    required = V013_REQUIRED if legacy else REQUIRED
+    if not required <= names:
+        raise ValueError(f"missing required sources: {sorted(required - names)}")
+    return sorted(names), original, legacy
+
+
+def source_names():
+    return _sources()[0]
 
 
 def source_files():
     files = {}
-    for name in source_names():
+    names, original, legacy = _sources()
+    for name in names:
         path = BASE/name
         if not allowed(name) or path.is_symlink() or path.resolve() != path or not path.is_file():
             raise ValueError(f"expected regular source file: {name}")
         files[name] = path.read_bytes()
-    manifest = dict(schema="llvqm.source/1", version=VERSION, ir="llvqm.ir/1",
+    manifest = dict(schema="llvqm.source/1", version=VERSION, ir=SUPPORTED_IR[0],
                     files={name: sha(data) for name, data in files.items()})
+    if legacy:
+        if files[INDEX].decode().splitlines() != names:
+            raise ValueError("legacy source inventory mismatch with export list")
+    else:
+        manifest["supportedIR"] = SUPPORTED_IR
     files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
-    if (not (BASE/".git").exists() and (BASE/MANIFEST).exists()
-            and (BASE/MANIFEST).read_bytes() != files[MANIFEST]):
+    if original is not None and original != files[MANIFEST]:
         raise ValueError("extracted source inventory mismatch")
     return files
 

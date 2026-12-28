@@ -363,6 +363,12 @@ Set `LLVM_BIN` and, on macOS, `LLVQM_GCC`.
 
 The package command reads the current contents of tracked source files. Stage new sources before creating a candidate. For automatic GitHub archives, [the export list](../ci/source-files.txt) provides the same set of paths without Git metadata. The packaging test checks that the list matches the tracked sources. Archive creation normalizes file order, timestamps, ownership and executable modes and uses gzip level 9. The generated `SOURCE.json` lists the SHA-256 of each input. Build directories, virtual environments, collected observations and separate decision records stay outside the distribution.
 
+In `llvqm.source/1`, the scalar `ir` is the compatibility baseline
+(`llvqm.ir/1`). New inventories list all accepted formats in
+`supportedIR`, currently `["llvqm.ir/1", "llvqm.ir/2"]`. The v0.1.3
+archive supports both formats even though it lacks the list. Checking
+and repacking that extracted archive preserves its original inventory.
+
 ```sh
 python3.12 ci/package.py
 archive="$PWD/dist/llvqm-0.1.3.tar.gz"
