@@ -149,6 +149,65 @@ private def stageGroups (r : Runtime) (inputs : ABI.Inputs) (stages : Array Stri
   require selected "a mixed link must select an LLQ 1 stage before the LLQ 2 entry"
   return groups.push main
 
+private def simpleEntry (name : String) : Bool :=
+  (name.splitOn ".").all fun part =>
+    !part.isEmpty && part.front.isAlpha && part.toList.all (fun c => c.isAlphanum || c == '_')
+
+/-- Batch named LLQ 1 circuits only if the checked import graph has no
+initializers or ordinary module dependencies. A failed batch is never
+retried. Its first incomplete output identifies the failing expression. -/
+def Build.sharedEntries (b : Build) (inputs : ABI.Inputs) (names : Array String) :
+    IO (Option (Array Program)) := do
+  if !names.all simpleEntry then return none
+  let f ← b.runtime.frontend b.args.includes
+  let file := inputs[0]!.2.toString
+  let original : Source := {file, text := "llq 1\n", mode := "llq1", body := "import LLVQM\n"}
+  IO.FS.withTempDir fun dir => do
+    let imports ← f.preflight original dir [("inputs", toJson inputs)]
+    if (← plainObjects imports.graph).isEmpty then return none
+    let abi ← b.session.check imports.graph
+    let objects := array abi "objects"
+    let mut circuits : Std.HashSet String := {}
+    for item in objects do
+      let index := field item "index"
+      if string index "dialect" != "llq1" then continue
+      for decl in array index "declarations" do
+        if (string decl "type").startsWith "LLVQM.Circuit " then circuits := circuits.insert (string decl "name")
+    if !names.all circuits.contains then return none
+    ABI.checkDialect objects
+    b.record file imports.graph
+    let src ← b.session.describe original imports.graph
+    let mut body := imports.header ++ "\n#eval show IO Unit from do\n" ++
+      "  let __move : String → IO Unit := fun suffix => do\n" ++
+      "    for key in [\"LLVQM_OUTPUT\", \"LLVQM_SOURCE_MAP\"] do\n" ++
+      "      if let some path ← IO.getEnv key then IO.FS.rename path (path ++ suffix)\n"
+    for name in names, i in [:names.size] do
+      body := body ++ s!"  LLVQM.emitEntry ({name})\n  __move \".{i}\"\n"
+    b.saveEntry body
+    b.traceCmd (["qlink","shared Lean import"] ++ names.toList)
+    b.traceCmd ["lean", "--stdin", s!"--setup={imports.setup}"]
+    let target := (dir / "circuit.json").toString
+    let sites := (dir / "sites.json").toString
+    let env := #[("LLVQM_OUTPUT", some target), ("LLVQM_SOURCE_MAP", some sites),
+      ("LLVQM_OVERRIDE", some "1"), ("LLVQM_DEBUG_SOURCE", some "--entry")]
+    let cmd := f.lean #["--stdin", s!"--setup={imports.setup}"] env
+    let result ← IO.Process.output cmd (some body)
+    let mut next := 0
+    for i in [:names.size] do
+      if !(← (FilePath.mk s!"{target}.{i}").pathExists) then
+        next := i
+        break
+    let name := names[next]!
+    let s := {src with selected := some (position "--entry" 1 1 1 (name.length+1) name)}
+    s.messages b.diagnostics result.stdout
+    require (result.exitCode == 0) (result.stderr ++ result.stdout).trimAscii.copy
+    let mut programs := #[]
+    for expr in names, i in [:names.size] do
+      let p ← readData b.runtime (← IO.FS.readFile s!"{target}.{i}") false
+      let map ← parse (← IO.FS.readFile s!"{sites}.{i}")
+      programs := programs.push {p with owner := file, sites := map, source := some {src with entry := some expr}}
+    return some programs
+
 def Build.programs (b : Build) (stages : Array String := #[]) (collect := false) : IO (Array Program) := do
   let a := b.args
   if a.savedInput then
@@ -176,6 +235,9 @@ def Build.programs (b : Build) (stages : Array String := #[]) (collect := false)
         ": missing #run or #circuit, select a circuit with --entry")
       return result
     let groups ← stageGroups b.runtime (inputs ++ modules) stages
+    if let some main := entry then
+      if !stages.isEmpty && groups.all (· == groups[0]!) then
+        if let some programs ← b.sharedEntries groups[0]! (stages.push main) then return programs
     for group in groups, name in (stages.map some).push entry do
       result := result.push (← b.withObjects group name false fun p _ => pure p)
     return result

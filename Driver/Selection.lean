@@ -195,7 +195,9 @@ def Build.withObjects {α} (b : Build) (inputs : ABI.Inputs) (expression : Optio
       b.saveEntry body
       b.traceCmd ["lean", "--stdin", s!"--setup={imports.setup}"]
       let p ← f.legacy s b.diagnostics work imports (some body)
-      return ← act {p with owner := selected.output} none
+      let name := selected.entry.map fun e => if (string e "target").isEmpty then string e "symbol" else string e "target"
+      let details := Json.mkObj [("entry", toJson name)]
+      return ← act {p with owner := selected.output, details} none
     let s := {s with body := imports.header, entryToken := s!"#llvqm_control_entry {repr s.language} "}
     let body := match selected.entry with
       | some e => imports.header ++ "\ndef main : IO Unit := _root_." ++ string e "symbol" ++ " ()\n"

@@ -22,6 +22,18 @@ def deviceSuffix (arch : String) : String :=
   match arch with
   | "kingston" => "qasm" | "forte" => "json" | "h2" => "bc" | _ => "out"
 
+def Build.additionalInputs (b : Build) (staged : Array String) (device : Bool) : IO (Array String) := do
+  let a := b.args
+  let policy ← a.policy
+  let mut inputs := staged
+  if !staged.isEmpty || a.debug || a.has "-save-temps" || device || policy.reporting || policy.requested then
+    for path in a.files ++ staged do
+      if !["llqir","llcir"].contains (extension path) then continue
+      let file := Companion.sidecar path
+      if (← (FilePath.mk file).metadata.toBaseIO).toOption.any (·.type == .file) then inputs := inputs.push file
+  if device then inputs := inputs.push (b.runtime.project / "profiles" / (a.arch ++ ".json")).toString
+  return inputs
+
 def Arguments.checkDriver (a : Arguments) : IO Unit := do
   let linking := !a.any ["--check-abi","--abi-profile","-c","-E","-fsyntax-only","-S","-M","-MM"]
   let nativeLink := linking && a.arch.isEmpty
@@ -238,7 +250,8 @@ private def Build.publishStages (b : Build) (products : Array Product) (stages :
       checkOption (!(← a.files.anyM fun s : String => CLI.aliases s dest)) "debug output conflicts with an input"
       Companion.check b.runtime output
   let multi := stages.size > 1
-  Make.checkOutputs a outputs multi
+  let extra ← b.additionalInputs #[] (stages.contains "device")
+  Make.checkOutputs a outputs multi extra
   let collect := !a.has "--entry" && a.files.size > 1 && a.files.all (fun s => extension s != "oq")
   let owners := if collect then some (products.map Product.owner) else none
   let first := FilePath.mk outputs[0]!
@@ -254,7 +267,7 @@ private def Build.publishStages (b : Build) (products : Array Product) (stages :
         let dest := FilePath.mk (Companion.sidecar file.toString)
         checkOption (!(← dest.pathExists)) s!"duplicate output {dest}"
         newFile dest data
-    b.withDeps outputs (owners := owners) (multi := multi) do
+    b.withDeps outputs (owners := owners) (multi := multi) (extra := extra) do
       for output in outputs do
         let staged := dir / baseName output
         let companion := if a.debug then some (FilePath.mk (Companion.sidecar staged.toString)) else none

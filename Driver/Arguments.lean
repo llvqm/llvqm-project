@@ -4,7 +4,7 @@ namespace LLVQM.CLI
 open Lean System
 
 /-- Response files use POSIX quoting without variable expansion or comments. -/
-private def splitArgs (text chain : String) : IO (List String) := do
+def splitArgs (text chain : String) : IO (List String) := do
   let mut words := #[]
   let mut word := ""
   let mut started := false

@@ -1,5 +1,4 @@
-import Driver.Tool
-import Driver.Stages
+import Driver.HostLink
 import Driver.Libraries
 import Driver.Binutils
 
@@ -84,6 +83,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
       if a.has "-S" then return ← (← Build.create r d a).emitStages
       if a.has "-c" then return ← compileObjects (← Build.create r d a)
       if a.has "--check-abi" then return ← ABI.checkObjects r a
+      return ← (← Build.create r d a).link
     if toolCommands.contains a.command then return ← tool r d a
     usage s!"unknown command or option, see llvqm --help"
 
