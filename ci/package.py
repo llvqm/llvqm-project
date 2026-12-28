@@ -27,7 +27,7 @@ EXECUTABLES = {"bin/llvqm", "bin/qar", "bin/qlink", "bin/qnm", "bin/qobjdump",
 TOP = {"LICENSE", "NOTICE", "LLVQM.lean", "Main.lean", "Checker.lean", "Tests.lean", "README.md",
        "lean-toolchain", "lakefile.toml", "lake-manifest.json", ".github/workflows/check.yml",
        ".github/workflows/host-matrix.yml"}
-FOLDERS = {"LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
+FOLDERS = {"Driver", "LLVQM", "proofs", "python", "native", "bin", "ci", "docs", "examples", "profiles", "tests"}
 V013_REQUIRED = TOP | EXECUTABLES | {
     "ci/linux_bundle.py", "ci/linux/README.md", "ci/linux/NOTICE.md",
     "ci/linux/libuv/LICENSE", "ci/linux/libuv/LICENSE-extra", "ci/linux/mimalloc/LICENSE",
@@ -80,6 +80,8 @@ V013_REQUIRED = TOP | EXECUTABLES | {
     *("profiles/"+key+".json" for key in ["kingston", "forte", "h2"]),
 }
 REQUIRED = V013_REQUIRED | {
+    "Driver/Help.txt", "tests/test_native_driver.py",
+    *("Driver/"+name+".lean" for name in ("Runtime", "Arguments", "Diagnostics", "Source", "Sampling", "Run", "Native")),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
     "ci/macos_rehearsal.py", "tests/test_macos_rehearsal.py", "ci/macos/Rehearsal.md",

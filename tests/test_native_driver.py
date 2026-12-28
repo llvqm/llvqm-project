@@ -1,0 +1,113 @@
+"""End-to-end native driver checks, with only the selected lean on PATH."""
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+import unittest
+
+from llvqm.core import DRIVER, ROOT
+
+EX = ROOT / "examples"
+
+
+class NativeDriver(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="native driver ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        lean = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) / "bin/lean"
+        (self.root / "lean").symlink_to(lean)
+        self.env = dict(PATH=str(self.root), HOME=str(self.root), LEAN_SYSROOT="/absent",
+                        LEAN_PATH="/absent", LLVQM_PYTHON="/absent", LLVQM_OUTPUT="/absent")
+
+    def invoke(self, *args, text=None, status=0):
+        result = subprocess.run([DRIVER, "--native-cli", *args], cwd=self.root, env=self.env,
+                                input=text, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, status, (args, result.stdout, result.stderr))
+        self.assertEqual(result.stderr if status == 0 else result.stdout, "")
+        return result.stderr if status else result.stdout
+
+    def test_capabilities(self):
+        data = json.loads(self.invoke("--version", "--json"))
+        self.assertEqual(data["driver"], "lean")
+        self.assertFalse(data["python"])
+        self.assertEqual(data["lean"]["pin"], (ROOT / "lean-toolchain").read_text().strip())
+        self.assertIn("llc 1", data["formats"])
+        self.assertIn("llvqm.ir/2", data["formats"])
+        self.assertIn("compile", data["commands"])
+        self.assertEqual(data, json.loads(self.invoke("--capabilities")))
+
+    def test_parity_and_selection(self):
+        for file, old, new in [("parity.llc", "true false", "true true"),
+                               ("select.llc", "1)) false", "1)) true")]:
+            src = EX / file
+            changed = src.read_text().replace(old, new)
+            with self.subTest(file=file):
+                self.assertEqual(self.invoke("run", src), "1\n")
+                self.assertEqual(self.invoke("run", "-", "--from", "llc", text=changed), "0\n")
+                self.invoke("compile", "-", "--from", "llc", "-o", "new.llcir", text=changed)
+                result = json.loads((self.root/"new.llcir").read_bytes())
+                self.assertEqual(result["blocks"][0]["output"], [-1])
+                self.assertIn("valid:", self.invoke("verify", "new.llcir"))
+                self.assertIn("evaluated result", self.invoke("run", "new.llcir", status=2))
+
+    def test_whole_source_and_atomicity(self):
+        output = self.root / "previous.llcir"
+        output.write_bytes(b"preserve me")
+        entry = "#run (pure true : Circuit Bool)\n"
+        hidden = "def q := qubit\n"
+        for body in [entry + hidden, hidden + entry, entry * 2, "#run (pure 4 : Circuit Nat)",
+                     '#run (LLVQM.Circuit.fail "bad selection" : Circuit Bool)', "def b := false"]:
+            err = self.invoke("compile", "-", "--from", "llc", "-o", output,
+                              text="llc 1\n" + body, status=1)
+            self.assertTrue(err.strip())
+            self.assertEqual(output.read_bytes(), b"preserve me")
+        bad = "llc 1\n#run (pure 4 : Circuit Nat)"
+        sarif = self.invoke("run", "-", "--from", "llc", "-fdiagnostics-format=sarif-stderr",
+                            text=bad, status=1)
+        problem = json.loads(sarif)["runs"][0]["results"][0]
+        self.assertEqual(problem["locations"][0]["physicalLocation"]["region"]["startLine"], 2)
+        self.assertIn("Readout", problem["message"]["text"])
+
+    def test_legacy_shots(self):
+        self.assertEqual(self.invoke("run", EX / "adaptive.llq", "--samples", ".25,.75,.25,.75"), "111\n")
+        self.invoke("export", EX / "bell.llq", "-o", "bell.llqir")
+        self.assertEqual(self.invoke("run", "bell.llqir", "--samples", ".25,.25"), "11\n")
+        for seed in (0, 17, 2**90 + 7):
+            rows = self.invoke("run", "bell.llqir", "--shots", "705", "--seed", str(seed)).splitlines()
+            rng = random.Random(seed)
+            expected = []
+            for _ in rows:
+                expected.append("11" if rng.random() < .5 else "00")
+                rng.random()
+            self.assertEqual(len(rows), 705)
+            self.assertEqual(rows, expected)
+
+    def test_live_control(self):
+        self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
+        self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")
+        args = ("run", EX/"parity-v2.llcir", "--inputs", '{"n":"7"}')
+        self.assertEqual(json.loads(self.invoke(*args, "--max-steps", "2", "--json", status=3))["status"],
+                         "step_limit")
+        rows = self.invoke(*args, "--session", text="0\n5\n34\n").splitlines()
+        self.assertEqual([json.loads(row)["steps"] for row in rows], [0, 5, 39])
+        self.assertEqual(json.loads(rows[-1])["bits"], [True])
+        self.assertEqual(self.invoke("run", EX/"first-hit-v2.llq", "--inputs", '{"want":true}',
+                                     "--samples", ".25,.75"), "1\n")
+
+    def test_response(self):
+        (self.root/"a.rsp").write_text('run @b.rsp --samples=".25,.25"')
+        (self.root/"b.rsp").write_text(f'"{EX / "bell.llq"}"')
+        self.assertEqual(self.invoke("@a.rsp"), "11\n")
+        (self.root/"b.rsp").write_text("@a.rsp")
+        self.assertIn("cyclic response", self.invoke("@a.rsp", status=1))
+        self.assertIn("unrecognized", self.invoke("run", "not-used", "--unknown", status=2))
+        os.link(self.root/"b.rsp", self.root/"c.rsp")
+        (self.root/"b.rsp").write_text("@c.rsp")
+        self.assertIn("cyclic response", self.invoke("@b.rsp", status=1))
+
+
+if __name__ == "__main__":
+    unittest.main()

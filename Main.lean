@@ -1,3 +1,4 @@
+import Driver.Native
 import LLVQM.Control.Frontend
 import LLVQM.Control.ObjectEntry
 import LLVQM.Warnings
@@ -391,6 +392,7 @@ private def pythonCommand (root : System.FilePath) : IO String := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--native-cli" :: rest => CLI.main rest
     | ["--link-native"] =>
       -- Internal llvqm.link/1 transport. The frontend has already staged
       -- the selected inputs. Inherit its working directory and all streams.

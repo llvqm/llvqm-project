@@ -2,6 +2,14 @@
 .github/workflows/host-matrix.yml
 .github/workflows/macos-rehearsal.yml
 Checker.lean
+Driver/Arguments.lean
+Driver/Diagnostics.lean
+Driver/Help.txt
+Driver/Native.lean
+Driver/Run.lean
+Driver/Runtime.lean
+Driver/Sampling.lean
+Driver/Source.lean
 LICENSE
 LLVQM.lean
 LLVQM/Amplitude.lean
@@ -425,6 +433,7 @@ tests/test_logical_link.py
 tests/test_machine.py
 tests/test_macos_rehearsal.py
 tests/test_metrics.py
+tests/test_native_driver.py
 tests/test_objects.py
 tests/test_optimization.py
 tests/test_package.py
