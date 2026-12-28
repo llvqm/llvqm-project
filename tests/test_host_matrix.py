@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,40 @@ import host_trials as builder
 
 
 class Protocol(unittest.TestCase):
+    def test_macos_sandbox_includes_all_xcodes_and_resolved_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            apps = root/"Applications"
+            apps.mkdir()
+            versioned = apps/"Xcode_16.4.app"
+            alias = apps/"Xcode.app"
+            beta = apps/"Xcode Beta.app"
+            external = root/"SDK"
+            for directory in (versioned, external):
+                directory.mkdir()
+                (directory/"tool").touch()
+            alias.symlink_to(versioned)
+            beta.symlink_to(external)
+            paths = [p for p in hosts.mac_paths(apps) if p.parent == apps]
+            self.assertEqual(set(paths), {alias, beta, versioned})
+            expected = {alias, beta, versioned, external}
+            probed = set()
+
+            def stat(command, **kwargs):
+                if command[0] == "/usr/bin/sandbox-exec" and command[-1] != "/usr/bin/stat":
+                    probed.add(Path(command[-1]))
+                    return subprocess.CompletedProcess(command, 1, stderr="stat: Operation not permitted\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.object(hosts.subprocess, "run", side_effect=stat):
+                wrapper = hosts.mac_isolation(paths)
+            self.assertEqual(probed, {p/"tool" for p in expected})
+            for path in expected:
+                self.assertIn(f"(subpath {json.dumps(str(path))})", wrapper[-1])
+            with patch.object(hosts.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+                with self.assertRaisesRegex(ValueError, "did not deny"):
+                    hosts.mac_isolation(paths)
+
     def test_portable_sdk_members_and_optional_initializer(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
