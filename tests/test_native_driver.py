@@ -118,6 +118,24 @@ if (data[0]) { value[1] = data[0]; } else { value[1] = 0; }
                     "qubit q; rx(1.0e3000) q;", "qubit q; for int i in [0:200000] { x q; }"):
             self.invoke("verify", "-", "--from", "qasm", text=bad, status=1)
 
+    def test_physical_joins(self):
+        flags = ("check-isa", "-", "--target", "ibm-kingston-composer-v1")
+        text = """OPENQASM 3.0;
+include "stdgates.inc";
+bit a;
+bit b;
+a = measure $1;
+if (a) { b = measure $2; }
+if (b) { x $0; }
+"""
+        self.assertIn("uninitialized condition bit", self.invoke(*flags, text=text, status=1))
+        complete = text.replace("if (b)", "else { b = measure $0; } if (b)")
+        result = subprocess.run([DRIVER, "--native-cli", *flags], cwd=self.root, env=self.env,
+                                input=complete, text=True, capture_output=True, timeout=20)
+        report = json.loads(result.stdout)
+        self.assertEqual(result.returncode, report["status"], result.stderr)
+        self.assertNotIn("uninitialized", result.stdout)
+
     def test_live_control(self):
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")

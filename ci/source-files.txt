@@ -10,6 +10,7 @@ Driver/Artifact.lean
 Driver/Base64.lean
 Driver/Binutils.lean
 Driver/Breakpoint.lean
+Driver/CheckIsa.lean
 Driver/Checkpoint.lean
 Driver/Circuit.lean
 Driver/CommandOptions.lean
@@ -52,6 +53,7 @@ Driver/Object.lean
 Driver/OpenQasm.lean
 Driver/OptLog.lean
 Driver/Optimize.lean
+Driver/PhysicalRead.lean
 Driver/PlacementCost.lean
 Driver/Policy.lean
 Driver/Profile.lean

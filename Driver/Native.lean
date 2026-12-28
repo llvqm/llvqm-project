@@ -1,5 +1,6 @@
 import Driver.Reduction
 import Driver.CommandOptions
+import Driver.CheckIsa
 import Driver.PlacementCost
 import Driver.HostLink
 import Driver.Libraries
@@ -34,6 +35,8 @@ def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
     if a.command == "run" then
       checkOption (!a.any ["--samples", "--samples-file", "--seed", "--shots", "--counts", "--max-qubits"])
         "LLC has no sampling or quantum JIT options"
+  if a.command == "check-isa" || (a.command == "verify" && a.any ["--isa","--target"]) then
+    return ← Physical.run r d a
   if a.command == "run" then validateRun a
   if a.command == "compile" then
     if (← a.destination) == "oq" then return ← compileToolObject r d a fmt
