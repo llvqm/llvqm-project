@@ -310,7 +310,7 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
             modules.extend(generated)
         from .entries import selections
         parts = selections(modules, stages, entry, paths, session, warnings)
-        programs, maps = [], []
+        programs, maps, stage_sites = [], [], []
         for _ in stages:
             ir, sites = next(parts)
             if isinstance(ir, ControlSource):
@@ -318,6 +318,7 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
                 sites = ir.locations(details) if session.track else None
                 ir = details.get("ir", details.get("layout"))
             programs.append(ir)
+            stage_sites.append(sites)
             if session.track:
                 maps.append(SourceMap.start(ir, sites))
         program, locations = next(parts)
@@ -331,15 +332,9 @@ def _specialize(sources, objects, entry, stages, paths, root, session, warnings)
         if warnings:
             logical_link.require_stages(programs, maps, exact=False)
             origin = ", ".join(map(str, [*sources, *objects]))
-            # A coherent stage shares its register with the final entry.
-            # Report unused wires once across the entire linked circuit.
-            prior_wires = set()
-            for i, stage in enumerate(stages):
-                warnings.scan(programs[i], f"{origin} (--stage {stage!r})", prefix=True)
-                prior_wires.update(q for b in programs[i]["blocks"] for op in b["ops"]
-                                   if op["name"] != "barrier" for q in op["wires"])
-            label = f"{origin} (--entry {entry!r})" if entry else origin
-            warnings.scan(programs[-1], label, locations, prior_wires=sorted(prior_wires))
+            labels = [f"{origin} (--stage {stage!r})" for stage in stages]
+            labels.append(f"{origin} (--entry {entry!r})" if entry else origin)
+            warnings.scan_link(programs, labels, [*stage_sites, locations])
     return programs, maps if session.track else None
 
 
@@ -527,10 +522,16 @@ def link(inputs, output, *, entry=None, stages=(), paths=(), root=None, bindings
     if target and target.sdk and output.resolve().is_relative_to(target.sdk.resolve()):
         raise Error(f"refusing to overwrite target SDK: {output}")
     if any(p.suffix in SAVED for p in files):
-        main = _saved_ir(files, entry, paths, root, stages=stages, allow_legacy=allow_legacy, warnings=warnings)
+        main = _saved_ir(files, entry, paths, root, stages=stages, allow_legacy=allow_legacy,
+                         warnings=None if stage_files else warnings)
         programs = [_saved_ir([path], None, (), None) for path in stage_files] + [main]
         maps = ([saved_map(p, ir) for p, ir in zip([*stage_files, *files], programs, strict=True)]
                 if track else None)
+        if warnings and stage_files:
+            from .debug_info import _locations_after
+            logical_link.require_stages(programs, maps, exact=False)
+            warnings.scan_link(programs, [*stage_files, *files],
+                               [_locations_after(info.origins, include_origins=True) for info in maps])
         name = "block" + str(main.get("entry", len(main["blocks"])-1))
     else:
         sources, objects = _lean_inputs(files, entry)

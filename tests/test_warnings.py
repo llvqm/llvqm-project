@@ -93,6 +93,19 @@ class Diagnostics(Project):
 
 
 class Native(Project):
+    def test_saved_prefix_shares_wires_and_reports_its_own_warnings(self):
+        prep = flow(2, [block([op("h", 0), op("h", 0), op("rz", 0, angles=["0"]), op("h", 1)])], 0)
+        main = flow(2, [block([op("measure", 0)], [0])], 1)
+        (self.root/"prep.llqir").write_text(json.dumps(prep))
+        (self.root/"main.llqir").write_text(json.dumps(main))
+        args = ["main.llqir", "--stage", "prep.llqir", "-Wall", "-o", "app"]
+        result = self.cli(*args, "-Wextra", "-Werror", tool=LINK, error="inverse-pair")
+        self.assertIn("prep.llqir: block 0", result.stderr)
+        self.assertIn("zero-rotation", result.stderr)
+        self.assertNotIn("unused-qubit", result.stderr)
+        self.assertFalse((self.root/"app").exists())
+        self.assertFalse(self.cli(*args, "-Werror", tool=LINK).stderr)
+
     def test_saved_ir_and_stages(self):
         self.cli("-S", EX/"levels.llq")
         self.cli("levels.llqir", "-Werror=inverse-pair", tool=LINK, error="inverse-pair")

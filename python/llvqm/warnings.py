@@ -65,6 +65,18 @@ class Warnings:
             flag = "-Werror=" if fatal else "-W"
             emit(Diagnostic(f"{issue['message']} [{flag}{code}]", "-W"+code, kind, points, context=context))
 
+    def scan_link(self, programs, labels, locations):
+        """Coherent prefixes share the entry's wires. Diagnose unused wires once."""
+        prior = set()
+        for i, (ir, label, sites) in enumerate(zip(programs, labels, locations, strict=True)):
+            if ir["format"] != "llvqm.ir/1":
+                raise Error("circuit warnings require version 1")
+            prefix = i < len(programs) - 1
+            self.scan(ir, label, sites, prefix=prefix, prior_wires=sorted(prior))
+            if prefix:
+                prior.update(q for b in ir["blocks"] for op in b["ops"]
+                             if op["name"] != "barrier" for q in op["wires"])
+
     def finish(self):
         if self.errors:
             if self.errors == 1:
