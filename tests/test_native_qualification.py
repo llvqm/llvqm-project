@@ -33,9 +33,12 @@ class Matrix(unittest.TestCase):
         component = nb.table({"backend": dict(mode=0o755, bytes=1, sha256="c"*64)}, ".")
         identity = dict(platform=host, revision=REVISION, leanPin=nb.PIN, leanCommit=nb.LEAN_COMMIT,
                         sdkArchiveVerified=True, leanArchiveSha256=nb.HOSTS[host][3], sourceSha256="d"*64,
-                        sharedSha256=common["sha256"], executableSha256="c"*64, abi=nb.HOSTS[host][2])
+                        sharedSha256=common["sha256"], executableSha256="c"*64, abi=nb.HOSTS[host][2],
+                        leanTarget=host, version=nb.package.VERSION)
         build_id = nb.package.sha(nb.canonical(identity))
         capabilities = dict(schema="llvqm.capabilities/1", driver="lean", python=False,
+                            lean=dict(pin=nb.PIN, commit=nb.LEAN_COMMIT, target=host),
+                            version=nb.package.VERSION, defaultLinker="rust",
                             commands=sorted(q.compat.TOOLS), buildId=build_id, executableSha256="c"*64,
                             hostABI=identity["abi"])
         nb.save(out/"BUNDLE.json", dict(schema=nb.SCHEMA, identity=identity, common=common, component=component,
@@ -85,6 +88,25 @@ class Matrix(unittest.TestCase):
         self.assertEqual(set(report["rows"]), set(RUNNERS))
         self.assertEqual({item["jobId"] for item in report["rows"].values()}, set(range(6500, 6504)))
         self.assertEqual(report["linuxSha256"], report["rows"]["windows-wsl2"]["archiveSha256"])
+
+    def test_local_input_and_provenance(self):
+        out = self.root/"report-macos-arm64"
+        path = out/"record.json"
+        host = q.HOST["macos-arm64"]
+        checksum = q.sha(path)
+        link = q.local_binding(path, REVISION, checksum, host)
+        self.assertEqual(link["recordSha256"], checksum)
+        self.assertNotIn("run", link)
+        self.assertNotIn("artifact", link)
+        for digest, target, revision in [("a"*64, host, REVISION), (checksum, "linux-x86_64", REVISION),
+                                         (checksum, host, "b"*40)]:
+            with self.subTest(target=target, revision=revision), self.assertRaises(ValueError):
+                q.local_binding(path, revision, digest, target)
+        report = q.read(out/"report.json")
+        report.update(schema=q.LOCAL, job="local", run=None, attempt=None, binding=link)
+        q.save(out/"report.json", report)
+        with self.assertRaisesRegex(ValueError, "wrong run"):
+            self.join()
 
     def test_missing_skipped_or_stale_job(self):
         for field, value in [("name", "unknown"), ("run_attempt", 2), ("conclusion", "skipped"), ("run_id", 123)]:

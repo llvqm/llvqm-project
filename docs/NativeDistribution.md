@@ -87,6 +87,26 @@ prints `1`. The installation can be moved as a unit. No toolchain discovery
 or first-run build is required. For a public Mac installation wait for
 the approved, signed and stapled package and its installation procedure.
 
+## Check both layouts locally
+
+Save the SHA-256 of `record.json` from the trusted build separately before
+moving the payload. Set `record_sha256` to that digest, `revision` to the
+full commit and `payload` to the directory holding the four build outputs.
+Run the following from the matching checkout on the same kind of host.
+
+```sh
+work=$(mktemp -d)
+python3 -B ci/native_qualification.py local --artifacts "$payload" \
+  --record-sha256 "$record_sha256" --revision "$revision" --output "$work/evidence"
+```
+
+The command verifies the archive, relocates the product and exercises
+both installation layouts under a temporary directory. It saves the
+individual logs, [CLI comparisons](NativeCompatibility.md), manifest,
+build record and `report.json`. Local reports use
+`llvqm.native-local-test/1` and have no workflow or artifact ID.
+The four-job matrix rejects local reports.
+
 ## Windows through WSL2
 
 Use an x86_64 Windows host. In PowerShell, follow the

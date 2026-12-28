@@ -17,6 +17,7 @@ from native_bundle import require, save, sha
 HOST = {"linux-x64": "linux-x86_64", "windows-wsl2": "linux-x86_64",
         "macos-intel": "macos-x86_64", "macos-arm64": "macos-arm64"}
 SCHEMA = "llvqm.native-test/1"
+LOCAL = "llvqm.native-local-test/1"
 SMOKE = Path(__file__).resolve().with_name("native_smoke.sh")
 LAYOUTS = ("standalone", "embedded")
 
@@ -31,6 +32,16 @@ def binding(record, destination, revision, run, artifact):
     require(run.isdigit() and artifact.isdigit(), "expected numeric workflow and artifact IDs")
     save(destination, dict(schema="llvqm.artifact/1", revision=revision, run=run, artifact=artifact,
                            host=data["host"], recordSha256=sha(record), archiveSha256=data["archiveSha256"]))
+
+
+def local_binding(record, revision, expected, host):
+    """Verify a separately supplied digest without inventing workflow identifiers."""
+    require(sha(record) == expected, "unexpected local build record digest")
+    data = read(record)
+    require(data["schema"] == nb.RECORD and data["host"] == host and
+            data["identity"]["revision"] == revision, "wrong local host or revision")
+    return dict(schema="llvqm.local-record/1", revision=revision, host=host,
+                recordSha256=expected, archiveSha256=data["archiveSha256"])
 
 
 def wsl_identity(listing):
@@ -84,7 +95,10 @@ def validate_comparison(evidence, layout, manifest):
     identity = manifest["identity"]
     expected = dict(manifest["capabilities"], layout=layout, installation=identity,
                     componentSha256=manifest["component"]["sha256"])
-    require(backend == expected and backend["buildId"] == manifest["buildId"] and
+    require(backend == expected and backend["schema"] == "llvqm.capabilities/1" and
+            backend["defaultLinker"] == "rust" and backend["buildId"] == manifest["buildId"] and
+            backend["lean"]["pin"] == identity["leanPin"] and backend["lean"]["commit"] == identity["leanCommit"] and
+            backend["lean"]["target"] == identity["leanTarget"] and backend["version"] == identity["version"] and
             backend["executableSha256"] == identity["executableSha256"] and
             backend["hostABI"] == identity["abi"] and backend["driver"] == "lean" and
             backend["python"] is False and sorted(backend["commands"]) == sorted(compat.TOOLS),
@@ -142,15 +156,19 @@ def isolation_checks(root, cwd):
 
 def check(args):
     job, payload = args.job, args.artifacts.resolve()
-    host = HOST[job]
-    require(nb.platform_id() == host, "wrong consumer OS or architecture")
+    local = job == "local"
+    host = nb.platform_id()
+    require(local or HOST[job] == host, "wrong consumer OS or architecture")
     out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    link = read(args.binding)
     record = payload/"record.json"
-    require(link["schema"] == "llvqm.artifact/1" and link["run"] == args.build_run and
-            link["host"] == host and link["revision"] == args.revision and link["recordSha256"] == sha(record),
-            "unexpected workflow artifact binding")
+    if local:
+        link = local_binding(record, args.revision, args.record_sha256, host)
+    else:
+        link = read(args.binding)
+        require(link["schema"] == "llvqm.artifact/1" and link["run"] == args.build_run and
+                all(value.isdigit() for value in (args.run, args.build_run, args.attempt, link["artifact"])) and
+                link["host"] == host and link["revision"] == args.revision and link["recordSha256"] == sha(record),
+                "unexpected workflow artifact binding")
     data = read(record)
     require(link["archiveSha256"] == data["archiveSha256"] and data["identity"]["revision"] == args.revision,
             "source or archive digest differs")
@@ -165,6 +183,7 @@ def check(args):
         info = platform.freedesktop_os_release()
         require(info["ID"] == "ubuntu" and info["VERSION_ID"] == "24.04" and
                 "microsoft" not in platform.release().lower(), "expected native Ubuntu 24.04")
+    out.mkdir(parents=True, exist_ok=not local)
     logs, comparisons = {}, {}
     with tempfile.TemporaryDirectory(prefix="LLVQM offline ") as folder:
         work = Path(folder).resolve()
@@ -180,6 +199,9 @@ def check(args):
             receipt = out/(layout+"-cli.json")
             save(receipt, evidence)
             validate_comparison(evidence, layout, read(current/"BUNDLE.json"))
+            if layout == "standalone":
+                require(evidence["backend"] == read(payload/"capabilities.json"),
+                        "installed command capabilities differ from the build")
             comparisons[layout] = sha(receipt)
             if wsl:
                 args.mounted.mkdir(parents=True, exist_ok=True)
@@ -191,7 +213,7 @@ def check(args):
         nb.validate(root)
         shutil.copyfile(root/"BUNDLE.json", out/"BUNDLE.json")
         shutil.copyfile(record, out/"record.json")
-    report = dict(schema=SCHEMA, job=job, runnerOS=args.runner_os, runnerArch=args.runner_arch,
+    report = dict(schema=LOCAL if local else SCHEMA, job=job, runnerOS=args.runner_os, runnerArch=args.runner_arch,
                   system=platform.platform(), machine=platform.machine(), wsl=wsl, host=host,
                   run=args.run, attempt=args.attempt, binding=link, identity=data["identity"],
                   buildId=data["buildId"], componentSha256=data["componentSha256"],
@@ -291,6 +313,13 @@ def main():
     test.add_argument("--runner-arch", required=True)
     test.add_argument("--wsl-list", type=Path)
     test.add_argument("--mounted", type=Path)
+    local = actions.add_parser("local", help="check both layouts without creating CI evidence")
+    local.set_defaults(job="local", run=None, attempt=None, runner_os=platform.system(),
+                       runner_arch=platform.machine())
+    local.add_argument("--artifacts", type=Path, required=True)
+    local.add_argument("--record-sha256", required=True, help="expected digest of record.json")
+    local.add_argument("--revision", required=True)
+    local.add_argument("--output", type=Path, required=True, help="new directory for local evidence")
     combine = actions.add_parser("join")
     combine.add_argument("--reports", type=Path, required=True)
     combine.add_argument("--jobs", type=Path, required=True)
@@ -304,7 +333,7 @@ def main():
     try:
         if args.action == "bind":
             binding(args.record, args.output, args.revision, args.run, args.artifact)
-        elif args.action == "check":
+        elif args.action in ("check", "local"):
             check(args)
         else:
             result = join(args.reports, read(args.jobs)["jobs"], args.revision, args.run, args.build_run)
