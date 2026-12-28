@@ -1298,7 +1298,7 @@ def _run_tool(a, p, source):
         if a.input != "-" and src in ("llqir", "llcir", "ir", "json"):
             info = saved_map(a.input, ir)
         else:
-            info = SourceMap.start(ir, locations)
+            info = SourceMap.start(ir, locations or {})
     if a.command == "run" and (a.save_checkpoint or a.restore_checkpoint):
         if ir["format"] != "llvqm.ir/2":
             p.error("checkpoints require portable IR version 2")

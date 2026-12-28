@@ -85,6 +85,19 @@ class NativeDriver(unittest.TestCase):
             self.assertEqual(len(rows), 705)
             self.assertEqual(rows, expected)
 
+    def test_text_exports_from_stdin(self):
+        from llvqm import export
+        for filename, options in [("first-hit-v2.llqir", ["--inputs", '{"want":true}']),
+                                  ("parity-v2.llcir", ["--input-bits", "12"])]:
+            data = (EX / filename).read_text()
+            for fmt in ("qasm", "cudaq"):
+                cmd = ["export", "-", "--from", "llqir", "--to", fmt, *options]
+                with self.subTest(source=filename, fmt=fmt):
+                    opts = dict(inputs={"want": True}) if filename.startswith("first") else dict(input_bits=12)
+                    self.assertEqual(self.invoke(*cmd, text=data).encode(), export(json.loads(data), fmt, **opts))
+        self.invoke("export", EX/"bell.llq", "-o", "output.cpp", status=2)
+        self.assertFalse((self.root/"output.cpp").exists())
+
     def test_live_control(self):
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"21"}'), "1\n")
         self.assertEqual(self.invoke("run", EX/"host-v2.llc", "--inputs", '{"n":"13"}'), "0\n")

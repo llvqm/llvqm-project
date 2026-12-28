@@ -2,7 +2,8 @@ import Driver.Optimize
 import Driver.Warnings
 import Driver.Checkpoint
 import Driver.QIRRead
-import Driver.ControlQIR
+import Driver.DSLExport
+import Driver.ControlText
 
 namespace LLVQM.CLI
 open Lean System
@@ -73,11 +74,30 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
       !["llcir", "llqir", "json", "ir"].contains fmt) && ["compile", "export"].contains a.command then
     usage "use verify for LLCIR 1 or compile LLC 1 to classical IR"
   let bindings ← a.bindings
-  if p.control && ["qir","ll"].contains fmt then
+  let ver := a.value "--qasm-version" "3.0"
+  if fmt != "qasm" && (a.any ["--target","--consumer"] || ver != "3.0") then
+    fail "target, consumer and version require OpenQASM output (use --to qasm)"
+  if p.control && (a.has "--target" || a.value "--consumer" "standard" != "standard") then
+    fail "version 2 control requires a general consumer without a device target"
+  if p.control && ["qir","ll","qasm","cudaq"].contains fmt then
     let inputs ← inputsFor a
     let width ← if a.has "--input-bits" then do pure (some (← a.natural "--input-bits")) else pure none
-    let plan ← ControlIR.plan r ir "qir" bindings inputs width
-    let text ← ControlIR.render plan inputs
+    let target := if fmt == "ll" then "qir" else fmt
+    let plan ← ControlIR.plan r ir target bindings inputs width
+    let text ← if target == "qir" then ControlIR.render plan inputs else ControlText.render plan inputs width ver
+    publishTool r a text.toUTF8 ir info level fmt
+    return 0
+  if a.any ["--inputs", "--input-bits"] then
+    fail "--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output"
+  if !p.control && ["llq","qasm","cudaq"].contains fmt then
+    let text ← match fmt with
+      | "llq" => do DSLExport.render (← Gate.bind r ir bindings)
+      | "cudaq" => Cuda.render r ir bindings
+      | _ => do
+        let physical := a.has "--target"
+        let selected ← if physical then r.kernel ir "kingston" [("bindings",toJson bindings)] else pure ir
+        Qasm.render r selected (if physical then [] else bindings) ver
+          (a.value "--consumer" (if physical then "ibm-composer-v1" else "standard"))
     publishTool r a text.toUTF8 ir info level fmt
     return 0
   if !p.control && ["qir","ll"].contains fmt then
@@ -86,9 +106,9 @@ def exportIR (r : Runtime) (a : Arguments) (p : Program) (info : SourceMap)
     QIR.verifyGenerated graph text
     publishTool r a text.toUTF8 graph info level fmt
     return 0
-  if !["llqir", "llcir", "ir", "json"].contains fmt then fail s!"unsupported export to '{fmt}'"
-  if a.any ["--inputs", "--input-bits"] then
-    fail "--inputs and --input-bits require version 2 OpenQASM, QIR, QPY or CUDA-Q output"
+  if !["llqir", "llcir", "ir", "json"].contains fmt then
+    if p.control then fail s!"unsupported version 2 export to '{fmt}'"
+    fail s!"unsupported export to '{fmt}'"
   ir ← Gate.bind r ir bindings
   if p.control then ir ← r.control ir.compress (fmt == "llcir")
   else if fmt == "llcir" then

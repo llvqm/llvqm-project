@@ -12,6 +12,7 @@ Driver/Binutils.lean
 Driver/Breakpoint.lean
 Driver/Checkpoint.lean
 Driver/Circuit.lean
+Driver/CommandOptions.lean
 Driver/Companion.lean
 Driver/Comparison.lean
 Driver/Compile.lean
@@ -20,7 +21,10 @@ Driver/ControlORC.lean
 Driver/ControlPass.lean
 Driver/ControlQIR.lean
 Driver/ControlSDK.lean
+Driver/ControlText.lean
 Driver/ControlUnits.lean
+Driver/Cuda.lean
+Driver/DSLExport.lean
 Driver/DebugReplay.lean
 Driver/Dependencies.lean
 Driver/DeviceProfile.lean
@@ -53,6 +57,8 @@ Driver/Profile.lean
 Driver/QIR.lean
 Driver/QIRRead.lean
 Driver/QJIT.lean
+Driver/Qasm.lean
+Driver/Quantize.lean
 Driver/Reduction.lean
 Driver/Rewrites.lean
 Driver/Run.lean
@@ -63,6 +69,7 @@ Driver/Selection.lean
 Driver/Source.lean
 Driver/SourceMap.lean
 Driver/Stages.lean
+Driver/Structured.lean
 Driver/Temps.lean
 Driver/Tool.lean
 Driver/Warnings.lean

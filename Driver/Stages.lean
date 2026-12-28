@@ -35,6 +35,16 @@ def Build.additionalInputs (b : Build) (staged : Array String) (device : Bool) :
   return inputs
 
 def Arguments.checkDriver (a : Arguments) : IO Unit := do
+  let common := ["-v","-###","-save-temps","-g","-g0","--passes","-march","-mtune","--inputs",
+    "--calibration","--noise-model","--profile-use","--prefer-estimated","-arch","--lean-sdk","--linker",
+    "-mmacosx-version-min","-o","-I","-L","-l","--root","--check-abi","--abi-profile","--allow-legacy",
+    "--entry","--stage","--max-qubits","--bind"]
+  let modes := ["-E","-c","-S","-M","-MM","-MD","-MMD","-MP","-MF","-MT","-MQ","-fsyntax-only"]
+  for (key, _) in a.options do
+    if key.startsWith "-W" || key.startsWith "-O" || (key.startsWith "-f" && key != "-fsyntax-only") then continue
+    checkOption (common.contains key || a.command == "driver" && modes.contains key) s!"unrecognized arguments: {key}"
+  discard <| a.bindings
+  discard <| a.natural "--max-qubits"
   let linking := !a.any ["--check-abi","--abi-profile","-c","-E","-fsyntax-only","-S","-M","-MM"]
   let nativeLink := linking && a.arch.isEmpty
   checkOption (["","kingston","forte","h2"].contains a.arch) s!"unknown -march: {a.arch}"

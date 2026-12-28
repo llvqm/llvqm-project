@@ -1,4 +1,5 @@
 import Driver.Reduction
+import Driver.CommandOptions
 import Driver.PlacementCost
 import Driver.HostLink
 import Driver.Libraries
@@ -20,6 +21,7 @@ def metadata (r : Runtime) : Json := Json.mkObj [
   ("commands", toJson ["compile", "verify", "run", "export"])]
 
 def tool (r : Runtime) (d : Diagnostics) (a : Arguments) : IO UInt32 := do
+  a.validateTool
   d.input.set a.input
   let fmt ← a.source
   let classicalObject ← if fmt == "oq" && a.input != "-" then do
@@ -56,6 +58,7 @@ def dispatch (d : Diagnostics) (args : List String) : IO UInt32 := do
     IO.println s!"usage: llvqm {a.command} INPUT [options]"
     return 0
   d.input.set a.input
+  a.commonOptions
   discard <| a.warningPolicy
   a.banner
   if Binutils.commands.contains a.command then return ← Binutils.run r d a
@@ -90,7 +93,10 @@ def main (args : List String) : IO UInt32 := do
     let status ← try
         if let .error e := expanded then throw e
         dispatch d rest
-      catch e => d.error e
+      catch e =>
+        if d.format == "text" && e.toString.startsWith "llvqm: error: " then
+          IO.eprintln "usage: llvqm COMMAND [options] INPUT"
+        d.error e
     d.finish rest
     return status
   catch e =>
