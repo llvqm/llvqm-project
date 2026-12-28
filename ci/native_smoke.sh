@@ -41,7 +41,8 @@ invoke() {
         printf 'failed (%s instead of %s) %s\n%s\n%s\n' "$status" "$want" "$*" "$out" "$err" >&2
         exit 1
     fi
-    printf '%s %s %s\n' "$layout" "$status" "$*"
+    local command="$*"
+    printf '%s %s %s\n' "$layout" "$status" "${command//"$home"/HOME}"
 }
 
 invoke 0 '*"python":false*' --version --json
@@ -66,8 +67,8 @@ invoke 0 1 run first-hit-v2.llq --inputs '{"want":true}' --samples .25,.75
 invoke 0 1 run host-v2.llc --inputs '{"n":"21"}'
 invoke 3 '*step_limit*' run host-v2.llc --inputs '{"n":"21"}' --max-steps 0 --json
 for name in Qleisli QPTL; do
-    printf 'llc 1\nimport %s.Proof\n#run (pure true : Circuit Bool)\n' "$name" > leak.llc
-    invoke 1 '*unresolved module*' verify leak.llc
+    printf 'llc 1\nimport %s.Proof\n#run (pure true : Circuit Bool)\n' "$name" > "leak-$name.llc"
+    invoke 1 '*unresolved module*' verify "leak-$name.llc"
 done
 if [[ $layout == embedded ]]; then
     [[ ! -e "$root/lean" && -f "$root/../../lean/bin/lean" ]]

@@ -11,12 +11,14 @@ import subprocess
 import tempfile
 
 import native_bundle as nb
+import native_compat as compat
 from native_bundle import require, save, sha
 
 HOST = {"linux-x64": "linux-x86_64", "windows-wsl2": "linux-x86_64",
         "macos-intel": "macos-x86_64", "macos-arm64": "macos-arm64"}
 SCHEMA = "llvqm.native-test/1"
 SMOKE = Path(__file__).resolve().with_name("native_smoke.sh")
+LAYOUTS = ("standalone", "embedded")
 
 
 def read(path):
@@ -43,14 +45,53 @@ def wsl_identity(listing):
                 machine=platform.machine(), observed=rows[0].strip())
 
 
+def smoke_log(layout):
+    """Require an ordered transcript, including the failures and both import boundaries."""
+    require(layout in LAYOUTS, "unknown layout")
+    steps = ["0 --version --json"]
+    for name in ("parity", "select"):
+        steps.extend([f"0 run {name}.llc", f"0 run changed {name}.llc",
+                      f"0 compile changed {name}.llc -o {name}.llcir", f"0 verify {name}.llcir",
+                      f"2 run {name}.llcir"])
+    steps.extend(["0 run ordered.llc", "0 run ordered.llc --json",
+                  "1 compile hidden.llc -o previous.llcir", "1 compile missing.llc -o previous.llcir",
+                  "1 compile duplicate.llc -o previous.llcir", "0 compile bell.llq -o saved bell.llqir",
+                  "0 verify saved bell.llqir", "0 run saved bell.llqir --samples .25,.25",
+                  "0 run adaptive.llq --samples .25,.75,.25,.75",
+                  '0 run first-hit-v2.llq --inputs {"want":true} --samples .25,.75',
+                  '0 run host-v2.llc --inputs {"n":"21"}',
+                  '3 run host-v2.llc --inputs {"n":"21"} --max-steps 0 --json',
+                  "1 verify leak-Qleisli.llc", "1 verify leak-QPTL.llc"])
+    if layout == "embedded":
+        steps.append("1 run parity.llc -I HOME/foreign")
+    steps.append("offline checks passed")
+    return "".join(f"{layout} {command}\n" for command in steps)
+
+
 def smoke(root, work, layout, log):
     with log.open("xb") as out:
         # A Windows checkout may have CRLF endings. Read in universal newline mode.
         p = subprocess.run(["bash", "-s", "--", root, work, layout], cwd=work.parent,
                            input=SMOKE.read_text().encode(), stdout=out, stderr=subprocess.STDOUT)
-    require(p.returncode == 0 and log.read_text().endswith(f"{layout} offline checks passed\n"),
+    require(p.returncode == 0 and log.read_text() == smoke_log(layout),
             f"offline smoke failed, see {log}")
     return sha(log)
+
+
+def validate_comparison(evidence, layout, manifest):
+    """Recompare every base case independently of the job's pass flag."""
+    backend = evidence["backend"]
+    identity = manifest["identity"]
+    expected = dict(manifest["capabilities"], layout=layout, installation=identity,
+                    componentSha256=manifest["component"]["sha256"])
+    require(backend == expected and backend["buildId"] == manifest["buildId"] and
+            backend["executableSha256"] == identity["executableSha256"] and
+            backend["hostABI"] == identity["abi"] and backend["driver"] == "lean" and
+            backend["python"] is False and sorted(backend["commands"]) == sorted(compat.TOOLS),
+            f"wrong {layout} comparison backend")
+    require(evidence["profile"] == "offline" and evidence["passed"] is True and
+            evidence["differences"] == [] and not compat.compare(read(compat.GOLDEN), evidence, True),
+            f"failed {layout} comparison")
 
 
 def isolation_checks(root, cwd):
@@ -124,15 +165,22 @@ def check(args):
         info = platform.freedesktop_os_release()
         require(info["ID"] == "ubuntu" and info["VERSION_ID"] == "24.04" and
                 "microsoft" not in platform.release().lower(), "expected native Ubuntu 24.04")
-    logs = {}
+    logs, comparisons = {}, {}
     with tempfile.TemporaryDirectory(prefix="LLVQM offline ") as folder:
         work = Path(folder).resolve()
         fresh = nb.extract(payload/(nb.archive_name(host)+".tar.gz"), data, work/"unpack", host)
         root = work/"relocated standalone"
         fresh.rename(root)
-        for layout in ("standalone", "embedded"):
+        for layout in LAYOUTS:
             current = nb.embed(root, work/"combined distribution") if layout == "embedded" else root
             logs[layout] = smoke(current, work/("files "+layout), layout, out/(layout+".log"))
+            workspace = work/("compatibility "+layout)
+            workspace.mkdir()
+            evidence = compat.evaluate(current/"bin/llvqm", workspace, offline=True)
+            receipt = out/(layout+"-cli.json")
+            save(receipt, evidence)
+            validate_comparison(evidence, layout, read(current/"BUNDLE.json"))
+            comparisons[layout] = sha(receipt)
             if wsl:
                 args.mounted.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(prefix="mounted LLVQM ", dir=args.mounted) as mounted:
@@ -149,7 +197,8 @@ def check(args):
                   buildId=data["buildId"], componentSha256=data["componentSha256"],
                   sharedSha256=data["sharedSha256"], archiveSha256=data["archiveSha256"],
                   manifestSha256=data["manifestSha256"], archiveBytes=data["archiveBytes"],
-                  installedBytes=data["installedBytes"], apple=data["apple"], logs=logs, rejected=rejected,
+                  installedBytes=data["installedBytes"], apple=data["apple"], logs=logs, comparisons=comparisons,
+                  rejected=rejected,
                   status="passed", releaseEligible=False)
     save(out/"report.json", report)
     print(json.dumps(report, indent=2))
@@ -187,7 +236,17 @@ def join(folder, tasks, revision, run, build_run):
                 and result["sharedSha256"] == manifest["common"]["sha256"] == identity["sharedSha256"]
                 and result["componentSha256"] == manifest["component"]["sha256"]
                 and result["archiveSha256"] == link["archiveSha256"], f"changed hashes on {job}")
-        expected = {"standalone", "embedded"}
+        expected = set(LAYOUTS)
+        require(result["comparisons"].keys() == expected, f"incomplete CLI checks on {job}")
+        for layout in LAYOUTS:
+            evidence = directory/(layout+"-cli.json")
+            require(sha(evidence) == result["comparisons"][layout], f"changed {layout} CLI check on {job}")
+            comparison = read(evidence)
+            validate_comparison(comparison, layout, manifest)
+            if layout == "standalone":
+                capabilities = nb.canonical(comparison["backend"]) + b"\n"
+                require(nb.package.sha(capabilities) == record["capabilitiesSha256"],
+                        f"wrong packaged capabilities on {job}")
         expected_runner = {"linux-x64": ("Linux", "X64"), "windows-wsl2": ("Windows", "X64"),
                            "macos-arm64": ("macOS", "ARM64"), "macos-intel": ("macOS", "X64")}[job]
         require((result["runnerOS"], result["runnerArch"]) == expected_runner
@@ -201,7 +260,7 @@ def join(folder, tasks, revision, run, build_run):
             require(result["wsl"] is None, f"unexpected WSL record on {job}")
         require(result["logs"].keys() == expected and all(
                 sha(directory/(key+".log")) == result["logs"][key]
-                and (directory/(key+".log")).read_text().endswith(key.split("-")[0]+" offline checks passed\n")
+                and (directory/(key+".log")).read_text() == smoke_log(key.split("-")[0])
                 for key in expected), f"missing or changed smoke logs on {job}")
         require(set(result["rejected"]) == {"missing-standard", "missing-backend", "same-version",
                                             "duplicate", "wrong-host"}, "incomplete negative checks")

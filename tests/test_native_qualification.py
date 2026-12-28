@@ -33,15 +33,30 @@ class Matrix(unittest.TestCase):
         component = nb.table({"backend": dict(mode=0o755, bytes=1, sha256="c"*64)}, ".")
         identity = dict(platform=host, revision=REVISION, leanPin=nb.PIN, leanCommit=nb.LEAN_COMMIT,
                         sdkArchiveVerified=True, leanArchiveSha256=nb.HOSTS[host][3], sourceSha256="d"*64,
-                        sharedSha256=common["sha256"])
+                        sharedSha256=common["sha256"], executableSha256="c"*64, abi=nb.HOSTS[host][2])
         build_id = nb.package.sha(nb.canonical(identity))
+        capabilities = dict(schema="llvqm.capabilities/1", driver="lean", python=False,
+                            commands=sorted(q.compat.TOOLS), buildId=build_id, executableSha256="c"*64,
+                            hostABI=identity["abi"])
         nb.save(out/"BUNDLE.json", dict(schema=nb.SCHEMA, identity=identity, common=common, component=component,
-                                        buildId=build_id))
+                                        buildId=build_id, capabilities=capabilities))
+        comparisons = {}
+        for layout in q.LAYOUTS:
+            comparison = q.read(q.compat.GOLDEN)
+            for name in q.compat.LLVM:
+                del comparison["cases"][name]
+            backend = dict(capabilities, installation=identity, layout=layout, componentSha256=component["sha256"])
+            comparison.update(backend=backend, profile="offline", passed=True, differences=[])
+            path = out/(layout+"-cli.json")
+            nb.save(path, comparison)
+            comparisons[layout] = q.sha(path)
+            if layout == "standalone":
+                capabilities_hash = nb.package.sha(nb.canonical(backend) + b"\n")
         details = dict(identity=identity, host=host, buildId=build_id, archiveSha256=archive or build_id,
                        manifestSha256=q.sha(out/"BUNDLE.json"), componentSha256=component["sha256"],
                        sharedSha256=common["sha256"], archiveBytes=10, installedBytes=20,
                        apple="pending" if host.startswith("macos") else "inapplicable")
-        nb.save(out/"record.json", dict(schema=nb.RECORD, **details))
+        nb.save(out/"record.json", dict(schema=nb.RECORD, capabilitiesSha256=capabilities_hash, **details))
         q.binding(out/"record.json", out/"binding.json", REVISION, BUILD_RUN,
                   artifact or str(100+list(nb.HOSTS).index(host)))
         runner, arch = RUNNERS[job]
@@ -53,11 +68,11 @@ class Matrix(unittest.TestCase):
         logs = {}
         for key in keys:
             path = out/(key+".log")
-            path.write_text(key.split("-")[0]+" offline checks passed\n")
+            path.write_text(q.smoke_log(key.split("-")[0]))
             logs[key] = q.sha(path)
         nb.save(out/"report.json", dict(**details, schema=q.SCHEMA, status="passed", job=job, run=RUN, attempt="1",
                 binding=q.read(out/"binding.json"), runnerOS=runner, runnerArch=arch, machine=nb.HOSTS[host][1],
-                wsl=wsl, logs=logs, rejected=["missing-standard", "missing-backend", "same-version",
+                wsl=wsl, logs=logs, comparisons=comparisons, rejected=["missing-standard", "missing-backend", "same-version",
                                              "duplicate", "wrong-host"], releaseEligible=False))
 
     def join(self):
@@ -96,10 +111,43 @@ class Matrix(unittest.TestCase):
             q.save(out/"report.json", report)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.join()
-        for name in ["standalone-mounted.log", "embedded.log", "record.json", "BUNDLE.json"]:
+        for name in ["standalone-mounted.log", "embedded.log", "standalone-cli.json", "embedded-cli.json",
+                     "record.json", "BUNDLE.json"]:
             self.write("windows-wsl2", "linux-x86_64")
             (out/name).write_text("changed\n")
             with self.subTest(file=name), self.assertRaises(ValueError):
+                self.join()
+
+    def test_partial_smoke_or_comparison_with_fresh_digest(self):
+        out = self.root/"report-windows-wsl2"
+        for key in ("standalone", "embedded-mounted"):
+            self.write("windows-wsl2", "linux-x86_64")
+            path = out/(key+".log")
+            path.write_text(path.read_text().split("\n", 1)[1])
+            report = q.read(out/"report.json")
+            report["logs"][key] = q.sha(path)
+            q.save(out/"report.json", report)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "smoke"):
+                self.join()
+        for mutation in ("missing", "changed", "wrong build", "wrong layout", "missing layout"):
+            self.write("windows-wsl2", "linux-x86_64")
+            path = out/"embedded-cli.json"
+            comparison = q.read(path)
+            if mutation == "missing":
+                del comparison["cases"]["typed-failure"]
+            elif mutation == "changed":
+                comparison["cases"]["change-select"]["sha256"] = "a"*64
+            elif mutation == "wrong build":
+                comparison["backend"]["buildId"] = "8"*64
+            elif mutation == "wrong layout":
+                comparison["backend"]["layout"] = "standalone"
+            q.save(path, comparison)
+            report = q.read(out/"report.json")
+            report["comparisons"]["embedded"] = q.sha(path)
+            if mutation == "missing layout":
+                del report["comparisons"]["standalone"]
+            q.save(out/"report.json", report)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 self.join()
 
     def test_wsl2_distribution_version_kernel_and_architecture(self):

@@ -135,7 +135,13 @@ An incompatible, extra or missing module is an installation failure.
 
 Build once on [each native runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 The four independent jobs test both layouts after relocation and retain
-their logs even if another host fails. The Windows job starts on
+their logs even if another host fails. For each layout the shell test runs
+through a symlink with an empty tool path. The test job also produces
+`standalone-cli.json` and `embedded-cli.json` using the 50 offline cases
+from the [command comparison](NativeCompatibility.md). Python runs the test
+harness outside the installed product. The join step checks each transcript
+in order, verifies both backend identities against the manifest and compares
+each case with the released reference again. The Windows job starts on
 `windows-2025` with a [pinned WSL setup](https://github.com/Vampire/setup-wsl/tree/fc4d9e2eb0a12858619ff57393e643d71ce769cd).
 GitHub [does not guarantee nested virtualization](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
 If provisioning fails, retain `infrastructure.txt`. On the same trusted
