@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -22,6 +23,7 @@ import package
 SCHEMA = "llvqm.native-bundle/1"
 RECORD = "llvqm.native-record/1"
 CHECKER = "bin/llvqm-inventory"
+LAUNCHERS = ("qar", "qlink", "qnm", "qobjdump", "qsize", "qstrip")
 HOSTS = {
     "macos-arm64": ("Darwin", "arm64", "macOS 15", "49acada8749ad1343eff1224a3d2510ac61ed53363d37b5e738e8c587e7deabd"),
     "macos-x86_64": ("Darwin", "x86_64", "macOS 15", "476f9dcf7bee6a070e39a6b15cab7ada48b0086bd91d6e61aa1a454d3da409ce"),
@@ -162,6 +164,9 @@ def dynamic_images(root, host):
                         *(root/"lib").glob("*.dylib" if mac else "*.so"),
                         *(root/"lean/lib/lean").glob("*.dylib" if mac else "*.so")]):
         name = path.relative_to(root).as_posix()
+        if path.parent == root/"bin" and path.name in LAUNCHERS:
+            require(path.read_bytes().startswith(b"#!/bin/sh\n"), f"unexpected launcher {name}")
+            continue
         if mac:
             require(run("lipo", "-archs", path) == cpu, f"wrong architecture {name}")
             info = run("otool", "-l", path)
@@ -191,10 +196,33 @@ def dynamic_images(root, host):
     return images
 
 
+def runtime_sources(source, built, root):
+    """Rebuild the macOS runtime from exactly Lake's ordered archive members."""
+    response = Path("lib/libllvqm_LLVQM.a.rsp")
+    files = []
+    for member in shlex.split((built/response).read_text()):
+        require(member.endswith(".c.o.export"), f"invalid archive input {member}")
+        src = (source/member.removesuffix(".o.export")).resolve(strict=True)
+        rel = src.relative_to((built/"ir").resolve())
+        require(rel.parts[0] == "LLVQM" or rel == Path("LLVQM.c"), f"unexpected runtime unit {rel}")
+        copy(src, root/"ir"/rel)
+        files.append("ir/"+rel.as_posix()+".o.export")
+    require(files and len(files) == len(set(files)), "invalid runtime member list")
+    (root/response).write_text("".join(shlex.quote(p)+"\n" for p in files))
+    (root/response).chmod(0o644)
+    # The subset of units needed by portable control programs depends on
+    # import names. Discard workstation-specific paths from the Lake setup.
+    setup = Path("ir/LLVQM/Control/PortableMain.setup.json")
+    source_setup = json.loads((built/setup).read_bytes())
+    save(root/setup, dict(name=source_setup["name"], importArts=dict.fromkeys(source_setup["importArts"], [])))
+
+
 def component_payload(source, prefix, root, host, env):
     built = source/".lake/build"
     for tool in ("llvqm", "llvqm-checker"):
         copy(built/"bin"/tool, root/"bin"/tool, True)
+    for tool in LAUNCHERS:
+        copy(source/"bin"/tool, root/"bin"/tool, True)
     for module in [source/"LLVQM.lean", *(source/"LLVQM").rglob("*.lean")]:
         name = module.relative_to(source).with_suffix(".olean")
         copy(built/"lib/lean"/name, root/"lib/lean"/name)
@@ -219,6 +247,8 @@ def component_payload(source, prefix, root, host, env):
     else:
         copy(built/"lib"/shared, root/"lib"/shared, True)
     copy(built/"lib/libllvqm_LLVQM.a", root/"lib/libllvqm_LLVQM.a")
+    if host.startswith("macos"):
+        runtime_sources(source, built, root)
     for name in ("PortableMain.c", "HostMain.c"):
         copy(built/"ir/LLVQM/Control"/name, root/"native"/name)
     rust = linker_bundle.build(source, host, env)
@@ -303,6 +333,7 @@ def validate(root, *, embedded=False):
             "wrong installed Lean inventory")
     files = tree(root, component=True)
     require({"bin/llvqm", "bin/llvqm-checker", CHECKER, "bin/llvqm-link", "lib/lean/LLVQM.olean",
+             *("bin/"+name for name in LAUNCHERS), "native/PortableMain.c", "native/HostMain.c",
              "lib/lean/LLVQM/ClassicalFrontend.olean", "lib/lean/LLVQM/Control/Frontend.olean",
              "LICENSE", "NOTICE", "third-party/NOTICE.md"} <= files.keys(), "incomplete native installation")
     require(table(files, ".") == data["component"] and identity["executableSha256"] == files["bin/llvqm"]["sha256"],

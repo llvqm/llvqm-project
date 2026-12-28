@@ -2,10 +2,10 @@
 set -eu
 script=$0
 while [ -L "$script" ]; do
-  link=$(readlink "$script")
+  link=$(/usr/bin/readlink "$script")
   case $link in
     /*) script=$link ;;
-    *) script=$(dirname -- "$script")/$link ;;
+    *) script=$(/usr/bin/dirname -- "$script")/$link ;;
   esac
 done
-exec "$(dirname -- "$script")/llvqm" qobjdump "$@"
+exec "$(/usr/bin/dirname -- "$script")/llvqm" qobjdump "$@"

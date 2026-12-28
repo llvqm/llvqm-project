@@ -1,6 +1,7 @@
 """Exercise native installation checks on small local fixture inventories."""
 import copy
 import hashlib
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -140,6 +141,40 @@ class NativeInventory(unittest.TestCase):
         foreign.write_text("pass\n")
         with self.assertRaisesRegex(ValueError, "Python"):
             bundle.tree(self.root, component=True)
+
+    def test_cross_sdk_sources_are_ordered_and_relocatable(self):
+        built = self.top/"staged source"/".lake/build"
+        ir = built/"ir/LLVQM/Control"
+        ir.mkdir(parents=True)
+        (built/"lib").mkdir()
+        (self.root/"lib").mkdir()
+        response = Path("lib/libllvqm_LLVQM.a.rsp")
+        items = [ir/"Standalone.c", built/"ir/LLVQM.c"]
+        for path in items:
+            path.write_text("/* generated */")
+        (built/response).write_text("".join(f'"{p}.o.export"\n' for p in items))
+        setup = dict(name="LLVQM.Control.PortableMain",
+                     importArts={"LLVQM.Control.Standalone": [[str(self.top/"temporary")]]})
+        (ir/"PortableMain.setup.json").write_text(json.dumps(setup))
+        bundle.runtime_sources(self.top/"staged source", built, self.root)
+        self.assertEqual((self.root/response).read_text().splitlines(), [
+            "ir/LLVQM/Control/Standalone.c.o.export", "ir/LLVQM.c.o.export"])
+        relocated = self.root/"ir/LLVQM/Control/PortableMain.setup.json"
+        self.assertEqual(json.loads(relocated.read_text())["importArts"], {"LLVQM.Control.Standalone": []})
+        (built/response).write_text(f'"{self.binary}.o.export"\n')
+        with self.assertRaisesRegex(ValueError, "archive input"):
+            bundle.runtime_sources(self.top/"staged source", built, self.root)
+
+    def test_tool_launchers_with_empty_path(self):
+        self.binary.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+        for name in bundle.LAUNCHERS:
+            wrapper = self.binary.parent/name
+            bundle.copy(ROOT/"bin"/name, wrapper, True)
+            link = self.top/(name+" symlink")
+            link.symlink_to(wrapper.relative_to(self.top))
+            args = [link, "file with spaces.oq", "--", "-leading"]
+            result = subprocess.check_output(args, env={"PATH": ""}, text=True)
+            self.assertEqual(result.splitlines(), [name, *args[1:]])
 
 
 if __name__ == "__main__":
