@@ -225,6 +225,7 @@ ci/linux/mimalloc/LICENSE
 ci/linux_bundle.py
 ci/macos/README.md
 ci/macos/Rehearsal.md
+ci/macos_notary.py
 ci/macos_rehearsal.py
 ci/native_bundle.py
 ci/native_compat.py

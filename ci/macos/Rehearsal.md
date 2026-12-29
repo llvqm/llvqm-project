@@ -48,9 +48,9 @@ Apple submission occurs. CI rechecks the freshly staged input and retains only
 `receipt.json` and `preflight.json`. That self-check grants no signing approval.
 
 The receipt's build, machine and package digests apply only to the named
-target and revision. Missing receipts mean unverified. The unit tests in
-`tests/test_macos_rehearsal.py` exercise wrong CPU, translation, changed
-inputs, missing identities and the separation of the two workflows.
+target and revision. Missing receipts mean unverified. Each CI job also checks that the other CPU, a modified copy and a missing
+Application identity fail before a credential lookup. The unit tests cover
+translation and the separation of the two workflows.
 
 ## Review the input and optionally sign locally
 
@@ -91,10 +91,68 @@ shasum -a 256 "$work/signed/rehearsal.signed.pkg"
 
 Keep the signed package and `signing.json` private. A local signing receipt
 has stage `local-signing`, with notarization and installation pending.
-The protected workflow below starts again from its reviewed **unsigned**
-input. Its signed bytes and any notary decision must be tracked separately.
+The local procedure below can use these exact signed bytes. The protected
+workflow at the end instead starts from the reviewed unsigned input and
+records a separate signing and submission.
 
-## Later, only for an authorized private rehearsal
+## Notarize a previously signed rehearsal on the local Mac
+
+Use a trusted checkout of this procedure and the exact private artifacts
+from `sign-local`. It is safe to run the check on an earlier recorded
+rehearsal. Take the two SHA-256 values from an independent review of the
+signed package and its signing record. A checksum copied from an untrusted
+download cannot establish approval. Run on the matching native host.
+
+```sh
+set -- --target "$target" --revision "$revision" --input "$work/signed" \
+    --signing-sha256 "$signing_sha256" --signed-sha256 "$signed_sha256"
+python3.12 -B ci/macos_notary.py check "$@"
+```
+
+This command verifies the installer and both Developer ID signatures,
+their team, timestamps, hardened runtime, inventory and expanded Bell run.
+It needs no Apple service credentials. The following commands are separate
+manual actions. Only proceed after authorizing Apple to receive this exact
+private package. Keep records in one persistent, private directory across
+all attempts. Never store these records in a checkout or CI artifacts.
+
+Use a Keychain profile for the same Apple team. To create one locally,
+pick a fresh profile name. An existing name will be overwritten. Supply
+the app-specific password only at the secure terminal prompt. Alternatively
+use the App Store Connect key options in `xcrun notarytool help store-credentials`.
+Keep the key and account details off the command logs and out of this project.
+
+```sh
+# One-time setup, only if this profile does not already exist.
+xcrun notarytool store-credentials "$new_profile" --apple-id "$apple_id" --team-id "$team_id"
+```
+
+Select the profile privately in `LLVQM_NOTARY_PROFILE`. Submit once and
+resume with `finish`, including after a timeout.
+
+```sh
+python3.12 -B ci/macos_notary.py submit "$@" --records "$records"
+python3.12 -B ci/macos_notary.py finish "$@" --records "$records"
+```
+
+- `submit` checks access, reserves `$records/$signed_sha256` and saves
+  the reviewed bytes, request, upload digest and submission ID there.
+  An interrupted upload with no ID needs manual reconciliation against
+  Apple's history. Keep that directory and do not switch to a new one.
+- `finish` cannot upload. It matches the recorded ID, Apple's status and
+  log, and the SHA-256 of the submitted bytes. A rejection or warning
+  leaves the log available for review and stops processing. Retain the
+  original log even after acceptance.
+- On success, `finished/rehearsal.stapled.pkg` is a separate copy. The
+  command validates the ticket and package signature, checks Gatekeeper,
+  then reopens and runs the signed payload. `finished/receipt.json` records
+  both digests. Installation remains pending. This procedure never runs
+  an administrator command or creates a release asset.
+
+See Apple's [notarization instructions](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+and [distribution guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+
+## Protected rehearsal with a native installation check
 
 1. Use an isolated, disposable Mac with the target label, Xcode, Python 3.12
    and a reviewed checkout of the exact main commit. Restrict the runner group

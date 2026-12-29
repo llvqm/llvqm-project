@@ -110,7 +110,7 @@ REQUIRED = V013_REQUIRED | {
     )),
     ".github/workflows/macos-rehearsal.yml",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
-    "ci/macos_rehearsal.py", "tests/test_macos_rehearsal.py", "ci/macos/Rehearsal.md",
+    "ci/macos_rehearsal.py", "ci/macos_notary.py", "tests/test_macos_rehearsal.py", "ci/macos/Rehearsal.md",
     "ci/linker_bundle.py", "ci/macos/README.md", "python/llvqm/rust_link.py", "python/llvqm/control_runtime.py",
     "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
     *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),

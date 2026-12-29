@@ -51,6 +51,8 @@ def write(path, data):
     with path.open("x", encoding="utf-8") as out:
         json.dump(data, out, indent=2, sort_keys=True)
         out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
 
 
 def run(*args, cwd=package.BASE, env=None, text=None, private=False):
@@ -296,15 +298,19 @@ def verify_code(path, application, team):
     run("/usr/bin/codesign", "--verify", "--strict", path, private=True)
     display = subprocess.run(["/usr/bin/codesign", "--display", "--verbose=4", path],
                              check=True, text=True, capture_output=True).stderr.splitlines()
-    require("TeamIdentifier="+team in display and "Authority="+application in display and
+    require("TeamIdentifier="+team in display and
+            any(s.startswith("Authority=Developer ID Application: ") and s.endswith(" ("+team+")")
+                and (application is None or s == "Authority="+application) for s in display) and
             any(s.startswith("Timestamp=") and s != "Timestamp=" for s in display) and
             any("flags=" in s and "runtime" in s for s in display), "unexpected Developer ID code signature")
 
 
 def verify_installer(pkg, installer):
     details = run("/usr/sbin/pkgutil", "--check-signature", pkg, env=dict(os.environ, LC_ALL="C"), private=True)
-    require(any(s.strip() == "1. " + installer for s in details.splitlines()) and
+    matches = re.findall(r"(?m)^\s*1\. (Developer ID Installer: [^\r\n]+ \(([A-Z0-9]{10})\))\s*$", details)
+    require(len(matches) == 1 and (installer is None or matches[0][0] == installer) and
             "Signed with a trusted timestamp" in details, "unexpected installer identity or timestamp")
+    return matches[0]
 
 
 def sign_package(root, dry, work, signed, team, application, installer):
@@ -358,27 +364,87 @@ def sign_local(args):
     return receipt
 
 
-def notarize(submitted, digest, profile):
-    # Persist the upload ID *before* waiting. A timeout must not lose the ID.
-    output = submitted.parent
-    require(sha(submitted) == digest, "signed package changed before submission")
-    write(output/"upload.json", dict(submittedSha256=digest))
-    options = ("--keychain-profile", profile, "--output-format", "json")
-    reply = json.loads(run("/usr/bin/xcrun", "notarytool", "submit", submitted, "--no-wait",
-                           *options, private=True))
-    job = reply["id"]
-    require(re.fullmatch("[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", job),
+def notary_profile():
+    profile = os.environ.get("LLVQM_NOTARY_PROFILE", "")
+    require(profile and profile == profile.strip() and not profile.startswith("-")
+            and profile.isprintable(), "missing or invalid notary profile")
+    return profile
+
+
+def submission_id(value):
+    # The log may use uppercase hex even when the CLI prints lowercase.
+    require(isinstance(value, str) and
+            re.fullmatch("[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", value),
             "invalid submission identifier")
+    return value.lower()
+
+
+def submit(submitted, digest, profile):
+    """Reserve before upload. Fail closed on an interrupted or repeated submission."""
+    output = submitted.parent
+    require(not submitted.is_symlink() and sha(submitted) == digest, "signed package changed before submission")
+    write(output/"upload.json", dict(submittedSha256=digest))
+    reply = json.loads(run("/usr/bin/xcrun", "notarytool", "submit", submitted, "--no-wait",
+                           "--keychain-profile", profile, "--output-format", "json", private=True))
+    job = submission_id(reply["id"])
     write(output/"submission.json", dict(id=job, status="submitted", submittedSha256=digest))
-    status = json.loads(run("/usr/bin/xcrun", "notarytool", "wait", job, "--timeout", "60m",
-                            *options, private=True))
+    require(sha(submitted) == digest, "signed package changed during submission")
+    return job
+
+
+def wait_for_acceptance(submitted, digest, profile):
+    """Resume an existing request. Never upload from this path."""
+    output = submitted.parent
+    require(not submitted.is_symlink() and sha(submitted) == digest, "submitted package changed")
+    require(json.loads((output/"upload.json").read_bytes()) == dict(submittedSha256=digest),
+            "wrong pending upload")
+    receipt = json.loads((output/"submission.json").read_bytes())
+    job = submission_id(receipt["id"])
+    require(receipt["status"] == "submitted" and receipt["submittedSha256"] == digest,
+            "submission belongs to different bytes")
+    options = ("--keychain-profile", profile, "--output-format", "json")
+    try:
+        status = json.loads(run("/usr/bin/xcrun", "notarytool", "wait", job, "--timeout", "60m",
+                                *options, private=True))
+    except ValueError:
+        # A timeout does not cancel the request. Some versions also exit
+        # nonzero on rejection. Fetch its log if a final status is available.
+        status = json.loads(run("/usr/bin/xcrun", "notarytool", "info", job, *options, private=True))
+    require(submission_id(status["id"]) == job, "wrong notary response ID")
+    require(status["status"] in ("Accepted", "Invalid", "Rejected"),
+            "notarization pending, resume the saved submission")
     log = output/"notary-log.json"
-    run("/usr/bin/xcrun", "notarytool", "log", job, "--keychain-profile", profile, log, private=True)
+    if not log.exists():
+        with tempfile.TemporaryDirectory(dir=output) as folder:
+            fresh = Path(folder)/"log.json"
+            run("/usr/bin/xcrun", "notarytool", "log", job, "--keychain-profile", profile, fresh, private=True)
+            # Retain even an invalid submission's original Apple log for diagnosis.
+            json.loads(fresh.read_bytes())
+            fresh.rename(log)
+    require(not log.is_symlink() and log.is_file(), "invalid notary log")
     record = json.loads(log.read_bytes())
-    require(status["id"] == job == record["jobId"] and status["status"] == record["status"] == "Accepted"
-            and record["sha256"] == digest == sha(submitted), "notary did not accept these exact bytes")
+    require(submission_id(record["jobId"]) == job and status["status"] == record["status"] == "Accepted"
+            and record["sha256"].lower() == digest == sha(submitted), "notary did not accept these exact bytes")
     require(record["issues"] in (None, []), "review notary findings before continuing")
     return job, sha(log)
+
+
+def notarize(submitted, digest, profile):
+    submit(submitted, digest, profile)
+    return wait_for_acceptance(submitted, digest, profile)
+
+
+def staple(submitted, digest, final, installer):
+    require(not os.path.lexists(final), "choose a new stapled output")
+    shutil.copyfile(submitted, final)
+    require(sha(final) == digest, "package changed before stapling")
+    run("/usr/bin/xcrun", "stapler", "staple", final, private=True)
+    run("/usr/bin/xcrun", "stapler", "validate", final, private=True)
+    verify_installer(final, installer)
+    run("/usr/sbin/spctl", "--assess", "--type", "install", final, private=True)
+    final_digest = sha(final)
+    require(sha(submitted) == digest and final_digest != digest, "invalid stapling result")
+    return final_digest
 
 
 def private_rehearsal(args):
@@ -402,13 +468,7 @@ def private_rehearsal(args):
         digest, signed_files = sign_package(root, dry, work, submitted, team, application, installer)
         job, log_digest = notarize(submitted, digest, profile)
         final = output/"rehearsal.stapled.pkg"
-        shutil.copyfile(submitted, final)
-        require(sha(final) == digest, "package changed before stapling")
-        run("/usr/bin/xcrun", "stapler", "staple", final, private=True)
-        run("/usr/bin/xcrun", "stapler", "validate", final, private=True)
-        verify_installer(final, installer)
-        run("/usr/sbin/spctl", "--assess", "--type", "install", final, private=True)
-        final_digest = sha(final)
+        final_digest = staple(submitted, digest, final, installer)
         (work/"final").mkdir()
         expand(final, work/"final", header, system["cpu"], signed_files)
         require(not installed.exists() and installed.resolve() == installed and sha(final) == final_digest,

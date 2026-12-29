@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(ROOT/"ci"), *sys.path]):
     import macos_rehearsal as rehearsal
+    import macos_notary as notary
 
 ARM, INTEL = "aarch64-apple-darwin", "x86_64-apple-darwin"
 REV = "a"*40
@@ -225,8 +226,9 @@ class MacRehearsal(unittest.TestCase):
             signed.write_bytes(b"fake payload")
             digest = rehearsal.sha(signed)
             with patch.object(rehearsal, "run", side_effect=[json.dumps(dict(id=job)),
-                                                            ValueError("timeout")]) as command:
-                with self.assertRaisesRegex(ValueError, "timeout"):
+                                                            ValueError("timeout"),
+                                                            json.dumps(dict(id=job, status="In Progress"))]) as command:
+                with self.assertRaisesRegex(ValueError, "pending"):
                     rehearsal.notarize(signed, digest, "fixture")
                 self.assertIn("--no-wait", command.call_args_list[0].args)
                 self.assertEqual(command.call_args_list[1].args[2:4], ("wait", job))
@@ -234,10 +236,10 @@ class MacRehearsal(unittest.TestCase):
                                  dict(id=job, status="submitted", submittedSha256=digest))
                 with self.assertRaises(FileExistsError):
                     rehearsal.notarize(signed, digest, "fixture")
-                self.assertEqual(command.call_count, 2)
+                self.assertEqual(command.call_count, 3)
 
     def test_notary_log_must_match_both_submission_and_digest(self):
-        job = "00000000-1111-2222-3333-444444444444"
+        job = "abcde012-1111-2222-3333-444444444444"
         for change in ({}, {"status": "Invalid"}, {"issues": [{"severity": "warning"}]},
                        {"jobId": "different"}, {"sha256": "0"*64}):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
@@ -245,7 +247,7 @@ class MacRehearsal(unittest.TestCase):
                 signed.write_bytes(b"fake archive")
                 digest = rehearsal.sha(signed)
                 log = Path(tmp)/"notary-log.json"
-                body = dict(jobId=job, status="Accepted", sha256=digest, issues=None)
+                body = dict(jobId=job.upper(), status="Accepted", sha256=digest.upper(), issues=None)
                 rehearsal.write(log, dict(body, **change))
                 replies = [json.dumps(dict(id=job)), json.dumps(dict(id=job, status="Accepted")), ""]
                 with patch.object(rehearsal, "run", side_effect=replies) as call:
@@ -255,3 +257,176 @@ class MacRehearsal(unittest.TestCase):
                     else:
                         self.assertEqual(rehearsal.notarize(signed, digest, "fixture"), (job, rehearsal.sha(log)))
                     self.assertTrue(all(c.kwargs["private"] for c in call.call_args_list))
+
+
+class NotaryLifecycle(unittest.TestCase):
+    """Simulated notary and ticket responses. No credential or network access."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name)
+        self.pkg = folder/"rehearsal.signed.pkg"
+        self.pkg.write_bytes(b"reviewed bytes")
+        self.digest = rehearsal.sha(self.pkg)
+        data = dict(dry_receipt("a"*64), stage="local-signing", developerID="verified",
+                    signedSha256=self.digest, signedFiles={}, signedLaunch=LAUNCH, signerHost={"cpu": "arm64"})
+        rehearsal.write(folder/"signing.json", data)
+        self.args = SimpleNamespace(input=folder, records=folder/"private", revision=REV, target=ARM,
+                                    signing_sha256=rehearsal.sha(folder/"signing.json"),
+                                    signed_sha256=self.digest, action="check")
+        self.output = self.args.records/self.digest
+        self.job = "abcd1234-1234-5678-9123-0123456789ab"
+        self.events = []
+        self.status = "Accepted"
+        self.log = dict(jobId=self.job.upper(), status="Accepted", sha256=self.digest, issues=[])
+        for item in [patch.dict(rehearsal.os.environ, {}, clear=True),
+                     patch.object(rehearsal, "host", return_value={"cpu": "arm64"}),
+                     patch.object(rehearsal, "verify_installer", return_value=("installer", TEAM)),
+                     patch.object(notary, "rehearsal_package"), patch.object(rehearsal, "run", self.invoke)]:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def invoke(self, exe, command, action, *args, **kwargs):
+        self.assertTrue(kwargs["private"])
+        if exe == "/usr/sbin/spctl":
+            self.assertEqual((command, action, args[0]), ("--assess", "--type", "install"))
+            self.events.append("Gatekeeper")
+            return ""
+        self.assertEqual(exe, "/usr/bin/xcrun")
+        self.events.append(action)
+        if command == "stapler":
+            if action == "staple":
+                args[0].write_bytes(args[0].read_bytes()+b"-ticket")
+            return ""
+        self.assertEqual(command, "notarytool")
+        self.assertIn("--keychain-profile", args)
+        if action == "history":
+            return "{}"
+        if action == "submit":
+            self.assertTrue((self.output/"upload.json").exists())
+            self.assertEqual(rehearsal.sha(args[0]), self.digest)
+            return json.dumps(dict(id=self.job))
+        self.assertEqual(args[0], self.job)
+        if action == "wait":
+            return json.dumps(dict(id=self.job, status=self.status))
+        self.assertEqual(action, "log")
+        rehearsal.write(args[-1], self.log)
+        return ""
+
+    def start(self):
+        rehearsal.os.environ["LLVQM_NOTARY_PROFILE"] = "fixture-private"
+        self.args.action = "submit"
+        self.assertEqual(notary.process(self.args)["status"], "submitted")
+        self.args.action = "finish"
+
+    def test_check_needs_no_profile_and_rejects_changes(self):
+        self.assertEqual(notary.process(self.args)["status"], "checked")
+        for key, value in (("target", INTEL), ("signing_sha256", "0"*64), ("revision", "b"*40),
+                           ("signed_sha256", "c"*64)):
+            with patch.object(self.args, key, value), self.assertRaises(ValueError):
+                notary.process(self.args)
+        self.args.action = "submit"
+        with self.assertRaisesRegex(ValueError, "notary profile"):
+            notary.process(self.args)
+        self.pkg.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "signed package differs"):
+            notary.process(self.args)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.events, [])
+
+    def test_one_upload_can_resume_and_staple_without_installing(self):
+        self.start()
+        with patch.object(self.args, "action", "submit"), self.assertRaisesRegex(ValueError, "reserved"):
+            notary.process(self.args)
+        self.status = "In Progress"
+        with self.assertRaisesRegex(ValueError, "pending"):
+            notary.process(self.args)
+        self.status = "Accepted"
+        result = notary.process(self.args)
+        self.assertEqual(result["notarization"], "Accepted")
+        self.assertEqual(result["installation"], "pending")
+        self.assertFalse(result["releaseEligible"])
+        self.assertEqual(result["submittedSha256"], rehearsal.sha(self.pkg))
+        self.assertEqual(result["stapledSha256"], rehearsal.sha(self.output/"finished/rehearsal.stapled.pkg"))
+        self.assertNotEqual(result["submittedSha256"], result["stapledSha256"])
+        self.assertEqual(self.events, ["history", "submit", "wait", "wait", "log", "staple", "validate", "Gatekeeper"])
+        for path in self.output.rglob("*.json"):
+            self.assertNotIn("fixture-private", path.read_text())
+        with self.assertRaisesRegex(ValueError, "already finished"):
+            notary.process(self.args)
+
+    def test_bad_receipt_or_different_submitted_bytes_stop_before_apple(self):
+        self.start()
+        path = self.output/"submission.json"
+        old = path.read_bytes()
+        for change in (dict(id="not a uuid"), dict(status="pending"), dict(submittedSha256="d"*64)):
+            path.write_text(json.dumps(dict(json.loads(old), **change)))
+            with self.assertRaises(ValueError):
+                notary.process(self.args)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            notary.process(self.args)
+        path.write_bytes(old)
+        (self.output/"submitted.pkg").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "submitted bytes changed"):
+            notary.process(self.args)
+        self.assertEqual(self.events, ["history", "submit"])
+
+    def test_refusal_keeps_log_and_never_staples(self):
+        self.start()
+        self.status = self.log["status"] = "Invalid"
+        with self.assertRaisesRegex(ValueError, "not accept"):
+            notary.process(self.args)
+        self.assertEqual(json.loads((self.output/"notary-log.json").read_bytes()), self.log)
+        self.assertNotIn("staple", self.events)
+        self.assertFalse((self.output/"finished").exists())
+
+    def test_no_local_upload_from_ci(self):
+        rehearsal.os.environ["CI"] = "true"
+        with self.assertRaisesRegex(ValueError, "manual local"):
+            self.start()
+        self.assertEqual(self.events, [])
+
+
+def exercise_native_preflight(folder):
+    """Run the three refusal cases against real CI inputs, without credentials."""
+    import shutil
+    import subprocess
+    source = Path(folder)
+    raw = source/"receipt.json"
+    data = json.loads(raw.read_bytes())
+    pre = json.loads((source/"preflight.json").read_bytes())
+    target = data["target"]
+    require = rehearsal.require
+    require(pre["inventory"] == "verified" and pre["identityAccess"] == pre["profileAccess"] == "unchecked"
+            and pre["target"] == target and pre["revision"] == data["revision"]
+            and pre["receiptSha256"] == rehearsal.sha(raw)
+            and pre["unsignedSha256"] == data["unsignedSha256"], "expected credential-free preflight")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        def reject(reason, cpu, path, *options):
+            env = dict(HOME=tmp, PATH="/usr/bin:/bin:/usr/sbin:/sbin", LLVQM_TEAM_ID=TEAM)
+            result = subprocess.run([sys.executable, "-B", ROOT/"ci/macos_rehearsal.py", "preflight",
+                                     "--revision", data["revision"], "--target", cpu, "--input", path,
+                                     "--receipt-sha256", pre["receiptSha256"],
+                                     "--unsigned-sha256", pre["unsignedSha256"], "--output", work/"unexpected",
+                                     *options], cwd=ROOT, env=env, capture_output=True, text=True)
+            require(result.returncode == 2 and result.stderr.rstrip().endswith("error: "+reason)
+                    and not (work/"unexpected").exists(), "expected refusal for "+reason)
+            print("Rejected", reason)
+
+        reject("wrong native host", INTEL if target == ARM else ARM, source)
+        changed = work/"changed"
+        shutil.copytree(source, changed)
+        with (changed/"rehearsal.unsigned.pkg").open("ab") as pkg:
+            pkg.write(b"x")
+        reject("unsigned input differs from the approved package", target, changed)
+        reject("missing or invalid Developer ID Application identity", target, source, "--credentials", "signing")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--native":
+        exercise_native_preflight(sys.argv[2])
+    else:
+        unittest.main()
