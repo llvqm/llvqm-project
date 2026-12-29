@@ -1,4 +1,4 @@
-"""Check a signed installer, submit it once or resume the same Apple submission."""
+"""Check signed installers. Only submit or resume reviewed distribution packages."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from xml.etree import ElementTree
 
+import macos_distribution as distribution
 import macos_rehearsal as mac
 from macos_rehearsal import require, sha, write
 
@@ -27,6 +28,8 @@ def reviewed_record(args):
             and re.fullmatch("[a-f0-9]{64}", args.signed_sha256) and data["signedSha256"] == args.signed_sha256
             and data["developerID"] == "verified" and data["notarization"] == data["installation"] == "pending"
             and data["releaseEligible"] is False and "submissionId" not in data, "wrong signing record")
+    expected = distribution.SCHEMA if args.distribution else mac.SCHEMA
+    require(data["schema"] == expected, "explicitly select the correct package type")
     return data
 
 
@@ -35,7 +38,7 @@ def rehearsal_package(data, pkg, work, cpu, team):
             data["signerHost"]["cpu"] == cpu and data["deploymentTarget"] == mac.DEPLOYMENT,
             "expected a local rehearsal")
     header = mac.identity(data["target"], data["revision"])
-    # A verified earlier rehearsal can be finished from newer tooling.
+    # Re-check an earlier rehearsal with newer tooling without authorizing a submission.
     version = data["package"]["version"]
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
             and data["package"] == dict(header, version=version), "wrong rehearsal package")
@@ -53,7 +56,10 @@ def rehearsal_package(data, pkg, work, cpu, team):
 def verify_package(data, pkg, cpu, installer=None):
     identity, team = mac.verify_installer(pkg, installer)
     with tempfile.TemporaryDirectory() as tmp:
-        rehearsal_package(data, pkg, Path(tmp), cpu, team)
+        if data["schema"] == distribution.SCHEMA:
+            distribution.verify_signed(data, pkg, Path(tmp), cpu, team)
+        else:
+            rehearsal_package(data, pkg, Path(tmp), cpu, team)
     return identity
 
 
@@ -64,11 +70,18 @@ def binding(args, data):
 
 
 def process(args):
-    require(not os.environ.get("CI") and not os.environ.get("GITHUB_ACTIONS"), "manual local operation only")
+    if args.action != "check":
+        require(args.distribution, "only a signed distribution may be submitted or finished")
+        distribution.release_host(args.revision, "macos-"+mac.TARGETS[args.target])
     data = reviewed_record(args)
-    cpu = mac.host(args.target)["cpu"]
+    if args.distribution:
+        distribution.verify_inputs(data, args.input)
+        require(distribution.nb.platform_id() == data["host"], "verify on the matching native Mac")
+        cpu = mac.TARGETS[args.target]
+    else:
+        cpu = mac.host(args.target)["cpu"]
     digest = args.signed_sha256
-    source = args.input/"rehearsal.signed.pkg"
+    source = args.input/("distribution.signed.pkg" if args.distribution else "rehearsal.signed.pkg")
     require(not source.is_symlink() and source.is_file() and sha(source) == digest,
             "signed package differs from the reviewed digest")
     request = binding(args, data)
@@ -88,7 +101,7 @@ def process(args):
             verify_package(data, copy, cpu)
             profile = mac.notary_profile()
             # Validate access before reserving a request. Never print history.
-            mac.run("/usr/bin/xcrun", "notarytool", "history", "--keychain-profile", profile,
+            mac.run("/usr/bin/xcrun", "notarytool", "history", *mac.notary_options(profile),
                     "--output-format", "json", private=True)
             output.mkdir(mode=0o700, parents=True)
             write(output/"request.json", request)
@@ -109,13 +122,15 @@ def process(args):
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         result = Path(tmp)/"finished"
         result.mkdir(mode=0o700)
-        final = result/"rehearsal.stapled.pkg"
+        (result/"payload").mkdir(mode=0o700)
+        final = result/"payload"/distribution.name(data["host"])
         final_hash = mac.staple(submitted, digest, final, installer)
         verify_package(data, final, cpu, installer)
         require(sha(final) == final_hash and sha(source) == digest, "changed installer")
         receipt = dict(request, status="stapled", submittedSha256=digest, submissionId=job,
                        notarization="Accepted", notaryLogSha256=log_hash, stapledSha256=final_hash,
                        stapler="verified", gatekeeper="verified", installation="pending")
+        distribution.final_payload(data, args.input, final, receipt)
         write(result/"receipt.json", receipt)
         result.rename(dest)
     return receipt
@@ -123,16 +138,13 @@ def process(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    modes = parser.add_subparsers(dest="action", required=True)
-    for action in ("check", "submit", "finish"):
-        cmd = modes.add_parser(action)
-        cmd.add_argument("--target", choices=mac.TARGETS, required=True)
-        cmd.add_argument("--revision", required=True)
-        cmd.add_argument("--input", type=Path, required=True, help="Reviewed local signing directory")
-        cmd.add_argument("--signing-sha256", required=True, help="Approved signing.json SHA-256")
-        cmd.add_argument("--signed-sha256", required=True, help="Approved signed installer SHA-256")
-        if action != "check":
-            cmd.add_argument("--records", type=Path, required=True, help="Private storage for this and prior requests")
+    parser.add_argument("action", choices=("check",))
+    parser.add_argument("--distribution", action="store_true", help="Check a full signed product for #209")
+    parser.add_argument("--target", choices=mac.TARGETS, required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--input", type=Path, required=True, help="Reviewed signing directory")
+    parser.add_argument("--signing-sha256", required=True, help="Approved signing.json SHA-256")
+    parser.add_argument("--signed-sha256", required=True, help="Approved signed installer SHA-256")
     args = parser.parse_args()
     os.umask(0o077)
     try:

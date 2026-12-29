@@ -1,8 +1,9 @@
 # Publish an approved release
 
 Publication is separate from the [release decision](../../evaluation/README.md).
-Start only after the source and Linux assessments return `pass` for the exact
-archives and their records are on `main`. Signing the tag, pushing it and
+Start only after the source and applicable binary assessments return
+`pass` for the exact files and their records are on `main`.
+Signing the tag, pushing it and
 publishing the release each need the maintainer's authorization.
 
 GitHub immutable releases are enabled for this repository from 2026-12-23.
@@ -21,7 +22,35 @@ key `gpg.format ssh` and `gpg.ssh.allowedSignersFile`. Register the public key
 on GitHub as a signing key so that GitHub reports the tag as verified. Keep the
 private key outside the repository and outside CI.
 
-## Order
+## v0.1.4 native release
+
+Use the [source and native assessments](../../evaluation/README.md#assess-v014-native-distributions)
+and [production installation checks](../../ci/macos/Distribution.md).
+Keep both decisions, their reference files, the final `index.json` and a
+list of checksums under `docs/releases/`. The signed annotated tag must
+cover these records. If recording evidence advanced `main`, compare the
+entire source package with the assessed source before tagging. Only
+changes outside the source inventory may separate the assessed build
+commit from the signed record commit.
+
+Prepare a fresh directory with just these assets and their `.sha256`
+sidecars. Compare each byte digest to the signed record.
+
+- `llvqm-0.1.4.tar.gz`
+- `llvqm-0.1.4-linux-x86_64-native.tar.gz`
+- `llvqm-0.1.4-macos-x86_64.pkg`
+- `llvqm-0.1.4-macos-arm64.pkg`
+- `index.json`
+
+Supply the exact files, manifests, capability records, compatibility
+results and both Linux execution reports to the downstream maintainers
+before publication. Exclude encrypted workflow artifacts, private logs and
+rehearsals. With separate maintainer authorization, sign and verify the
+tag as below, create a draft with the entire ten-file set, and reconcile
+all ten names and digests before publication. Include the supported hosts,
+installation procedure and source changes in the release notes.
+
+## Earlier source and supplementary Linux releases
 
 Set `VERSION` to the version without `v`, for example `0.1.3`, and `COMMIT` to
 the full ID of the assessed commit on `main`. Keep the four approved files

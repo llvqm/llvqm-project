@@ -108,16 +108,20 @@ REQUIRED = V013_REQUIRED | {
         "Structured", "Temps", "Tool", "VerifyBuild", "VerifyDevice", "Warnings",
         "Zip",
     )),
-    ".github/workflows/macos-rehearsal.yml",
+    ".github/workflows/macos-rehearsal.yml", ".github/workflows/macos-distribution.yml",
+    "ci/native_release.py", "ci/macos_ci.py", "ci/macos/Distribution.md",
+    "tests/test_macos_ci.py", "tests/test_native_release.py",
     "LLVQM/SourceCheck.lean", "proofs/LLVQMProofs/Equations.lean",
-    "ci/macos_rehearsal.py", "ci/macos_notary.py", "tests/test_macos_rehearsal.py", "ci/macos/Rehearsal.md",
+    "ci/macos_rehearsal.py", "ci/macos_notary.py", "ci/macos_distribution.py",
+    "tests/test_macos_rehearsal.py", "tests/test_macos_distribution.py", "ci/macos/Rehearsal.md",
     "ci/linker_bundle.py", "ci/macos/README.md", "python/llvqm/rust_link.py", "python/llvqm/control_runtime.py",
     "native/qlink/Cargo.toml", "native/qlink/Cargo.lock", "native/qlink/rust-toolchain.toml",
     *("native/qlink/src/" + name + ".rs" for name in ("main", "execute", "image", "lto", "plan")),
 }
 
 
-TOP.update({".github/workflows/macos-rehearsal.yml", ".github/workflows/native.yml"})
+TOP.update({".github/workflows/macos-rehearsal.yml", ".github/workflows/native.yml",
+            ".github/workflows/macos-distribution.yml"})
 EXECUTABLES.add("ci/native_smoke.sh")
 
 

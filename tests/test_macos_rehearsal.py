@@ -266,24 +266,31 @@ class NotaryLifecycle(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
-        self.pkg = folder/"rehearsal.signed.pkg"
+        self.pkg = folder/"distribution.signed.pkg"
         self.pkg.write_bytes(b"reviewed bytes")
         self.digest = rehearsal.sha(self.pkg)
-        data = dict(dry_receipt("a"*64), stage="local-signing", developerID="verified",
-                    signedSha256=self.digest, signedFiles={}, signedLaunch=LAUNCH, signerHost={"cpu": "arm64"})
+        data = dict(dry_receipt("a"*64), stage="distribution-signing", developerID="verified",
+                    schema=notary.distribution.SCHEMA, host="macos-arm64", signedSha256=self.digest)
         rehearsal.write(folder/"signing.json", data)
         self.args = SimpleNamespace(input=folder, records=folder/"private", revision=REV, target=ARM,
                                     signing_sha256=rehearsal.sha(folder/"signing.json"),
-                                    signed_sha256=self.digest, action="check")
+                                    signed_sha256=self.digest, action="check", distribution=True)
         self.output = self.args.records/self.digest
         self.job = "abcd1234-1234-5678-9123-0123456789ab"
         self.events = []
         self.status = "Accepted"
         self.log = dict(jobId=self.job.upper(), status="Accepted", sha256=self.digest, issues=[])
-        for item in [patch.dict(rehearsal.os.environ, {}, clear=True),
+        workflow = dict(GITHUB_REPOSITORY="llvqm/llvqm-project", GITHUB_ACTIONS="true",
+                        GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main", GITHUB_SHA=REV,
+                        GITHUB_WORKFLOW_REF="llvqm/llvqm-project/.github/workflows/macos-distribution.yml@refs/heads/main",
+                        RUNNER_ENVIRONMENT="github-hosted")
+        for item in [patch.dict(rehearsal.os.environ, workflow, clear=True),
                      patch.object(rehearsal, "host", return_value={"cpu": "arm64"}),
                      patch.object(rehearsal, "verify_installer", return_value=("installer", TEAM)),
-                     patch.object(notary, "rehearsal_package"), patch.object(rehearsal, "run", self.invoke)]:
+                     patch.object(notary.distribution.nb, "platform_id", return_value="macos-arm64"),
+                     patch.object(notary.distribution, "verify_inputs"),
+                     patch.object(notary.distribution, "verify_signed"),
+                     patch.object(notary.distribution, "final_payload"), patch.object(rehearsal, "run", self.invoke)]:
             item.start()
             self.addCleanup(item.stop)
 
@@ -348,7 +355,8 @@ class NotaryLifecycle(unittest.TestCase):
         self.assertEqual(result["installation"], "pending")
         self.assertFalse(result["releaseEligible"])
         self.assertEqual(result["submittedSha256"], rehearsal.sha(self.pkg))
-        self.assertEqual(result["stapledSha256"], rehearsal.sha(self.output/"finished/rehearsal.stapled.pkg"))
+        final = self.output/"finished/payload"/notary.distribution.name("macos-arm64")
+        self.assertEqual(result["stapledSha256"], rehearsal.sha(final))
         self.assertNotEqual(result["submittedSha256"], result["stapledSha256"])
         self.assertEqual(self.events, ["history", "submit", "wait", "wait", "log", "staple", "validate", "Gatekeeper"])
         for path in self.output.rglob("*.json"):
@@ -382,10 +390,21 @@ class NotaryLifecycle(unittest.TestCase):
         self.assertNotIn("staple", self.events)
         self.assertFalse((self.output/"finished").exists())
 
-    def test_no_local_upload_from_ci(self):
-        rehearsal.os.environ["CI"] = "true"
-        with self.assertRaisesRegex(ValueError, "manual local"):
-            self.start()
+    def test_rehearsal_cannot_be_uploaded(self):
+        self.args.distribution = False
+        for self.args.action in ("submit", "finish"):
+            with self.assertRaisesRegex(ValueError, "only a signed distribution"):
+                notary.process(self.args)
+        self.assertEqual(self.events, [])
+        self.assertFalse(self.output.exists())
+
+    def test_never_submit_from_pr_or_untrusted_runner(self):
+        for key, wrong in [("GITHUB_ACTIONS", ""), ("GITHUB_REPOSITORY", "fork/example"),
+                           ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/heads/other"),
+                           ("GITHUB_SHA", "c"*40), ("GITHUB_WORKFLOW_REF", "other"),
+                           ("RUNNER_ENVIRONMENT", "self-hosted")]:
+            with patch.dict(rehearsal.os.environ, {key: wrong}), self.assertRaisesRegex(ValueError, "protected"):
+                self.start()
         self.assertEqual(self.events, [])
 
 

@@ -12,6 +12,7 @@ import tempfile
 
 import native_bundle as nb
 import native_compat as compat
+import native_release as release
 from native_bundle import require, save, sha
 
 HOST = {"linux-x64": "linux-x86_64", "windows-wsl2": "linux-x86_64",
@@ -158,6 +159,9 @@ def check(args):
     job, payload = args.job, args.artifacts.resolve()
     local = job == "local"
     host = nb.platform_id()
+    approval = None if local else args.release_sha256
+    index = release.load(args.index, approval, args.revision, args.build_run) if approval else None
+    installation = None
     require(local or HOST[job] == host, "wrong consumer OS or architecture")
     out = args.output.resolve()
     record = payload/"record.json"
@@ -165,7 +169,8 @@ def check(args):
         link = local_binding(record, args.revision, args.record_sha256, host)
     else:
         link = read(args.binding)
-        require(link["schema"] == "llvqm.artifact/1" and link["run"] == args.build_run and
+        source_run = index["packages"][host]["binding"]["run"] if index else args.build_run
+        require(link["schema"] == "llvqm.artifact/1" and link["run"] == source_run and
                 all(value.isdigit() for value in (args.run, args.build_run, args.attempt, link["artifact"])) and
                 link["host"] == host and link["revision"] == args.revision and link["recordSha256"] == sha(record),
                 "unexpected workflow artifact binding")
@@ -174,6 +179,8 @@ def check(args):
             "source or archive digest differs")
     require(sha(payload/nb.package.NAME) == data["identity"]["sourceSha256"] and
             sha(payload/"capabilities.json") == data["capabilitiesSha256"], "source or capabilities differ")
+    if index:
+        release.verify(index, link, data)
     wsl = None
     if job == "windows-wsl2":
         require(args.wsl_list and args.mounted and args.mounted.as_posix().startswith("/mnt/c/") and
@@ -187,7 +194,10 @@ def check(args):
     logs, comparisons = {}, {}
     with tempfile.TemporaryDirectory(prefix="LLVQM offline ") as folder:
         work = Path(folder).resolve()
-        fresh = nb.extract(payload/(nb.archive_name(host)+".tar.gz"), data, work/"unpack", host)
+        if index and host in release.product.TARGET:
+            fresh, installation = release.product.install_product(payload/data["name"], data, work)
+        else:
+            fresh = nb.extract(payload/(nb.archive_name(host)+".tar.gz"), data, work/"unpack", host)
         root = work/"relocated standalone"
         fresh.rename(root)
         for layout in LAYOUTS:
@@ -222,20 +232,24 @@ def check(args):
                   installedBytes=data["installedBytes"], apple=data["apple"], logs=logs, comparisons=comparisons,
                   rejected=rejected,
                   status="passed", releaseEligible=False)
+    if index:
+        report.update(inputsSha256=approval, installation=installation)
     save(out/"report.json", report)
     print(json.dumps(report, indent=2))
 
 
-def join(folder, tasks, revision, run, build_run):
+def join(folder, tasks, revision, run, build_run, *, index_path=None, approved=None):
     require(run.isdigit() and build_run.isdigit(), "expected an Actions run")
+    index = release.load(index_path, approved, revision, build_run) if approved else None
     rows = {}
     for job, host in HOST.items():
         directory = folder/("report-"+job)
         result = read(directory/"report.json")
         link, identity = result["binding"], result["identity"]
+        source_run = index["packages"][host]["binding"]["run"] if index else build_run
         require(result["schema"] == SCHEMA and result["run"] == run and result["status"] == "passed"
                 and result["job"] == job and result["host"] == host == link["host"] == identity["platform"]
-                and link["schema"] == "llvqm.artifact/1" and link["run"] == build_run and link["artifact"].isdigit()
+                and link["schema"] == "llvqm.artifact/1" and link["run"] == source_run and link["artifact"].isdigit()
                 and identity["revision"] == link["revision"] == revision
                 and identity["leanPin"] == nb.PIN and identity["leanCommit"] == nb.LEAN_COMMIT
                 and identity["sdkArchiveVerified"] is True and identity["leanArchiveSha256"] == nb.HOSTS[host][3],
@@ -246,6 +260,15 @@ def join(folder, tasks, revision, run, build_run):
         result["jobId"] = candidates[0]["id"]
         require(sha(directory/"record.json") == link["recordSha256"], f"changed build record on {job}")
         record = read(directory/"record.json")
+        if index:
+            release.verify(index, link, record)
+            installation = release.product.installation_record(record) if host in release.product.TARGET else None
+            require(result["inputsSha256"] == approved and result["installation"] == installation,
+                    f"unverified installation on {job}")
+        else:
+            require("inputsSha256" not in result and "installation" not in result and
+                    record["apple"] == ("pending" if host in release.product.TARGET else "inapplicable"),
+                    "unexpected final product in development matrix")
         require(record["schema"] == nb.RECORD and all(record[field] == result[field] for field in (
                 "identity", "host", "buildId", "archiveSha256", "manifestSha256", "componentSha256",
                 "sharedSha256", "archiveBytes", "installedBytes", "apple")), f"wrong build record on {job}")
@@ -293,9 +316,13 @@ def join(folder, tasks, revision, run, build_run):
         require(linux[key] == windows[key], f"WSL2 did not consume the identical Linux artifact ({key})")
     require(len({r["identity"]["sourceSha256"] for r in rows.values()}) == 1, "source archives differ")
     require(len({r["binding"]["artifact"] for r in rows.values()}) == 3, "expected exactly three native artifacts")
-    return dict(schema="llvqm.native-matrix/1", run=run, buildRun=build_run, revision=revision,
-                rows=rows, linuxSha256=linux["archiveSha256"], offlineChecks="passed",
-                apple="pending", releaseEligible=False)
+    require(len({r["jobId"] for r in rows.values()}) == 4, "expected four distinct Actions jobs")
+    summary = dict(schema="llvqm.native-matrix/1", run=run, buildRun=build_run, revision=revision,
+                   rows=rows, linuxSha256=linux["archiveSha256"], offlineChecks="passed",
+                   apple="pending", releaseEligible=False)
+    if index:
+        summary.update(apple="verified", inputsSha256=approved, productsRun=index["productsRun"])
+    return summary
 
 
 def main():
@@ -329,6 +356,8 @@ def main():
         action.add_argument("--output", type=Path, required=True)
         if action != make:
             action.add_argument("--build-run", required=True)
+            action.add_argument("--release-sha256", default="", help="Reviewed digest of the final product index")
+            action.add_argument("--index", type=Path, default=Path("release/index.json"))
     args = parser.parse_args()
     try:
         if args.action == "bind":
@@ -336,7 +365,8 @@ def main():
         elif args.action in ("check", "local"):
             check(args)
         else:
-            result = join(args.reports, read(args.jobs)["jobs"], args.revision, args.run, args.build_run)
+            result = join(args.reports, read(args.jobs)["jobs"], args.revision, args.run, args.build_run,
+                          index_path=args.index, approved=args.release_sha256)
             save(args.output, result)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))

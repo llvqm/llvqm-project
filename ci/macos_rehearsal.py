@@ -371,6 +371,12 @@ def notary_profile():
     return profile
 
 
+def notary_options(profile):
+    options = ("--keychain-profile", profile)
+    path = os.environ.get("LLVQM_NOTARY_KEYCHAIN")
+    return (*options, "--keychain", path) if path else options
+
+
 def submission_id(value):
     # The log may use uppercase hex even when the CLI prints lowercase.
     require(isinstance(value, str) and
@@ -385,7 +391,7 @@ def submit(submitted, digest, profile):
     require(not submitted.is_symlink() and sha(submitted) == digest, "signed package changed before submission")
     write(output/"upload.json", dict(submittedSha256=digest))
     reply = json.loads(run("/usr/bin/xcrun", "notarytool", "submit", submitted, "--no-wait",
-                           "--keychain-profile", profile, "--output-format", "json", private=True))
+                           *notary_options(profile), "--output-format", "json", private=True))
     job = submission_id(reply["id"])
     write(output/"submission.json", dict(id=job, status="submitted", submittedSha256=digest))
     require(sha(submitted) == digest, "signed package changed during submission")
@@ -402,7 +408,7 @@ def wait_for_acceptance(submitted, digest, profile):
     job = submission_id(receipt["id"])
     require(receipt["status"] == "submitted" and receipt["submittedSha256"] == digest,
             "submission belongs to different bytes")
-    options = ("--keychain-profile", profile, "--output-format", "json")
+    options = (*notary_options(profile), "--output-format", "json")
     try:
         status = json.loads(run("/usr/bin/xcrun", "notarytool", "wait", job, "--timeout", "60m",
                                 *options, private=True))
@@ -417,7 +423,7 @@ def wait_for_acceptance(submitted, digest, profile):
     if not log.exists():
         with tempfile.TemporaryDirectory(dir=output) as folder:
             fresh = Path(folder)/"log.json"
-            run("/usr/bin/xcrun", "notarytool", "log", job, "--keychain-profile", profile, fresh, private=True)
+            run("/usr/bin/xcrun", "notarytool", "log", job, *notary_options(profile), fresh, private=True)
             # Retain even an invalid submission's original Apple log for diagnosis.
             json.loads(fresh.read_bytes())
             fresh.rename(log)
