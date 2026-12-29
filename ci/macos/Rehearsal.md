@@ -3,18 +3,19 @@
 These packages are disposable. Never publish them, install them over a product,
 or use their receipts to qualify a release. The LLVQM identifiers and the
 installation path under `/Library/LLVQM-Rehearsal/<commit>/<cpu>` are reserved
-for these tests. Use a disposable native Mac for each target.
+for these tests. Use a disposable native Mac for each installation test.
 
 | Target | Required process | Dry-run evidence | Private evidence |
 | --- | --- | --- | --- |
 | `aarch64-apple-darwin` | arm64 on Apple Silicon | `unsigned-receipt-aarch64-apple-darwin` | separate private receipt |
 | `x86_64-apple-darwin` | x86_64 on Intel, no Rosetta | `unsigned-receipt-x86_64-apple-darwin` | separate private receipt |
 
-A [local arm64 dry run](../../evaluation/macos/arm64-15b3c9c.json) of
-`15b3c9cd2b778fd8422f7f57dee7fdc2aef392da` on macOS 27.3.1 expanded and
-checked the package and returned `11`. Intel remains unverified here. Both
-live rehearsals and both actual candidate checks remain pending. The local
-receipt is kept outside the source package alongside other evaluation data.
+The [two native dry runs](../../evaluation/macos/README.md) of
+`b094887792c1d73f343b64ec1c7542aeefdcaf51` checked both architectures
+and returned `11`. They predate the separate preflight command below.
+Keep each host's signing, notarization and installation status separate.
+The [earlier arm64 run](../../evaluation/macos/arm64-15b3c9c.json) covers
+only its recorded revision. Store evidence outside the source archive.
 
 ## Without credentials
 
@@ -23,10 +24,13 @@ SDK checked by `ci/host_sdk.sh` and the runner's Xcode. Run locally from a clean
 checkout with these same prerequisites. Change the target on Intel.
 
 ```sh
-target=aarch64-apple-darwin
+target=aarch64-apple-darwin # x86_64-apple-darwin on Intel
 revision=$(git rev-parse HEAD)
+work=$(mktemp -d)
+input="$work/input"
 python3.12 -B ci/macos_rehearsal.py dry-run --target "$target" \
-    --revision "$revision" --output "$TMPDIR/llvqm-$revision-$target"
+    --revision "$revision" --output "$input"
+shasum -a 256 "$input/receipt.json" "$input/rehearsal.unsigned.pkg"
 ```
 
 The build uses a fresh source archive, targets macOS 15 and includes the native
@@ -34,16 +38,72 @@ checker, driver, notices and a Bell fixture exported from source. The two tools
 use the system libraries listed in the receipt. No interpreter, SDK or network
 is required to check this fixture and run the internal simulation after expansion.
 The dry run verifies the flat package header, ownership, lack of scripts, file
-modes, minimum OS, dependencies, hashes and an empty-PATH launch. The toolchain
+modes, minimum OS, dependencies, hashes and an empty-PATH launch. The installed
+directories and executables must be `0755`. The fixture and notices must be
+`0644`. Compare the bill of materials with the expanded tree. A root-owned
+directory with mode `0700` would hide its contents from ordinary users even
+when the build user can run the unpacked CLI. The toolchain
 may emit ad hoc signatures. No Developer ID, Keychain lookup, installation or
-Apple submission occurs. CI retains only `receipt.json`.
+Apple submission occurs. CI rechecks the freshly staged input and retains only
+`receipt.json` and `preflight.json`. That self-check grants no signing approval.
 
 The receipt's build, machine and package digests apply only to the named
-target and revision. Missing receipts mean unverified. The unit tests in
-`tests/test_macos_rehearsal.py` exercise wrong CPU, translation, changed
-inputs, missing identities and the separation of the two workflows.
+target and revision. Missing receipts mean unverified. Each CI job also checks that the other CPU, a modified copy and a missing
+Application identity fail before a credential lookup. The unit tests cover
+translation and the separation of the two workflows.
 
-## Later, only for an authorized private rehearsal
+## Review the input and optionally sign locally
+
+Review the source, target, inventory, both hashes and Bell result. Set
+`receipt_sha256` and `unsigned_sha256` from the independent review. Use a
+clean checkout of that revision and a private working directory. The
+preflight checks the source archive, the staged files, a separate copy of
+the package and the expanded launch on this native host.
+
+```sh
+set -- --target "$target" --revision "$revision" --input "$input" \
+    --receipt-sha256 "$receipt_sha256" --unsigned-sha256 "$unsigned_sha256"
+python3.12 -B ci/macos_rehearsal.py preflight "$@" --output "$work/preflight"
+```
+
+The default preflight has no credential access. For a signing check, configure
+`LLVQM_TEAM_ID`, `LLVQM_DEVELOPER_ID_APPLICATION` and
+`LLVQM_DEVELOPER_ID_INSTALLER` privately. The latter two must be the full names
+of valid identities for the same team. Keep keys in the Keychain. Do not
+print the environment or put any credentials in the checkout. Use
+`--credentials signing` to check just the two identities. Only an explicit
+`--credentials all` also checks access to the notary service with
+`LLVQM_NOTARY_PROFILE` and a read-only history request.
+
+After operator approval for these bytes, use the following commands locally.
+The second command contacts the timestamp service, signs the checker and
+driver with the hardened runtime, signs the flat installer, verifies the
+signatures and timestamps, reopens it and runs both tools. No notary profile
+is read, no package is submitted and nothing is installed. This command
+refuses CI execution.
+
+```sh
+python3.12 -B ci/macos_rehearsal.py preflight "$@" --credentials signing \
+    --output "$work/identity-check"
+python3.12 -B ci/macos_rehearsal.py sign-local "$@" --output "$work/signed"
+shasum -a 256 "$work/signed/rehearsal.signed.pkg"
+```
+
+Keep the signed package and `signing.json` private. A local signing receipt
+has stage `local-signing`, with notarization and installation pending.
+To recheck the local signatures and launch without submitting the package,
+set the two digests from your private review and run the following command.
+
+```sh
+python3.12 -B ci/macos_notary.py check --target "$target" --revision "$revision" \
+  --input "$work/signed" --signing-sha256 "$signing_sha256" --signed-sha256 "$signed_sha256"
+```
+
+The v0.1.4 procedure stops here for rehearsals. Only the protected
+[distribution jobs](Distribution.md) submit full products and resume
+requests for this release. Keep every rehearsal private.
+
+## Protected rehearsal with a native installation check
 
 1. Use an isolated, disposable Mac with the target label, Xcode, Python 3.12
    and a reviewed checkout of the exact main commit. Restrict the runner group
@@ -70,7 +130,10 @@ inputs, missing identities and the separation of the two workflows.
    binaries need explicit inventory and inside-out signing first. The workflow
    checks hardened runtime, secure timestamps and team, wraps the binaries
    in a Developer ID Installer package and submits those exact bytes.
-5. Keep `submission.json`, the notary log and submitted package private.
+5. Keep `upload.json`, `submission.json`, the notary log and submitted package private.
+   The workflow records the digest before upload and the submission ID before
+   waiting. If interrupted, reconcile that ID or the pending upload with Apple
+   before authorizing another submission.
    Review the log even after acceptance. A different hash, unexpected status,
    outstanding issue or invalid ticket stops the rehearsal. Stapling is done
    on a separate copy. Check the new digest, signature, Gatekeeper, contents,
@@ -82,5 +145,6 @@ inputs, missing identities and the separation of the two workflows.
 For #209 use the same native host checks and repeat review, signing, notarization,
 stapling and installed-byte verification on each actual candidate, including
 the toolchain and nested code. Do not reuse an acceptance or change installed
-code after review. Consult Apple's [Developer ID instructions](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+code after review. Consult Apple's [signature checks](https://developer.apple.com/documentation/security/resolving-common-notarization-issues),
+[Developer ID instructions](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
 and [notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).

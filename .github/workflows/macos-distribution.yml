@@ -1,0 +1,232 @@
+name: Sign and notarize approved LLVQM distributions
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed main commit (full SHA)
+        required: true
+        type: string
+      build_run:
+        description: Successful native build run on this exact main commit
+        required: true
+        type: string
+      matrix_sha256:
+        description: Independently reviewed SHA-256 of offline-matrix/matrix.json
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: macos-products-${{ github.sha }}
+  cancel-in-progress: false
+env:
+  LLVQM_REVISION: ${{ inputs.revision }}
+  LLVQM_BUILD_RUN: ${{ inputs.build_run }}
+  LLVQM_MATRIX_SHA256: ${{ inputs.matrix_sha256 }}
+
+jobs:
+  authorize:
+    if: github.repository == 'llvqm/llvqm-project' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify the completed native workflow and its exact matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $LLVQM_BUILD_RUN =~ ^[1-9][0-9]*$ && $LLVQM_MATRIX_SHA256 =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$LLVQM_BUILD_RUN" |
+            jq -e --arg revision "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha == $revision and .head_branch == "main" and .head_repository.full_name == $repo and
+              .path == ".github/workflows/native.yml" and .event == "workflow_dispatch" and
+              .status == "completed" and .conclusion == "success"'
+          gh run download "$LLVQM_BUILD_RUN" -R "$GITHUB_REPOSITORY" -n offline-matrix
+          printf '%s  matrix.json\n' "$LLVQM_MATRIX_SHA256" | sha256sum --check -
+          jq -e --arg revision "$GITHUB_SHA" --arg run "$LLVQM_BUILD_RUN" '
+            .revision == $revision and .run == $run and .buildRun == $run and
+            .offlineChecks == "passed" and .apple == "pending" and .releaseEligible == false' matrix.json
+
+  sign:
+    name: Sign ${{ matrix.host }}
+    needs: authorize
+    environment: llvqm-signing
+    timeout-minutes: 60
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: macos-x86_64, runner: macos-15-intel}
+          - {host: macos-arm64, runner: macos-15}
+    env:
+      LLVQM_HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: offline-matrix
+          path: ${{ runner.temp }}/llvqm/origin
+          digest-mismatch: error
+      - name: Select the reviewed immutable artifact
+        id: select
+        run: python -B ci/macos_ci.py select
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          artifact-ids: ${{ steps.select.outputs.artifact }}
+          path: ${{ runner.temp }}/llvqm/input
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Sign the native code and installer in an ephemeral keychain
+        env:
+          LLVQM_TEAM_ID: ${{ secrets.LLVQM_TEAM_ID }}
+          LLVQM_APPLICATION_P12_BASE64: ${{ secrets.LLVQM_APPLICATION_P12_BASE64 }}
+          LLVQM_APPLICATION_P12_PASSWORD: ${{ secrets.LLVQM_APPLICATION_P12_PASSWORD }}
+          LLVQM_INSTALLER_P12_BASE64: ${{ secrets.LLVQM_INSTALLER_P12_BASE64 }}
+          LLVQM_INSTALLER_P12_PASSWORD: ${{ secrets.LLVQM_INSTALLER_P12_PASSWORD }}
+          LLVQM_TRANSFER_PASSWORD: ${{ secrets.LLVQM_TRANSFER_PASSWORD }}
+        run: python -B ci/macos_ci.py sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ matrix.host }}
+          path: ${{ runner.temp }}/llvqm/signed.gpg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  notarize:
+    name: Notarize ${{ matrix.host }}
+    needs: sign
+    environment: llvqm-notarization
+    timeout-minutes: 110
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: macos-x86_64, runner: macos-15-intel}
+          - {host: macos-arm64, runner: macos-15}
+    env:
+      LLVQM_HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: offline-matrix
+          path: ${{ runner.temp }}/llvqm/origin
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-${{ matrix.host }}
+          path: ${{ runner.temp }}/llvqm
+          digest-mismatch: error
+      - name: Submit the approved signed bytes once
+        if: github.run_attempt == '1'
+        env:
+          LLVQM_ASC_KEY_BASE64: ${{ secrets.LLVQM_ASC_KEY_BASE64 }}
+          LLVQM_ASC_KEY_ID: ${{ secrets.LLVQM_ASC_KEY_ID }}
+          LLVQM_ASC_ISSUER_ID: ${{ secrets.LLVQM_ASC_ISSUER_ID }}
+          LLVQM_TRANSFER_PASSWORD: ${{ secrets.LLVQM_TRANSFER_PASSWORD }}
+        run: python -B ci/macos_ci.py submit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.run_attempt == '1'
+        with:
+          name: pending-${{ matrix.host }}
+          path: ${{ runner.temp }}/llvqm/pending.gpg
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.run_attempt != '1'
+        with:
+          name: pending-${{ matrix.host }}
+          path: ${{ runner.temp }}/llvqm
+          digest-mismatch: error
+      - name: Resume the saved submission, verify acceptance and staple
+        env:
+          LLVQM_ASC_KEY_BASE64: ${{ secrets.LLVQM_ASC_KEY_BASE64 }}
+          LLVQM_ASC_KEY_ID: ${{ secrets.LLVQM_ASC_KEY_ID }}
+          LLVQM_ASC_ISSUER_ID: ${{ secrets.LLVQM_ASC_ISSUER_ID }}
+          LLVQM_TRANSFER_PASSWORD: ${{ secrets.LLVQM_TRANSFER_PASSWORD }}
+        run: python -B ci/macos_ci.py finish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: review-${{ matrix.host }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/llvqm/review.gpg
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: payload
+        with:
+          name: native-${{ matrix.host }}
+          path: ${{ runner.temp }}/llvqm/payload/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Bind the final product to its immutable artifact
+        env:
+          ARTIFACT: ${{ steps.payload.outputs.artifact-id }}
+        run: |
+          mkdir binding
+          cp "$RUNNER_TEMP/llvqm/payload/record.json" binding/record.json
+          python -B ci/native_qualification.py bind --record binding/record.json --output binding/binding.json \
+            --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --artifact "$ARTIFACT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binding-${{ matrix.host }}
+          path: binding/
+          if-no-files-found: error
+          retention-days: 14
+
+  index:
+    name: Bind both stapled products and the original Linux archive
+    needs: notarize
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: offline-matrix
+          path: ${{ runner.temp }}/llvqm/origin
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binding-*
+          path: bindings
+          digest-mismatch: error
+      - name: Verify the handoff and record each exact digest
+        run: |
+          set -euo pipefail
+          python -B ci/native_release.py --revision "$GITHUB_SHA" --build-run "$LLVQM_BUILD_RUN" \
+            --products-run "$GITHUB_RUN_ID" --bindings bindings --matrix "$RUNNER_TEMP/llvqm/origin/matrix.json" \
+            --matrix-sha256 "$LLVQM_MATRIX_SHA256" --output index.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-index
+          path: index.json
+          if-no-files-found: error
+          retention-days: 14

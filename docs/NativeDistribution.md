@@ -1,11 +1,12 @@
 # Offline native distributions
 
-The [manual workflow](../.github/workflows/native.yml) tests unsigned
-development archives. Every record currently has `releaseEligible: false`.
-There are no public v0.1.4 packages from this workflow. Keep the
-[Apple installation checks](../ci/macos/Rehearsal.md) and the independent
-downstream checks open until the actual final bytes have passed. The
-existing source distribution remains available.
+The [manual workflow](../.github/workflows/native.yml) has separate
+development and final installation checks. Only the protected
+[Mac workflow](../ci/macos/Distribution.md) signs and notarizes approved
+distributions. Neither workflow publishes a release. An Actions artifact
+may still be under review even when the four jobs have passed. Use the
+authenticated record for the version on
+[GitHub Releases](https://github.com/llvqm/llvqm-project/releases).
 
 ## Hosts and prerequisites
 
@@ -39,6 +40,43 @@ The developer bundle and optional Python library have their own prerequisites.
 The runtime frontend is sufficient for source execution. Host linking is
 an optional development operation. The included Rust helper runs on the
 build host and requires no Cargo at runtime.
+
+## Install a published v0.1.4 distribution
+
+Verify the signed tag with a trusted release key. Compare the published
+`index.json` digest with the one in the signed release record. For your
+host, take `packages[host].binding.archiveSha256` from that index as
+`expected`. Check the digest before opening the product. The source archive
+`llvqm-0.1.4.tar.gz` is identified by `sourceSha256`.
+
+| Host | File | Installed root |
+| --- | --- | --- |
+| Linux and WSL2 | `llvqm-0.1.4-linux-x86_64-native.tar.gz` | `llvqm-0.1.4-linux-x86_64-native` under the extraction directory |
+| Intel | `llvqm-0.1.4-macos-x86_64.pkg` | `/Library/LLVQM/0.1.4/x86_64` |
+| Apple Silicon | `llvqm-0.1.4-macos-arm64.pkg` | `/Library/LLVQM/0.1.4/arm64` |
+
+For Linux and WSL2, set `archive` to the filename in the table and use
+the checksum and extraction commands below. On a native Mac, use the
+package for the machine's architecture. The system installer requires
+administrator privileges. Start in the download directory.
+
+```sh
+set -e
+cpu=$(uname -m)
+pkg="llvqm-0.1.4-macos-$cpu.pkg"
+printf '%s  %s\n' "$expected" "$pkg" | shasum -a 256 -c -
+pkgutil --check-signature "$pkg"
+spctl --assess --type install "$pkg"
+sudo installer -pkg "$pkg" -target /
+root="/Library/LLVQM/0.1.4/$cpu"
+"$root/bin/llvqm" --version --json
+"$root/bin/llvqm" run "$root/examples/parity.llc"
+```
+
+The last command should print `1`. Keep the installed directory together
+when relocating. The installer contains no post-install script and
+leaves your shell profile unchanged. An unsigned preview or rehearsal
+is unsuitable for this procedure.
 
 ## Produce and inspect test archives
 
@@ -84,8 +122,8 @@ root="$install_dir/${archive%.tar.gz}"
 
 Run the extraction only after a successful digest check. The parity example
 prints `1`. The installation can be moved as a unit. No toolchain discovery
-or first-run build is required. For a public Mac installation wait for
-the approved, signed and stapled package and its installation procedure.
+or first-run build is required. Mac test archives and the final stapled
+installers have separate records and inventories.
 
 ## Check both layouts locally
 
@@ -183,7 +221,8 @@ If provisioning fails, retain `infrastructure.txt`. On the same trusted
 main commit, supply the original build run ID as `previous_run` and
 enable `isolated_windows` to use a dedicated `llvqm-wsl2` runner. Restrict
 that runner to reviewed workflows. This mode retests all four environments
-with the same artifacts.
+with the same artifacts. For final checks keep the original signing run
+and index digest in `products_run` and `release_sha256` as well.
 
 Review `matrix.json` and the four `report-*` artifacts together. They bind
 the source and package digests to workflow runs, job IDs, runner OS and

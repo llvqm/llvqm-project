@@ -1,5 +1,5 @@
 name = "llvqm"
-version = "0.1.3"
+version = "0.1.4"
 defaultTargets = ["LLVQM", "LLVQMPortable", "llvqm", "llvqm-checker"]
 testDriver = "tests"
 
@@ -14,9 +14,19 @@ name = "LLVQMPortable"
 roots = ["LLVQM.Control.PortableMain", "LLVQM.Control.HostMain"]
 defaultFacets = ["leanArts"]
 
+# Driver.Runtime embeds these files with include_str.
+[[input_file]]
+name = "driverVersion"
+path = "lakefile.toml"
+
+[[input_file]]
+name = "driverToolchain"
+path = "lean-toolchain"
+
 # Keep CLI code out of the user language, runtime library and checker.
 [[lean_lib]]
 name = "Driver"
+needs = ["driverVersion", "driverToolchain"]
 globs = ["Driver.+"]
 defaultFacets = ["leanArts"]
 

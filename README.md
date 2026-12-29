@@ -1,18 +1,24 @@
 # LLVQM
 
-LLVQM 0.1.3 compiles Lean quantum programs into standalone simulators and
+LLVQM compiles Lean quantum programs into standalone simulators and
 targets three offline device profiles. Use [classical control](docs/ClassicalControl.md)
 to branch on measurements, retry a measurement or call Lean functions.
 Inspect the constraints, compare placements and replay measurement paths
 from the CLI, Python or a self-contained English and Japanese HTML report.
 
-[LLVQM releases](https://github.com/llvqm/llvqm-project/releases) include a source distribution and a supplementary Linux x86_64 bundle. To run the bundle’s portable `.llqir` examples on glibc with Python 3.12, see its README. [Build and verify a new bundle](docs/Verification.md#check-a-linux-x86_64-bundle) from its matching source archive. Keep the hidden `.lake` directory when moving it.
+The v0.1.4 [native distributions](docs/NativeDistribution.md) target Ubuntu
+24.04 x86_64, WSL2 with the same Ubuntu archive, and macOS 15 or newer
+on Intel and Apple Silicon. The installed CLI runs LLC and LLQ source
+offline without Python or a separate Lean installation. Optional integrations
+have [additional requirements](docs/NativeDistribution.md#hosts-and-prerequisites).
+For published versions and their checksums, see
+[LLVQM releases](https://github.com/llvqm/llvqm-project/releases).
 
 In this checkout, `bin/llvqm` runs the [native Lean driver](Driver/Native.lean).
-Run `bin/llvqm --capabilities` to inspect the build, supported commands and
-integrations. The [v0.1.3 compatibility matrix](docs/NativeCompatibility.md)
-lists the tested inputs and outputs. See [offline installation and qualification](docs/NativeDistribution.md)
-for standalone and embedded test builds. These archives remain unsigned.
+Run `bin/llvqm --capabilities` to inspect the build and commands.
+The [compatibility matrix](docs/NativeCompatibility.md) compares the driver
+with v0.1.3. The [older Linux bundle](docs/Verification.md#check-a-linux-x86_64-bundle)
+has separate Python and runtime requirements.
 
 ## Build a standalone executable
 
@@ -516,7 +522,7 @@ ci/check.sh all
 
 The packager reads tracked paths in a Git checkout, `SOURCE.json` in an extracted distribution, and [the source file list](ci/source-files.txt) in a GitHub “Source code” download or `git archive` of this revision. Older exports without that list need a Git checkout or the published source distribution. If you add, move or remove a source, stage the change and refresh the list with `python3.12 ci/package.py --list > ci/source-files.txt` from the checkout.
 
-Packaging produces `dist/llvqm-0.1.3.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. Publication requires a separate decision.
+Packaging produces `dist/llvqm-0.1.4.tar.gz` with the source inventory, pinned profiles, report assets, dependency manifests, examples and tests. [Rebuild and verify the extracted candidate](docs/Verification.md#verify-an-extracted-candidate) before distributing it. Publication requires a separate decision.
 
 Use the [host compatibility matrix](docs/HostMatrix.md) to reproduce clean builds, relink a source-free library and compare standalone execution across both Mac architectures and Linux x86_64. The [GNU GCC comparison](docs/GCC.md) measures four common build tasks and records the standard commands and edits. The separate [developer study](docs/UX.md) remains on hold.
 

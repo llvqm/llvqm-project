@@ -263,6 +263,22 @@ def component_payload(source, prefix, root, host, env):
                 rust=linker["rust"], target=linker["target"])
 
 
+def compile_inventory(source, root, identity, build_id, env):
+    """The verifier embeds hashes of the payload, excluding the verifier itself."""
+    host = identity["platform"]
+    common_id = identity["sharedSha256"]
+    component_id = identity["payloadSha256"]
+    args = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-pthread",
+            f'-DLLVQM_LEAN_ID="{common_id}"', f'-DLLVQM_COMPONENT_ID="{component_id}"',
+            f'-DLLVQM_BUILD_ID="{build_id}"', str(source/"native/inventory.c"), "-o", str(root/CHECKER), "-lz"]
+    if host.startswith("linux"):
+        args.append("-lcrypto")
+    else:
+        args.extend(["-arch", HOSTS[host][1], "-mmacosx-version-min=15.0"])
+    subprocess.run(args, env=env, check=True)
+    (root/CHECKER).chmod(0o755)
+
+
 def seal(source, root, host, prefix, revision, source_sha, linker, env, *, sdk_verified=False):
     require(re.fullmatch("[a-f0-9]{40}", revision), "expected a full revision")
     require(re.fullmatch("[a-f0-9]{64}", source_sha), "expected a source archive digest")
@@ -283,13 +299,7 @@ def seal(source, root, host, prefix, revision, source_sha, linker, env, *, sdk_v
                     sharedSha256=common_id, payloadSha256=component_id,
                     executableSha256=core["bin/llvqm"]["sha256"], rustLinker=linker)
     build_id = package.sha(canonical(identity))
-    args = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-pthread",
-            f'-DLLVQM_LEAN_ID="{common_id}"', f'-DLLVQM_COMPONENT_ID="{component_id}"',
-            f'-DLLVQM_BUILD_ID="{build_id}"', str(source/"native/inventory.c"), "-o", str(root/CHECKER), "-lz"]
-    if host.startswith("linux"):
-        args.append("-lcrypto")
-    subprocess.run(args, env=env, check=True)
-    (root/CHECKER).chmod(0o755)
+    compile_inventory(source, root, identity, build_id, env)
     component = table(tree(root, component=True), ".")
     images = dynamic_images(root, host)
     manifest = dict(schema=SCHEMA, version=package.VERSION, layout="standalone", buildId=build_id,
@@ -307,11 +317,15 @@ def seal(source, root, host, prefix, revision, source_sha, linker, env, *, sdk_v
 
 
 def validate(root, *, embedded=False):
+    return inspect_bundle(root, platform_id(), embedded=embedded)
+
+
+def inspect_bundle(root, host, *, embedded=False):
+    """Inspect files statically. Only validate() attests to the current native host."""
     manifest = root/"BUNDLE.json"
     require(not manifest.is_symlink() and manifest.stat().st_size <= 8 * 1024**2, "invalid bundle descriptor")
     data = json.loads(manifest.read_bytes())
     require(canonical(data) + b"\n" == manifest.read_bytes(), "noncanonical bundle descriptor")
-    host = platform_id()
     layout = "embedded" if embedded else "standalone"
     require(data["schema"] == SCHEMA and data["layout"] == layout and data["version"] == package.VERSION
             and data["entry"] == "bin/llvqm" and data["modules"] == "lib/lean", "unexpected installation identity")
@@ -403,9 +417,15 @@ def pack(root, dest, host):
 
 
 def extract(archive, record, folder, host):
-    """Verify the external record and archive before extracting any bytes."""
+    """Only install on the matching native host."""
+    require(host == platform_id(), "archive or target differs from the approved record")
+    return unpack_for_inspection(archive, record, folder, host)
+
+
+def unpack_for_inspection(archive, record, folder, host):
+    """Verify the record before unpacking. Never run the unpacked program."""
     name = archive_name(host)
-    require(record["schema"] == RECORD and record["host"] == host == platform_id()
+    require(record["schema"] == RECORD and record["host"] == host
             and record["name"] == name+".tar.gz" and record["archiveSha256"] == sha(archive)
             and record["archiveBytes"] == archive.stat().st_size,
             "archive or target differs from the approved record")
@@ -429,7 +449,7 @@ def extract(archive, record, folder, host):
             dest.chmod(entry.mode)
     require(record["installedBytes"] == total, "wrong installed size")
     require(record["manifestSha256"] == sha(root/"BUNDLE.json"), "wrong bundle manifest digest")
-    data = validate(root)
+    data = inspect_bundle(root, host)
     require(data["identity"] == record["identity"] and data["buildId"] == record["buildId"]
             and data["component"]["sha256"] == record["componentSha256"]
             and data["common"]["sha256"] == record["sharedSha256"], "installed identity differs")
@@ -446,6 +466,19 @@ def toolchain(archive, host, work):
         subprocess.run(["tar", "xf", "-", "-C", work], stdin=decoder.stdout, check=True)
         require(decoder.wait() == 0, "Lean SDK decompression failed")
     return work/name
+
+
+def describe(root, manifest, archive, capabilities, apple):
+    """Bind the transport bytes and the exact installed tree separately."""
+    host = manifest["identity"]["platform"]
+    return dict(schema=RECORD, host=host, name=archive.name, buildId=manifest["buildId"],
+                identity=manifest["identity"], archiveSha256=sha(archive),
+                manifestSha256=sha(root/"BUNDLE.json"), capabilitiesSha256=sha(capabilities),
+                componentSha256=manifest["component"]["sha256"], sharedSha256=manifest["common"]["sha256"],
+                archiveBytes=archive.stat().st_size, installedBytes=manifest["component"]["bytes"]
+                + manifest["common"]["bytes"] + (root/"BUNDLE.json").stat().st_size,
+                sourceArchive=package.NAME, apple=apple,
+                releaseEligible=False)
 
 
 def build(out, host, revision, sdk):
@@ -484,14 +517,8 @@ def build(out, host, revision, sdk):
         archive = result/(archive_name(host)+".tar.gz")
         pack(root, archive, host)
         require(package.check(source_archive) == source_sha, "source archive changed")
-        record = dict(schema=RECORD, host=host, name=archive.name, buildId=manifest["buildId"],
-                      identity=manifest["identity"], archiveSha256=sha(archive),
-                      manifestSha256=sha(root/"BUNDLE.json"), capabilitiesSha256=sha(result/"capabilities.json"),
-                      componentSha256=manifest["component"]["sha256"], sharedSha256=manifest["common"]["sha256"],
-                      archiveBytes=archive.stat().st_size, installedBytes=manifest["component"]["bytes"]
-                      + manifest["common"]["bytes"] + (root/"BUNDLE.json").stat().st_size,
-                      sourceArchive=package.NAME, apple="pending" if host.startswith("macos-") else "inapplicable",
-                      releaseEligible=False)
+        apple = "pending" if host.startswith("macos-") else "inapplicable"
+        record = describe(root, manifest, archive, result/"capabilities.json", apple)
         save(result/"record.json", record)
         result.rename(out)
     return record
