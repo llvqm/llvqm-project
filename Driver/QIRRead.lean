@@ -274,6 +274,10 @@ private def resolve (m : Module) (regions : Std.HashMap String Region) (reuse : 
       built := built.push blocks.size
       blocks := blocks.push b
     | .enter label visible =>
+      -- A memo lookup creates an address snapshot even on a cache hit.
+      if reuse then
+        require (visible.size <= room) "QIR expansion limit exceeded"
+        room := room - visible.size
       let key := (label, if reuse then visible.toList else [])
       if let some id := memo[key]? then
         built := built.push id

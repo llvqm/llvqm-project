@@ -74,7 +74,7 @@ def validateInput (b : Build) (ir : Json) (bindings : IR.Bindings) (info : Sourc
     require (inputs == .null) "--inputs requires a version 2 device program"
     discard <| b.runtime.assist ir "expand" [("bindings",toJson bindings)]
   else
-    discard <| driverOutput b "input" (schedule b.runtime ir (toJson bindings) inputs info none b.args.arch)
+    discard <| driverOutput b "input" (schedule b.runtime ir (toJson bindings) inputs info #[b.args.arch])
 
 private def selected (b : Build) (item : Json) : IO Unit := do
   let search := field item "search"
@@ -96,7 +96,7 @@ def emit (b : Build) (ir : Json) (info : SourceMap) (policy : Policy)
   reportSelection b policy
   let inputs ← a.deviceInputs
   let control ← if legacyIR ir then pure none else
-    some <$> driverOutput b "input" (schedule r ir (.arr #[]) inputs info none a.arch)
+    some <$> driverOutput b "input" (schedule r ir (.arr #[]) inputs info #[a.arch])
   let ctx : Context := {
     model := ← PlacementCost.snapshot a, schedule := control, source := some source,
     costBindings := some bindings, origins := info}

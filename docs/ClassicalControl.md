@@ -805,7 +805,9 @@ It rejects duplicate JSON keys, extra fields and unknown tags.
 | `registers` | Ordered public bit registers with fixed widths |
 | `entry`, `blocks` | Explicit entry ID and a finite array of uniquely identified blocks |
 
-IDs, wire indices and widths are nonnegative JSON integers. A block has
+IDs, wire indices and widths are nonnegative JSON integers with at most
+20 digits. The checker rejects fractions and exponents in JSON numbers.
+Natural literals and exact angles use strings and retain their own limits. A block has
 `id`, `params`, `ops` and `term`. Each parameter in a block or in `inputs`
 has `name` and `type` (`"Bool"` or `"Nat"`). Entry parameters match
 the names, types and order of `inputs` exactly. Use an empty array for

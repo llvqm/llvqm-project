@@ -374,7 +374,14 @@ def _resolve_results(blocks, *, rename, room=size_limit("")):
         nonlocal next_slot, remaining, room
         # With unique writes the original IDs already identify their values,
         # so shared successors need only one copy.
-        key = (i, tuple(sorted(env.items()))) if rename else i
+        key = i
+        if rename:
+            # Reserve the address snapshot before constructing or sorting it.
+            # A lookup also builds a temporary key on a cache hit.
+            room -= len(env)
+            if room < 0:
+                raise Error("QIR expansion limit exceeded")
+            key = (i, tuple(sorted(env.items())))
         if key in memo:
             return memo[key]
         b = blocks[i]

@@ -12,7 +12,7 @@ Record the answer in `docs/releases/v<VERSION>-review.json` alongside the candid
 
 Development builds can pass CI while the release decision remains on hold. The command uses only the candidate and review records for the current version. It never creates a tag or publishes a release. After a pass, follow the [publication steps](../docs/releases/README.md). A pass gives no quantitative evidence about developer performance relative to LLVM.
 
-## Assess v0.1.4 native distributions
+## Assess v0.1.5 native distributions
 
 Run the source assessment below first. For the new native Linux archive
 and both Mac installers follow the [distribution workflow](../ci/macos/Distribution.md).
@@ -24,12 +24,12 @@ trusted records before retaining the digests. Keep the source and
 distribution build commit in `commit` of the source reference. The
 development branch and PR observation use `head`.
 
-Save `docs/releases/v0.1.4-native-candidate.json` with these fields.
+Save `docs/releases/v0.1.5-native-candidate.json` with these fields.
 The record and the approval remain outside the source archive.
 
 | Field | Reviewed value |
 | --- | --- |
-| `schema`, `version` | `llvqm.native-reference/1`, `0.1.4` |
+| `schema`, `version` | `llvqm.native-reference/1`, `0.1.5` |
 | `revision` | Full main revision of all three builds |
 | `buildRun`, `productsRun`, `run` | Original build, Apple workflow and final four-host run IDs as strings |
 | `archive` | SHA-256 of `index.json` binding the original Linux bytes and both stapled installers |
@@ -37,7 +37,7 @@ The record and the approval remain outside the source archive.
 | `matrixSha256`, `jobsSha256` | SHA-256 of the final `offline-matrix/matrix.json` and `offline-matrix/jobs.json` |
 
 Give the agent the exact index and three archive digests, four reports
-and source result. Record its decision in `v0.1.4-native-review.json`
+and source result. Record its decision in `v0.1.5-native-review.json`
 using the five fields above with `archive` set to the index SHA-256.
 Keep the source review separate. Any change to a final file or binding
 requires a new review. Run from the source assessment environment.

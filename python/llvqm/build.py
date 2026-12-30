@@ -295,8 +295,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
         stage = "input"
         statuses = []
         try:
-            arch = ", ".join(names)
-            src = _input(source, entry, fmt, paths, arch=arch)
+            src = _input(source, entry, fmt, paths, arch=names)
             result["input"] = src
             ir = src["ir"]
             lines = {(p["block"], p["instruction"]): p for p in src["locations"]}
@@ -305,7 +304,7 @@ def build(source, *, targets="all", output_dir="llvqm-build", entry=None, fmt=No
             if ir["format"] == "llvqm.ir/2":
                 result["inputs"] = {} if inputs is None else inputs
                 result["optimization"], optimized, control = _control(
-                    src, bindings, inputs, lines, observations.passes, warnings=warnings, arch=arch)
+                    src, bindings, inputs, lines, observations.passes, warnings=warnings, arch=names)
             else:
                 if inputs is not None:
                     raise Error("--inputs requires a version 2 device program")
@@ -533,6 +532,7 @@ def recheck_build(result, directory=None):
         ir = _checked(result["input"]["ir"])
         compare(digest(ir), result["input"]["hash"])
         family_info(result["input"])
+        names = devices(result["targets"])
         omit = _omitted(rules, result["optimization"]["passes"])
         control = None
         if ir["format"] == "llvqm.ir/2":
@@ -540,7 +540,7 @@ def recheck_build(result, directory=None):
                 raise Error("unsupported version 2 build manifest")
             lines = {(p["block"], p["instruction"]): p for p in result["input"]["locations"]}
             optimization, _, control = _control(result["input"], result["bindings"], result["inputs"],
-                                                lines, None)
+                                                lines, None, arch=names)
             ir = control["schedule"]
         else:
             if "inputs" in result:
@@ -551,7 +551,6 @@ def recheck_build(result, directory=None):
         if not control and "rewrites" not in result["optimization"]:
             optimization.pop("rewrites")
         compare(optimization, result["optimization"])
-        names = devices(result["targets"])
         if set(names) != set(result["devices"]):
             raise Error("incomplete device set")
         location = directory if directory is not None else result["directory"]

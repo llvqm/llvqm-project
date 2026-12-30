@@ -20,11 +20,11 @@ def recheck (r : Runtime) (record : Json) (directory : Option String := none) : 
   else require (!(record.getObjVal? "inputs").isOk) "unexpected control inputs in a version 1 build"
   let bindings := field record "bindings"
   require ((fromJson? (α := IR.Bindings) bindings).isOk) "incomplete build evidence: invalid bindings"
-  let plan ← prepare r src bindings (field record "inputs") skip
+  let names ← devices (strings record "targets")
+  let plan ← prepare r src bindings (field record "inputs") names skip
   let expected := if !control && !(old.getObjVal? "rewrites").isOk then without plan.optimization "rewrites"
     else plan.optimization
   Artifact.compareAt expected old
-  let names ← devices (strings record "targets")
   let items := field record "devices"
   require (Artifact.keys items names.toList) "incomplete device set"
   let location := directory.getD (string record "directory")

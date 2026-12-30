@@ -350,7 +350,7 @@ def readRequest (obj : Json) : Result ((c : Checked) × Ready c.program) := do
   return ⟨c, r⟩
 
 def request (text : String) : Result String := do
-  return (toJson (← readRequest (← Json.parse text)).2.program).compress
+  return (toJson (← readRequest (← parseDataJson text)).2.program).compress
 
 end Export
 end LLVQM.Control

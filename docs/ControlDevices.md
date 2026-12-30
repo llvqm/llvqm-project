@@ -118,6 +118,11 @@ The driver saves its per-device record in `device.json` with `-save-temps`.
 See [the tests](../tests/test_control_device.py) for sparse block labels,
 arm-local measurements, unobserved paths, altered records and file changes.
 
-Compiler work limits bound decision-graph depth, node count and schedule
-size. An exhausted compilation budget yields an unverified result.
+Before scheduling, the driver checks that at least one selected device can
+hold the data qubits. Each device still receives its own capacity check
+during search. Compiler work limits bound decision-graph depth and node count.
+The schedule allows 100,000 blocks and 2,000,000 units. Each block and output
+entry costs one unit. Each copy of a quantum operation costs one unit plus
+one for each wire and each character in its angle expressions.
+An exhausted compilation budget yields an unverified result.
 Increasing the number of simulated shots cannot change this limit.

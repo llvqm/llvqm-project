@@ -416,7 +416,23 @@ def read(data, fmt):
             raise Error(f"line {expr.span.start_line}: expected a one-bit comparison or assignment")
         return addresses[0]
 
-    def read_bit(expr, values, env=None):
+    # All suspended visitors share one bit map. An arm need only remember
+    # the old value at its first write to each address, even for aliases.
+    values = {}
+
+    def write_bit(addr, value, undo):
+        if undo is not None:
+            undo.setdefault(addr, values.get(addr))
+        values[addr] = value
+
+    def restore(undo):
+        for addr, prior in undo.items():
+            if prior is None:
+                del values[addr]
+            else:
+                values[addr] = prior
+
+    def read_bit(expr, env):
         if isinstance(expr, (a.BooleanLiteral, a.IntegerLiteral)) and expr.value in (0,1):
             return -2 if expr.value else -1
         addr = single_bit(expr, env)
@@ -463,24 +479,25 @@ def read(data, fmt):
         # Share the unprocessed suffix instead of slicing it at every join.
         return (nodes, 0, tail) if nodes else tail
 
-    def straight(arm, values):
+    def straight(arm):
         # A branch of gates and assignments can rejoin when both arms
         # leave the same classical values, even for aliased registers.
-        current = values
+        undo = {}
         gates = []
-        for item in arm:
-            if isinstance(item, dict):
-                gates.append(item)
-                continue
-            stmt, env = item
-            if not isinstance(stmt, a.ClassicalAssignment) or stmt.op.name != "=":
-                return None
-            if current is values:
-                current = values.copy()
-            current[single_bit(stmt.lvalue, env)] = read_bit(stmt.rvalue, current, env)
-        return gates, current
+        try:
+            for item in arm:
+                if isinstance(item, dict):
+                    gates.append(item)
+                    continue
+                stmt, env = item
+                if not isinstance(stmt, a.ClassicalAssignment) or stmt.op.name != "=":
+                    return None
+                write_bit(single_bit(stmt.lvalue, env), read_bit(stmt.rvalue, env), undo)
+            return gates, {k: values[k] for k, old in undo.items() if values[k] != old}
+        finally:
+            restore(undo)
 
-    def build(cursor, values, known):
+    def build(cursor, known, undo):
         nonlocal fresh
         ops = []
         spend(1)
@@ -505,11 +522,11 @@ def read(data, fmt):
                 for q, key in zip(wires, keys, strict=True):
                     ops.append(instruction("measure", q, slot=fresh))
                     if key is not None:
-                        values[key] = fresh
+                        write_bit(key, fresh, undo)
                     fresh += 1
             elif isinstance(s, a.ClassicalAssignment) and s.op.name == "=":
                 key = single_bit(s.lvalue, env)
-                values[key] = read_bit(s.rvalue, values, env)
+                write_bit(key, read_bit(s.rvalue, env), undo)
             elif isinstance(s, a.BranchingStatement):
                 expr = s.condition
                 invert = False
@@ -521,7 +538,7 @@ def read(data, fmt):
                 if isinstance(expr, a.UnaryExpression) and expr.op.name == "!":
                     invert = not invert
                     expr = expr.expression
-                slot = read_bit(expr, values, env)
+                slot = read_bit(expr, env)
                 arms = [s.if_block, s.else_block]
                 if invert:
                     arms.reverse()
@@ -529,10 +546,12 @@ def read(data, fmt):
                     taken = slot == -2 if slot < 0 else known[slot]
                     cursor = prepend(arms[0 if taken else 1], cursor)
                     continue
-                left, right = (straight(arm, values) for arm in arms) if cursor else (None, None)
+                left, right = (straight(arm) for arm in arms) if cursor else (None, None)
                 if left is not None and right is not None and left[1] == right[1]:
                     spend(sum(len(arm) + 1 for arm in arms))
-                    join = yield build(cursor, left[1], known)
+                    for key, value in left[1].items():
+                        write_bit(key, value, undo)
+                    join = yield build(cursor, known, undo)
                     edges = []
                     for gates, _ in (left, right):
                         if gates:
@@ -542,10 +561,13 @@ def read(data, fmt):
                     yes, no = edges
                 else:
                     # Slot IDs are immutable even if the source bit is overwritten.
+                    del left, right
+                    saved = {}
                     known[slot] = True
-                    yes = yield build(prepend(arms[0], cursor), values.copy(), known)
+                    yes = yield build(prepend(arms[0], cursor), known, saved)
+                    restore(saved)
                     known[slot] = False
-                    no = yield build(prepend(arms[1], cursor), values, known)
+                    no = yield build(prepend(arms[1], cursor), known, undo)
                     del known[slot]
                 return add(ops, test=slot, one=yes, zero=no)
             else:
@@ -558,7 +580,7 @@ def read(data, fmt):
     nodes = exp.expand(code, qs, refs)
     # A loop or a register-wide gate writes many operations in a short source.
     room += 40 * (EXPANSION_LIMIT - exp.remaining)
-    build_successors(build(prepend(nodes, None), {}, {}))
+    build_successors(build(prepend(nodes, None), {}, None))
     if originals:
         params = [originals.get(k, k) for k in params]
         expected = {v: k for k, v in _parameter_aliases(params).items()}

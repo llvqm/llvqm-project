@@ -1328,7 +1328,10 @@ LLVQM emits QIR as LLVM text. It uses the Base Profile for eligible static circu
 The QIR reader charges up to 100,000 units for blocks, operations,
 result reads and output entries after resolving reused result addresses.
 A second budget charges each operation one unit plus one for each wire and
-each character of its angles, up to 4,000,000 units plus twice the source length. Shared blocks count once. The QIR, OpenQASM and QPY readers traverse
+each character of its angles, up to 4,000,000 units plus twice the source
+length. Shared blocks count once. When result addresses are reused, each
+lookup also charges one unit per address in its snapshot, even on a cache hit.
+The QIR, OpenQASM and QPY readers traverse
 sequential feedback rounds with an explicit stack.
 
 On import, LLVQM rounds decimal `double` literals to binary64 and reads hexadecimal literals as 64-bit IEEE 754 bit patterns. It rejects nonfinite angles. The IR stores the exact value of each resulting number, so a decimal angle may gain digits. Lowering an already numeric circuit preserves those values, including when typed qJIT passes the circuit to the CLI.
@@ -1352,7 +1355,8 @@ materialized graph, including branch visits, copied operations and output
 entries. A third budget limits its size. Each materialized operation costs one unit plus one for each
 wire and each character of its angles. The limit is 4,000,000 units plus twice the source length and 40 for
 each unit used in the first budget, so it mainly stops wide operations copied across many branches.
-OpenQASM and QPY share the same control-flow builder. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
+OpenQASM and QPY share the same control-flow builder. It keeps one bit
+map and records only the addresses changed by each branch. Decimal literals allow up to 2,048 mantissa digits and a signed exponent of at most four digits with magnitude at most 2,048.
 
 IR limits qubits, output width and measurement storage to 100,000 each.
 Measurement IDs range from 0 through 99,999. OpenQASM export rejects

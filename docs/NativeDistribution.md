@@ -41,19 +41,23 @@ The runtime frontend is sufficient for source execution. Host linking is
 an optional development operation. The included Rust helper runs on the
 build host and requires no Cargo at runtime.
 
-## Install a published v0.1.4 distribution
+## Install v0.1.5 after publication
+
+Use the files attached to the official release. The v0.1.4 candidate
+was never released. Its checksums and installation results apply only
+to those earlier files.
 
 Verify the signed tag with a trusted release key. Compare the published
 `index.json` digest with the one in the signed release record. For your
 host, take `packages[host].binding.archiveSha256` from that index as
 `expected`. Check the digest before opening the product. The source archive
-`llvqm-0.1.4.tar.gz` is identified by `sourceSha256`.
+`llvqm-0.1.5.tar.gz` is identified by `sourceSha256`.
 
 | Host | File | Installed root |
 | --- | --- | --- |
-| Linux and WSL2 | `llvqm-0.1.4-linux-x86_64-native.tar.gz` | `llvqm-0.1.4-linux-x86_64-native` under the extraction directory |
-| Intel | `llvqm-0.1.4-macos-x86_64.pkg` | `/Library/LLVQM/0.1.4/x86_64` |
-| Apple Silicon | `llvqm-0.1.4-macos-arm64.pkg` | `/Library/LLVQM/0.1.4/arm64` |
+| Linux and WSL2 | `llvqm-0.1.5-linux-x86_64-native.tar.gz` | `llvqm-0.1.5-linux-x86_64-native` under the extraction directory |
+| Intel | `llvqm-0.1.5-macos-x86_64.pkg` | `/Library/LLVQM/0.1.5/x86_64` |
+| Apple Silicon | `llvqm-0.1.5-macos-arm64.pkg` | `/Library/LLVQM/0.1.5/arm64` |
 
 For Linux and WSL2, set `archive` to the filename in the table and use
 the checksum and extraction commands below. On a native Mac, use the
@@ -63,12 +67,12 @@ administrator privileges. Start in the download directory.
 ```sh
 set -e
 cpu=$(uname -m)
-pkg="llvqm-0.1.4-macos-$cpu.pkg"
+pkg="llvqm-0.1.5-macos-$cpu.pkg"
 printf '%s  %s\n' "$expected" "$pkg" | shasum -a 256 -c -
 pkgutil --check-signature "$pkg"
 spctl --assess --type install "$pkg"
 sudo installer -pkg "$pkg" -target /
-root="/Library/LLVQM/0.1.4/$cpu"
+root="/Library/LLVQM/0.1.5/$cpu"
 "$root/bin/llvqm" --version --json
 "$root/bin/llvqm" run "$root/examples/parity.llc"
 ```
