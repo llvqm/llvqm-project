@@ -1,0 +1,32 @@
+{
+  "archive": "e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87",
+  "audited": 344,
+  "commit": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+  "evidence": "1b01c33ad6a72a8fe3b2b24898335912ae21af2813e7b50ab92022da243e2b9e",
+  "gates": {
+    "agent": "pass",
+    "ci": "pass",
+    "files": "pass",
+    "identity": "pass",
+    "proofs": "pass"
+  },
+  "reasons": [],
+  "rechecked": 6,
+  "review": {
+    "agent": "Codex source reviewer",
+    "archive": "e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87",
+    "decision": "approve",
+    "reason": "Both push and pull request CI produced this exact archive. All 589 files match the commit. Each run passed 870 tests, 344 proof checks and six device output checks. Approval covers the source archive only.",
+    "version": "0.1.5"
+  },
+  "schema": "llvqm.assessment/2",
+  "source": "ceba4c0e5c181370fc913bba2a4eb03becfbb91861b1b3a4ae14ec3c43ce79bc",
+  "tests": {
+    "integration": 21,
+    "interop": 116,
+    "native": 165,
+    "python": 568
+  },
+  "verdict": "pass",
+  "version": "0.1.5"
+}

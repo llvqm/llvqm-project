@@ -1,0 +1,1453 @@
+{
+  "jobs": [
+    {
+      "id": 163162835364,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UNJpA",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162835364",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162835364",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:19:47Z",
+      "started_at": "2026-12-30T09:19:49Z",
+      "completed_at": "2026-12-30T09:19:53Z",
+      "name": "select",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:49Z",
+          "completed_at": "2026-12-30T09:19:49Z"
+        },
+        {
+          "name": "Run set -euo pipefail",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:50Z",
+          "completed_at": "2026-12-30T09:19:52Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:19:52Z",
+          "completed_at": "2026-12-30T09:19:52Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162835364",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003008,
+      "runner_name": "GitHub Actions 1000003008",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163162892779,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UQp6w",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162892779",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162892779",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:19:53Z",
+      "started_at": "2026-12-30T09:19:56Z",
+      "completed_at": "2026-12-30T09:23:47Z",
+      "name": "linux-x64",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:56Z",
+          "completed_at": "2026-12-30T09:19:59Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:59Z",
+          "completed_at": "2026-12-30T09:20:00Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:00Z",
+          "completed_at": "2026-12-30T09:20:00Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:00Z",
+          "completed_at": "2026-12-30T09:20:01Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:01Z",
+          "completed_at": "2026-12-30T09:20:02Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:02Z",
+          "completed_at": "2026-12-30T09:20:02Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:02Z",
+          "completed_at": "2026-12-30T09:20:28Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:28Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:45Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:23:45Z",
+          "completed_at": "2026-12-30T09:23:45Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:23:45Z",
+          "completed_at": "2026-12-30T09:23:46Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:23:46Z",
+          "completed_at": "2026-12-30T09:23:46Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162892779",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003009,
+      "runner_name": "GitHub Actions 1000003009",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163162892814,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UQqDg",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162892814",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162892814",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:19:53Z",
+      "started_at": "2026-12-30T09:19:58Z",
+      "completed_at": "2026-12-30T09:41:43Z",
+      "name": "macos-intel",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:20:01Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:09Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:09Z",
+          "completed_at": "2026-12-30T09:20:09Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:09Z",
+          "completed_at": "2026-12-30T09:20:10Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:10Z",
+          "completed_at": "2026-12-30T09:20:11Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:11Z",
+          "completed_at": "2026-12-30T09:20:12Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:12Z",
+          "completed_at": "2026-12-30T09:20:27Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:27Z",
+          "completed_at": "2026-12-30T09:41:34Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:38Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:41:38Z",
+          "completed_at": "2026-12-30T09:41:39Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:41:39Z",
+          "completed_at": "2026-12-30T09:41:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:41:39Z",
+          "completed_at": "2026-12-30T09:41:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162892814",
+      "labels": [
+        "macos-15-intel"
+      ],
+      "runner_id": 1000003010,
+      "runner_name": "GitHub Actions 1000003010",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163162892830,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UQqHg",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162892830",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162892830",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:19:53Z",
+      "started_at": "2026-12-30T09:19:56Z",
+      "completed_at": "2026-12-30T09:27:18Z",
+      "name": "windows-wsl2",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:56Z",
+          "completed_at": "2026-12-30T09:19:58Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:58Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:06Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:06Z",
+          "completed_at": "2026-12-30T09:20:07Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:07Z",
+          "completed_at": "2026-12-30T09:20:08Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:08Z",
+          "completed_at": "2026-12-30T09:20:19Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:19Z",
+          "completed_at": "2026-12-30T09:20:19Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T09:20:19Z",
+          "completed_at": "2026-12-30T09:21:07Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T09:21:07Z",
+          "completed_at": "2026-12-30T09:21:08Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:21:08Z",
+          "completed_at": "2026-12-30T09:21:08Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T09:21:08Z",
+          "completed_at": "2026-12-30T09:27:13Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:27:13Z",
+          "completed_at": "2026-12-30T09:27:14Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:27:14Z",
+          "completed_at": "2026-12-30T09:27:14Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:27:14Z",
+          "completed_at": "2026-12-30T09:27:16Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:27:16Z",
+          "completed_at": "2026-12-30T09:27:17Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162892830",
+      "labels": [
+        "windows-2025"
+      ],
+      "runner_id": 1000003012,
+      "runner_name": "GitHub Actions 1000003012",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163162892857,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UQqOQ",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162892857",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162892857",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-30T09:19:53Z",
+      "started_at": "2026-12-30T09:19:53Z",
+      "completed_at": "2026-12-30T09:34:54Z",
+      "name": "macos-arm64",
+      "steps": [],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162892857",
+      "labels": [
+        "macos-15"
+      ],
+      "runner_id": 0,
+      "runner_name": "",
+      "runner_group_id": 0,
+      "runner_group_name": ""
+    },
+    {
+      "id": 163162894585,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_UQw-Q",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163162894585",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163162894585",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-30T09:19:54Z",
+      "started_at": "2026-12-30T09:19:54Z",
+      "completed_at": "2026-12-30T09:19:53Z",
+      "name": "Build ${{ matrix.host }}",
+      "steps": [],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163162894585",
+      "labels": [],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 163174698194,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWX17tc8AAAAl_fhM0g",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163174698194",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163174698194",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-30T09:41:43Z",
+      "started_at": "2026-12-30T09:41:46Z",
+      "completed_at": "2026-12-30T09:41:57Z",
+      "name": "Require all four offline checks",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:41:47Z",
+          "completed_at": "2026-12-30T09:41:48Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:41:48Z",
+          "completed_at": "2026-12-30T09:41:50Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:41:50Z",
+          "completed_at": "2026-12-30T09:41:53Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:41:53Z",
+          "completed_at": "2026-12-30T09:41:54Z"
+        },
+        {
+          "name": "Compare the source, jobs, manifests and both Linux digests",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 5,
+          "started_at": "2026-12-30T09:41:54Z",
+          "completed_at": "2026-12-30T09:41:54Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-30T09:41:54Z",
+          "completed_at": "2026-12-30T09:41:54Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T09:41:54Z",
+          "completed_at": "2026-12-30T09:41:54Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:41:54Z",
+          "completed_at": "2026-12-30T09:41:54Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163174698194",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003015,
+      "runner_name": "GitHub Actions 1000003015",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163175699022,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geSTg",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175699022",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175699022",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:48:40Z",
+      "completed_at": "2026-12-30T09:57:52Z",
+      "name": "macos-arm64",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:48:40Z",
+          "completed_at": "2026-12-30T09:48:42Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:48:42Z",
+          "completed_at": "2026-12-30T09:48:44Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:48:44Z",
+          "completed_at": "2026-12-30T09:48:44Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:48:44Z",
+          "completed_at": "2026-12-30T09:48:45Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:48:45Z",
+          "completed_at": "2026-12-30T09:48:46Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:48:46Z",
+          "completed_at": "2026-12-30T09:48:46Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:48:46Z",
+          "completed_at": "2026-12-30T09:49:10Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T09:49:10Z",
+          "completed_at": "2026-12-30T09:57:43Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T09:57:43Z",
+          "completed_at": "2026-12-30T09:57:43Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-30T09:57:43Z",
+          "completed_at": "2026-12-30T09:57:43Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:57:43Z",
+          "completed_at": "2026-12-30T09:57:43Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-30T09:57:43Z",
+          "completed_at": "2026-12-30T09:57:43Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:57:43Z",
+          "completed_at": "2026-12-30T09:57:45Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:57:45Z",
+          "completed_at": "2026-12-30T09:57:46Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:57:46Z",
+          "completed_at": "2026-12-30T09:57:46Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:57:46Z",
+          "completed_at": "2026-12-30T09:57:51Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175699022",
+      "labels": [
+        "macos-15"
+      ],
+      "runner_id": 1000003017,
+      "runner_name": "GitHub Actions 1000003017",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163175699089,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geSkQ",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175699089",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175699089",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:19:49Z",
+      "completed_at": "2026-12-30T09:19:53Z",
+      "name": "select",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:49Z",
+          "completed_at": "2026-12-30T09:19:49Z"
+        },
+        {
+          "name": "Run set -euo pipefail",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:50Z",
+          "completed_at": "2026-12-30T09:19:52Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:19:52Z",
+          "completed_at": "2026-12-30T09:19:52Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175699089",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003008,
+      "runner_name": "GitHub Actions 1000003008",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163175700560,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geYUA",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175700560",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175700560",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:19:56Z",
+      "completed_at": "2026-12-30T09:23:47Z",
+      "name": "linux-x64",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:56Z",
+          "completed_at": "2026-12-30T09:19:59Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:59Z",
+          "completed_at": "2026-12-30T09:20:00Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:00Z",
+          "completed_at": "2026-12-30T09:20:00Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:00Z",
+          "completed_at": "2026-12-30T09:20:01Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:01Z",
+          "completed_at": "2026-12-30T09:20:02Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:02Z",
+          "completed_at": "2026-12-30T09:20:02Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:02Z",
+          "completed_at": "2026-12-30T09:20:28Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:28Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:44Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:23:44Z",
+          "completed_at": "2026-12-30T09:23:45Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:23:45Z",
+          "completed_at": "2026-12-30T09:23:45Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:23:45Z",
+          "completed_at": "2026-12-30T09:23:46Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:23:46Z",
+          "completed_at": "2026-12-30T09:23:46Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175700560",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003009,
+      "runner_name": "GitHub Actions 1000003009",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163175700751,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geZDw",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175700751",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175700751",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:43:37Z",
+      "completed_at": "2026-12-30T09:19:53Z",
+      "name": "Build ${{ matrix.host }}",
+      "steps": [],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175700751",
+      "labels": [],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 163175701007,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geaDw",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175701007",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175701007",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:19:58Z",
+      "completed_at": "2026-12-30T09:41:43Z",
+      "name": "macos-intel",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:20:01Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:09Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:09Z",
+          "completed_at": "2026-12-30T09:20:09Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:09Z",
+          "completed_at": "2026-12-30T09:20:10Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:10Z",
+          "completed_at": "2026-12-30T09:20:11Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:11Z",
+          "completed_at": "2026-12-30T09:20:12Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:12Z",
+          "completed_at": "2026-12-30T09:20:27Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:27Z",
+          "completed_at": "2026-12-30T09:41:34Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:35Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:41:35Z",
+          "completed_at": "2026-12-30T09:41:38Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:41:38Z",
+          "completed_at": "2026-12-30T09:41:39Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:41:39Z",
+          "completed_at": "2026-12-30T09:41:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:41:39Z",
+          "completed_at": "2026-12-30T09:41:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175701007",
+      "labels": [
+        "macos-15-intel"
+      ],
+      "runner_id": 1000003010,
+      "runner_name": "GitHub Actions 1000003010",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163175701115,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_geaew",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163175701115",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163175701115",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-30T09:43:37Z",
+      "started_at": "2026-12-30T09:19:56Z",
+      "completed_at": "2026-12-30T09:27:18Z",
+      "name": "windows-wsl2",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:19:56Z",
+          "completed_at": "2026-12-30T09:19:58Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:19:58Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:05Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:20:05Z",
+          "completed_at": "2026-12-30T09:20:06Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-30T09:20:06Z",
+          "completed_at": "2026-12-30T09:20:07Z"
+        },
+        {
+          "name": "Select by immutable artifact ID",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-30T09:20:07Z",
+          "completed_at": "2026-12-30T09:20:08Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-30T09:20:08Z",
+          "completed_at": "2026-12-30T09:20:19Z"
+        },
+        {
+          "name": "Exercise both installations from the native archive",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2026-12-30T09:20:19Z",
+          "completed_at": "2026-12-30T09:20:19Z"
+        },
+        {
+          "name": "Provision Ubuntu 24.04 under WSL2",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-30T09:20:19Z",
+          "completed_at": "2026-12-30T09:21:07Z"
+        },
+        {
+          "name": "Verify Windows, distribution, version column, kernel and CPU",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-30T09:21:07Z",
+          "completed_at": "2026-12-30T09:21:08Z"
+        },
+        {
+          "name": "Record WSL2 infrastructure failure",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-12-30T09:21:08Z",
+          "completed_at": "2026-12-30T09:21:08Z"
+        },
+        {
+          "name": "Run from Linux storage and mounted Windows paths",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-30T09:21:08Z",
+          "completed_at": "2026-12-30T09:27:13Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-30T09:27:13Z",
+          "completed_at": "2026-12-30T09:27:14Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 25,
+          "started_at": "2026-12-30T09:27:14Z",
+          "completed_at": "2026-12-30T09:27:14Z"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-12-30T09:27:14Z",
+          "completed_at": "2026-12-30T09:27:16Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-12-30T09:27:16Z",
+          "completed_at": "2026-12-30T09:27:17Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163175701115",
+      "labels": [
+        "windows-2025"
+      ],
+      "runner_id": 1000003012,
+      "runner_name": "GitHub Actions 1000003012",
+      "runner_group_id": null,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 163183350533,
+      "run_id": 52719915342,
+      "workflow_name": "Native offline qualification",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/llvqm/llvqm-project/actions/runs/52719915342",
+      "run_attempt": 2,
+      "node_id": "CR_kwDOWX17tc8AAAAl_nxTBQ",
+      "head_sha": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+      "url": "https://api.github.com/repos/llvqm/llvqm-project/actions/jobs/163183350533",
+      "html_url": "https://github.com/llvqm/llvqm-project/actions/runs/52719915342/job/163183350533",
+      "status": "in_progress",
+      "conclusion": null,
+      "created_at": "2026-12-30T09:57:53Z",
+      "started_at": "2026-12-30T09:57:55Z",
+      "completed_at": null,
+      "name": "Require all four offline checks",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-30T09:57:56Z",
+          "completed_at": "2026-12-30T09:57:57Z"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-30T09:57:57Z",
+          "completed_at": "2026-12-30T09:57:58Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-30T09:57:58Z",
+          "completed_at": "2026-12-30T09:57:59Z"
+        },
+        {
+          "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-30T09:57:59Z",
+          "completed_at": "2026-12-30T09:58:00Z"
+        },
+        {
+          "name": "Compare the source, jobs, manifests and both Linux digests",
+          "status": "in_progress",
+          "conclusion": null,
+          "number": 5,
+          "started_at": "2026-12-30T09:58:00Z",
+          "completed_at": null
+        },
+        {
+          "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "status": "pending",
+          "conclusion": null,
+          "number": 6,
+          "started_at": null,
+          "completed_at": null
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "pending",
+          "conclusion": null,
+          "number": 12,
+          "started_at": null,
+          "completed_at": null
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/llvqm/llvqm-project/check-runs/163183350533",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "runner_id": 1000003018,
+      "runner_name": "GitHub Actions 1000003018",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}
