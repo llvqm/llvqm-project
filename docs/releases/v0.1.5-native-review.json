@@ -1,0 +1,7 @@
+{
+  "version": "0.1.5",
+  "archive": "6482e9140cba9240667da6df4eb9f1eab0918ea4749274d0e6d23ea738632fef",
+  "agent": "Codex native distribution reviewer",
+  "decision": "approve",
+  "reason": "All three artifacts match the index and approved source. Both notarized Mac installers passed native installation checks. Linux and WSL2 used identical bytes. All 400 offline CLI comparisons passed."
+}

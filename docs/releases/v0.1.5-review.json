@@ -1,0 +1,1 @@
+{"version":"0.1.5","archive":"e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87","agent":"Codex source reviewer","decision":"approve","reason":"Both push and pull request CI produced this exact archive. All 589 files match the commit. Each run passed 870 tests, 344 proof checks and six device output checks. Approval covers the source archive only."}

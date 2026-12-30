@@ -1,0 +1,58 @@
+{
+  "archive": "e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87",
+  "audit": "56669201f87bb846c1a1cd879491ac1d03e486ae7e1ff9c2b4b54ff292f28a4b",
+  "ci": {
+    "pull_request": {
+      "all_job": 163053914239,
+      "archive": "e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87",
+      "audit": "56669201f87bb846c1a1cd879491ac1d03e486ae7e1ff9c2b4b54ff292f28a4b",
+      "head": "444c75c7bd99ad268eac4f14d49f664b750c2f1c",
+      "jobs": {
+        "all": "success",
+        "core": "success",
+        "interop": "success",
+        "native": "success",
+        "proofs": "success",
+        "python": "success"
+      },
+      "run": 52686845280,
+      "source": "ceba4c0e5c181370fc913bba2a4eb03becfbb91861b1b3a4ae14ec3c43ce79bc"
+    },
+    "push": {
+      "all_job": 163053803630,
+      "archive": "e5672688e92295e298c46b4fac18a90ac8b7666830504a11a2b58f19f63a3c87",
+      "audit": "56669201f87bb846c1a1cd879491ac1d03e486ae7e1ff9c2b4b54ff292f28a4b",
+      "head": "444c75c7bd99ad268eac4f14d49f664b750c2f1c",
+      "jobs": {
+        "all": "success",
+        "core": "success",
+        "interop": "success",
+        "native": "success",
+        "proofs": "success",
+        "python": "success"
+      },
+      "run": 52686812525,
+      "source": "ceba4c0e5c181370fc913bba2a4eb03becfbb91861b1b3a4ae14ec3c43ce79bc"
+    }
+  },
+  "commit": "43abfaf75c6db5b22c44ad40487667beaa6ec869",
+  "examples": {
+    "bell": "6050056115fb9ad9e00c9b0983a180b867ad1d72a29e9c004e8ef9d98d95747c",
+    "order": "73438ab70bf3417aca5ca5731d07bf89aec72219d597c4c0b5b7d96279901bdf"
+  },
+  "head": "444c75c7bd99ad268eac4f14d49f664b750c2f1c",
+  "profiles": {
+    "forte": "e41ffa0cfc714d5688fcaa08a049d5242c434e4d1ca3ac6381fc34907c8f142c",
+    "h2": "83185380b97134c601a453ac11de8be96ce22f830bb9b9f95e10e0b60ee36247",
+    "kingston": "a9a1500fd6053e406e8c08274741afc11436928e87fae52a7f2f98def02dcb25"
+  },
+  "schema": "llvqm.reference/1",
+  "source": "ceba4c0e5c181370fc913bba2a4eb03becfbb91861b1b3a4ae14ec3c43ce79bc",
+  "tests": {
+    "integration": 21,
+    "interop": 116,
+    "native": 165,
+    "python": 568
+  },
+  "version": "0.1.5"
+}
