@@ -1,0 +1,993 @@
+{
+  "allCaseRecordsEqual": true,
+  "apple": "verified",
+  "attempts": 2,
+  "buildRun": "52532113851",
+  "cases": {
+    "abi": {
+      "args": [
+        "--abi-profile"
+      ],
+      "check": "ABI inventory including Lean",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "18c145eb86cf5e1f37b70e2d9c7da7c21e7a19cc3fdebce00f25842d2c461465"
+    },
+    "archive": {
+      "args": [
+        "qar",
+        "rcs",
+        "libsample.aq",
+        "bell.oq"
+      ],
+      "check": "stdout",
+      "command": "qar",
+      "exit": 0,
+      "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+    },
+    "bell": {
+      "args": [
+        "run",
+        "saved bell.llqir",
+        "--samples",
+        ".25,.25",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "7c5f98098014bc84a44cbd5b774cd6f34fc7412dc1e693cde708fb7a3e65b617"
+    },
+    "build": {
+      "args": [
+        "build",
+        "device/bell.llq",
+        "--target",
+        "forte",
+        "--budget",
+        "1",
+        "--samples",
+        ".25,.25",
+        "-o",
+        "build",
+        "--json"
+      ],
+      "check": "verdict, bits, device selection and exact file digest",
+      "command": "build",
+      "exit": 0,
+      "sha256": "7500994026457eee7f924a33c7d976bb86a2c25e69d6e8804e5d6523649ddfb7"
+    },
+    "change-parity": {
+      "args": [
+        "run",
+        "changed parity.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "4aaa68fbac3fbd26aaa4e6eab6457fc058adf4c5a97770e2c4ff34aae7722346"
+    },
+    "change-select": {
+      "args": [
+        "run",
+        "changed select.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "4aaa68fbac3fbd26aaa4e6eab6457fc058adf4c5a97770e2c4ff34aae7722346"
+    },
+    "check-abi": {
+      "args": [
+        "--check-abi",
+        "bell.oq"
+      ],
+      "check": "object schema, module and current ABI",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "774ea3e734cb67a2092b704296b3754fe6997da5b5c60efdb9c83c097ec6135d"
+    },
+    "compile-parity": {
+      "args": [
+        "compile",
+        "changed parity.llc",
+        "-o",
+        "parity.llcir"
+      ],
+      "check": "parity.llcir bytes",
+      "command": "compile",
+      "exit": 0,
+      "sha256": "3245eebdb5415c8418e28e164f434285b50e454094249a2db775f8ba39234d99"
+    },
+    "compile-select": {
+      "args": [
+        "compile",
+        "changed select.llc",
+        "-o",
+        "select.llcir"
+      ],
+      "check": "select.llcir bytes",
+      "command": "compile",
+      "exit": 0,
+      "sha256": "3245eebdb5415c8418e28e164f434285b50e454094249a2db775f8ba39234d99"
+    },
+    "data-only": {
+      "args": [
+        "run",
+        "select.llcir"
+      ],
+      "check": "diagnostic containing evaluated result",
+      "command": "run",
+      "exit": 2,
+      "sha256": "69a7b8a5c8e76200253230d6754929cf62a81d7de58d221a1deea0223afabce6"
+    },
+    "debug": {
+      "args": [
+        "debug",
+        "bell.llq",
+        "--samples",
+        ".25,.25",
+        "--json"
+      ],
+      "check": "debug events, cursor and results",
+      "command": "debug",
+      "exit": 0,
+      "sha256": "3f42bb11f5e7118af5893f697954fe43adf6eb66e1c86dc0d737ba395e3ffda0"
+    },
+    "deps": {
+      "args": [
+        "-M",
+        "bell.llq"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "e8a07e20b6fe88635114d6cafff827fd51e7ca78635d97dbb57fd59acc3cdfe8"
+    },
+    "device-link": {
+      "args": [
+        "qlink",
+        "bell.oq",
+        "-march=forte",
+        "-o",
+        "linked.json"
+      ],
+      "check": "linked.json bytes",
+      "command": "qlink",
+      "exit": 0,
+      "sha256": "f8e75c298c401dabf18350fee70eeba45e6e498dbe6495fc767b2315e1257872"
+    },
+    "expand": {
+      "args": [
+        "-E",
+        "parity.llc"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "3b445358073f26e63effe8dce7d40d2bc92c7a70cebaa3ac4a7632ee1ad512a4"
+    },
+    "feedback": {
+      "args": [
+        "run",
+        "adaptive.llq",
+        "--samples",
+        ".25,.75,.25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "63e0af8c1ba89954dd375b404dea5ef503b466ed0acdd02aba194a91222b0250"
+    },
+    "helper": {
+      "args": [
+        "-c",
+        "Helper.lean",
+        "-o",
+        "Helper.oq"
+      ],
+      "check": "Helper.oq created",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "hidden": {
+      "args": [
+        "compile",
+        "hidden.llc",
+        "-o",
+        "previous.llcir"
+      ],
+      "check": "diagnostic containing LLC 1",
+      "command": "compile",
+      "exit": 1,
+      "sha256": "06e4d334a01a443cca69e9cbef2b65915eec49b6a64096e5f7b88a9867a7b613"
+    },
+    "imported": {
+      "args": [
+        "-S",
+        "Imported.llc",
+        "Helper.oq",
+        "-o",
+        "closed.llcir"
+      ],
+      "check": "closed.llcir bytes",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "43e21cae6a5e5215ddc17d00421918668e3fe1a3876565b7f1e9d0a17552fb10"
+    },
+    "inspect": {
+      "args": [
+        "inspect",
+        "bell.llq"
+      ],
+      "check": "JSON",
+      "command": "inspect",
+      "exit": 0,
+      "sha256": "b4a82ac1e48656cc0ed537a606b8c0ae8d4708dad1fb097224b8e7b1e3fd0b44"
+    },
+    "isa": {
+      "args": [
+        "check-isa",
+        "physical.qasm",
+        "--target",
+        "ibm-kingston-composer-v1"
+      ],
+      "check": "JSON",
+      "command": "check-isa",
+      "exit": 1,
+      "sha256": "b0a588b2b61aff468f87c3aaa161dd4f04dbf38b7987e2dda3c2bb28464ca76c"
+    },
+    "members": {
+      "args": [
+        "qar",
+        "t",
+        "libsample.aq"
+      ],
+      "check": "stdout",
+      "command": "qar",
+      "exit": 0,
+      "sha256": "41c30f6e26d3609bc378a7552afef255d47b1909f50cf43b132a18b4184b7c2f"
+    },
+    "object": {
+      "args": [
+        "-c",
+        "-g",
+        "-MD",
+        "bell.llq",
+        "-o",
+        "bell.oq"
+      ],
+      "check": "bell.oq created",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "opt": {
+      "args": [
+        "opt",
+        "levels.llq",
+        "--trace",
+        "steps.json",
+        "-o",
+        "opt.llqir"
+      ],
+      "check": "opt.llqir bytes",
+      "command": "opt",
+      "exit": 0,
+      "sha256": "f7d13138dfe03399a08bfd042a5cd373c8f5127cb7a5bc120ae59e47494a17d8"
+    },
+    "ordered": {
+      "args": [
+        "run",
+        "ordered.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "52a12fb6ae13e9199e2e5bce7d66cdd98c683ffb24946a1734f0be4f9ba1cee4"
+    },
+    "portable-llq": {
+      "args": [
+        "run",
+        "first-hit-v2.llq",
+        "--inputs",
+        "{\"want\":true}",
+        "--samples",
+        ".25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "6ed54409777fa7a15a64f44d3adae1d28e19d2d1da6c6587c9868674e21e3a86"
+    },
+    "portable-llqir": {
+      "args": [
+        "run",
+        "first-hit-v2.llqir",
+        "--inputs",
+        "{\"want\":true}",
+        "--samples",
+        ".25,.75",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "6ed54409777fa7a15a64f44d3adae1d28e19d2d1da6c6587c9868674e21e3a86"
+    },
+    "profile": {
+      "args": [
+        "profile",
+        "bell.llq",
+        "--samples",
+        ".25,.25"
+      ],
+      "check": "JSON",
+      "command": "profile",
+      "exit": 0,
+      "sha256": "ce650883e3e39ab56a2af8d40a03e8f743c2ad232d80a3250fa29f3629c02731"
+    },
+    "qasm": {
+      "args": [
+        "export",
+        "bell.llq",
+        "--to",
+        "qasm",
+        "-o",
+        "bell.qasm"
+      ],
+      "check": "bell.qasm bytes",
+      "command": "export",
+      "exit": 0,
+      "sha256": "0fd78ccba825ff481a573543b18e29baee47c2348c2fc42051a0d0cac8e7c194"
+    },
+    "qir": {
+      "args": [
+        "export",
+        "bell.llq",
+        "--to",
+        "qir",
+        "-o",
+        "bell.ll"
+      ],
+      "check": "bell.ll bytes",
+      "command": "export",
+      "exit": 0,
+      "sha256": "1fec55092f28d5e2c6e255f853f0abc1ab683cad1db0253102b37cdd83738782"
+    },
+    "qnm": {
+      "args": [
+        "qnm",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qnm",
+      "exit": 0,
+      "sha256": "c8a18bfb48191cc89dd4aab1914b11b89a8b0682953913fcc2dc1ea347a06c8d"
+    },
+    "qobjdump": {
+      "args": [
+        "qobjdump",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qobjdump",
+      "exit": 0,
+      "sha256": "3e3f0047c87a5ef79f6bfd384894f1e3d733061434b5fc8357fca40e9d01d214"
+    },
+    "qsize": {
+      "args": [
+        "qsize",
+        "bell.oq",
+        "--json"
+      ],
+      "check": "format, symbols or fields, actual size",
+      "command": "qsize",
+      "exit": 0,
+      "sha256": "d7d60d58689747aeaa1ad3f1f8c5408adfe761dbceee4865a870a985b4e2fa71"
+    },
+    "qstrip": {
+      "args": [
+        "qstrip",
+        "bell.oq",
+        "-o",
+        "small.oq"
+      ],
+      "check": "small.oq created",
+      "command": "qstrip",
+      "exit": 0,
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    "readout": {
+      "args": [
+        "compile",
+        "readout.llc",
+        "-o",
+        "previous.llcir"
+      ],
+      "check": "diagnostic containing Readout",
+      "command": "compile",
+      "exit": 1,
+      "sha256": "ccede1e8b35d96a5e4ec78cbdd19545786d8419fcf1352c97ae421cfde591825"
+    },
+    "readout-sarif": {
+      "args": [
+        "verify",
+        "readout.llc",
+        "-fdiagnostics-format=sarif-stderr"
+      ],
+      "check": "diagnostic rule, severity and source range",
+      "command": "verify",
+      "exit": 1,
+      "sha256": "82ac77fed0ad6541720f5f6c02d7963b02f0e331072a1ff71e881ac3ab73772b"
+    },
+    "replay": {
+      "args": [
+        "replay",
+        "levels.llq",
+        "--trace",
+        "steps.json",
+        "-o",
+        "replayed.llqir"
+      ],
+      "check": "replayed.llqir bytes",
+      "command": "replay",
+      "exit": 0,
+      "sha256": "f7d13138dfe03399a08bfd042a5cd373c8f5127cb7a5bc120ae59e47494a17d8"
+    },
+    "report": {
+      "args": [
+        "report",
+        "record.json",
+        "-o",
+        "view.html"
+      ],
+      "check": "offline report schema, verdict, files, path bits and content policy",
+      "command": "report",
+      "exit": 0,
+      "sha256": "63a6205a1538ada6ecec0bdb349336964f4ca0b4cdcc85118cb5fba11a155277"
+    },
+    "response": {
+      "args": [
+        "@arguments.rsp"
+      ],
+      "check": "response file JSON",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "7c5f98098014bc84a44cbd5b774cd6f34fc7412dc1e693cde708fb7a3e65b617"
+    },
+    "run-parity": {
+      "args": [
+        "run",
+        "parity.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "2c70df83234c3bc29df1002863e2e217274425725853d01d0f937e8f21a0ba9e"
+    },
+    "run-select": {
+      "args": [
+        "run",
+        "select.llc",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "run",
+      "exit": 0,
+      "sha256": "2c70df83234c3bc29df1002863e2e217274425725853d01d0f937e8f21a0ba9e"
+    },
+    "stage": {
+      "args": [
+        "-S",
+        "bell.llq",
+        "-o",
+        "saved bell.llqir"
+      ],
+      "check": "saved bell.llqir bytes",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "a3e2eb28e645d71d722cdaf30cfc98f27cc1322ccc75ad05be62ad3f1f3f7748"
+    },
+    "step-limit": {
+      "args": [
+        "run",
+        "first-hit-v2.llqir",
+        "--inputs",
+        "{\"want\":true}",
+        "--max-steps",
+        "0",
+        "--json"
+      ],
+      "check": "paused observation",
+      "command": "run",
+      "exit": 3,
+      "sha256": "1cc18a48e209c5acad66c9e509888875bb66ef1eb12e41f88a5d118df2790d66"
+    },
+    "stripped": {
+      "args": [
+        "qsize",
+        "small.oq",
+        "--json"
+      ],
+      "check": "debug bytes after stripping",
+      "command": "qsize",
+      "exit": 0,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    "syntax": {
+      "args": [
+        "-fsyntax-only",
+        "parity.llc"
+      ],
+      "check": "stdout",
+      "command": "driver",
+      "exit": 0,
+      "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+    },
+    "typed-failure": {
+      "args": [
+        "run",
+        "typed.llc"
+      ],
+      "check": "diagnostic containing deliberate failure",
+      "command": "run",
+      "exit": 1,
+      "sha256": "dd130b8689e2dd64f1d963c4baaa1adde8fcba803b4964d0e0761c4f96294d20"
+    },
+    "verify-build": {
+      "args": [
+        "verify-build",
+        "record.json",
+        "--json"
+      ],
+      "check": "JSON",
+      "command": "verify-build",
+      "exit": 0,
+      "sha256": "aeee9b5f99b10f474cc82d658cdd974d4e6a4ffb88d563c6f0c9f51a4b16dc2f"
+    },
+    "verify-control": {
+      "args": [
+        "verify",
+        "parity-v2.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ffb6351d769a62ef4fcd215e85cb56c0d2c4d4e37a385c50ea90b7ec65334dc1"
+    },
+    "verify-imported": {
+      "args": [
+        "verify",
+        "closed.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    },
+    "verify-parity": {
+      "args": [
+        "verify",
+        "parity.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    },
+    "verify-select": {
+      "args": [
+        "verify",
+        "select.llcir"
+      ],
+      "check": "stdout",
+      "command": "verify",
+      "exit": 0,
+      "sha256": "ae15cac436dbea9077e9e916e6f574780e9ac317d5874db70090f4c352311d5f"
+    }
+  },
+  "developmentAndFinalCliCasesEqual": true,
+  "exitCodeCountsPerLayout": {
+    "0": 43,
+    "1": 5,
+    "2": 1,
+    "3": 1
+  },
+  "fixtures": {
+    "Helper.lean": "607e7da2ca1824ea8d8f682e17c2a221440fc97431cbad04247901fd3a82c85c",
+    "Imported.llc": "1d56161819914de2deacbfbc3d3cf2b4be417d36e9338fbf58ed053bc7d9b401",
+    "adaptive.llq": "747ed4de3670f5f57110732d5b07950f42db9b2aa885bdc631e3026af3e34fde",
+    "arguments.rsp": "e3ca1da0ef558ad8a7583a401c4b9952eb6f06fe919da48ab5bbbd46b6799769",
+    "bell.llq": "f89c36fdc301c66ad530876179c66d355ce870c648166dc113b6f72c7b345532",
+    "changed parity.llc": "87f6381ca9b00333afdd48222edc2ab9e8f41bd647a7078b586ca04cf8d53d4e",
+    "changed select.llc": "3ea3990c7d465f613eec04d81d1900ed4416d52f2a210cca575366a0e04d1e4c",
+    "device/bell.llq": "ca131d999065170cabc4211f38770f59f571dcb2ad824e9f3106437fb8aa1a27",
+    "first-hit-v2.llq": "71685cce3bc43b10f91231c06ef8d47c5b8e4daa7633e893b7560020cbd28ed9",
+    "first-hit-v2.llqir": "5f3bf3d469e1d4771fc977b462d2fe2cd10f72041c2ad4dd5cd22739d958503a",
+    "hidden.llc": "d8560aadb100377c4f9cb7a591e09718b4e3e1a62552e72448c50fd8063ceba5",
+    "levels.llq": "3abec8b5031ff454dead1aca25fc9d1acf0d214f45a853aeb6f006c228e0ca5b",
+    "ordered.llc": "b737f56f4cf13b0b6ec5cf135a6fd117115577210c19bcaabfa5ba0d6e5bf72c",
+    "parity-v2.llcir": "770ebd1bd2355964e3a2894f6d0a180b70e340fc07c952710e2753df78c43e6e",
+    "parity.llc": "53e26cf1fe7716cf59ba456c03851a5d3d1869a1b0fa4020fb87f9cb806b0352",
+    "physical.qasm": "d5597d38387b21f410c0eb90ee9961504428f83a3521ad036e7544f1ff4c8e59",
+    "previous.llcir": "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85",
+    "readout.llc": "5d332bc091a09d53b887e4a57ec9664599fb034674337edffc15817648e5efb2",
+    "runtime-family.llq": "aa99ffd4a3cac96584e30416ecb777eb509ea2628d506e0313d76bd029865a16",
+    "select.llc": "504412dfc5121f292565868d07c9cc04d752126cf0a12d6f4b6066db6eaeba29",
+    "typed.llc": "f6bb1e1d89c69c5399c8994a2001ff4df5d989eaf27511bdcdd862f1344408f9"
+  },
+  "hosts": {
+    "linux-x64": {
+      "archiveBytes": 737968672,
+      "attempt": "1",
+      "binding": {
+        "archiveSha256": "9ecd3699e7913e4ecee1b0651786e01be2ede7dc78875d973c392f3c43f7b0c7",
+        "artifact": "18149986787",
+        "host": "linux-x86_64",
+        "recordSha256": "83ad6d2f4d07dc00f8e7298e914a64ce4db5868e7e9efef0dac5b9eed75a08a0",
+        "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+        "run": "52532113851",
+        "schema": "llvqm.artifact/1"
+      },
+      "capabilitiesSha256": "d6a3bdcefe2c732610bacba0bd9f2590951f06e40ddae2ff0464c710895b4000",
+      "changedFilesFromUnsigned": [],
+      "commonFiles": 12103,
+      "componentFiles": 110,
+      "componentSha256": "fcf13f15bb854018afcb09199e4a8fa3fa7464277ca5b35c7da2a01eb60a1eaf",
+      "host": "linux-x86_64",
+      "images": 11,
+      "installation": null,
+      "installedBytes": 2639484208,
+      "isolationRejections": [
+        "missing-standard",
+        "missing-backend",
+        "same-version",
+        "duplicate",
+        "wrong-host"
+      ],
+      "jobId": 162777817819,
+      "layouts": {
+        "embedded": {
+          "cases": 50,
+          "comparisonSha256": "9b4d8b945c55d95da552ca114ef07ca160413607013e95f4ec076551893bac8a",
+          "passed": true,
+          "smokeSha256": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5"
+        },
+        "standalone": {
+          "cases": 50,
+          "comparisonSha256": "776c2e46ee8dd37faf559c867bbfb93c59c821cbac09b0e3541286907c4dd118",
+          "passed": true,
+          "smokeSha256": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+        }
+      },
+      "manifestSha256": "2ddfc889608bd0165c1bfc7949d20920c43ff719ebd6ab6a54d7887c6a75031d",
+      "report": {
+        "id": 18179484717,
+        "name": "report-linux-x64",
+        "zipBytes": 577798,
+        "zipSha256": "96e84537c057fbc939b37f3f9131f50d38e7cada8bee908d78d4f45c698f5d57"
+      },
+      "reportSha256": "7ac89a9edef43174cde8f9e5ec8ac7c835cd2268048d588e850cba83b6a3dc95",
+      "runnerArch": "X64",
+      "sharedBytes": 2298794320,
+      "sharedSha256": "f26ef7ba37450ae6decb5799272bb823029603f7ab5fec5d6422bea5b4ca727f",
+      "smoke": {
+        "embedded": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5",
+        "standalone": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+      },
+      "staticLean": [
+        "bin/llvqm",
+        "bin/llvqm-checker"
+      ],
+      "system": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+      "url": "https://github.com/llvqm/llvqm-project/actions/runs/52604239439/job/162777817819",
+      "wsl": null
+    },
+    "macos-arm64": {
+      "archiveBytes": 721046770,
+      "attempt": "2",
+      "binding": {
+        "archiveSha256": "496a0e6b596a2adc923f46372d198af1d145fdd3da93185536a656655ba9ed4f",
+        "artifact": "18180375093",
+        "host": "macos-arm64",
+        "recordSha256": "9aaf89bb81fe0a299a6d7dbc56d0107de542d791dd98a68cfd151e9c71bd4532",
+        "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+        "run": "52598202532",
+        "schema": "llvqm.artifact/1"
+      },
+      "capabilitiesSha256": "22ccf028ac8da6fff8a42762c51705311e6f14455d3c40e34906461a18fff37a",
+      "changedFilesFromUnsigned": [
+        "bin/llvqm",
+        "bin/llvqm-checker",
+        "bin/llvqm-inventory",
+        "bin/llvqm-link",
+        "lean/bin/lean",
+        "lean/lib/lean/libInit_shared.dylib",
+        "lean/lib/lean/libLake_shared.dylib",
+        "lean/lib/lean/libleanshared.dylib",
+        "lean/lib/lean/libleanshared_1.dylib",
+        "lean/lib/lean/libleanshared_2.dylib",
+        "lib/libllvqm_LLVQM.dylib"
+      ],
+      "commonFiles": 12103,
+      "componentFiles": 149,
+      "componentSha256": "457fac866c5707c880ea78d76becea2233f86413b10d1308ffef11d4a010f758",
+      "host": "macos-arm64",
+      "images": 11,
+      "installation": {
+        "bell": "11",
+        "gatekeeper": "verified",
+        "identifier": "org.llvqm.cli.arm64",
+        "images": [
+          "lean/lib/lean/libInit_shared.dylib",
+          "lean/lib/lean/libleanshared.dylib",
+          "lean/lib/lean/libleanshared_1.dylib",
+          "lean/lib/lean/libleanshared_2.dylib",
+          "lean/lib/lean/libLake_shared.dylib",
+          "lib/libllvqm_LLVQM.dylib",
+          "lean/bin/lean",
+          "bin/llvqm-link",
+          "bin/llvqm-checker",
+          "bin/llvqm",
+          "bin/llvqm-inventory"
+        ],
+        "location": "/Library/LLVQM/0.1.4/arm64",
+        "manifestSha256": "393c34525ed0ef766d8fcac1a1d13c028c2a30f553450d732def4836fa9cf65c",
+        "parity": "1",
+        "registered": true,
+        "stapledSha256": "496a0e6b596a2adc923f46372d198af1d145fdd3da93185536a656655ba9ed4f",
+        "stapler": "verified",
+        "teamSha256": "01857147683656fc39e6b2b2a1de611b92ea4df20b1725b8402e24b168809f58",
+        "version": "0.1.4"
+      },
+      "installedBytes": 2554101488,
+      "isolationRejections": [
+        "missing-standard",
+        "missing-backend",
+        "same-version",
+        "duplicate",
+        "wrong-host"
+      ],
+      "jobId": 162804636327,
+      "layouts": {
+        "embedded": {
+          "cases": 50,
+          "comparisonSha256": "b37e80bf23d0024bc59ec0fe82a13c5fb5df052d4cfb0213bf29adf5784e4b6f",
+          "passed": true,
+          "smokeSha256": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5"
+        },
+        "standalone": {
+          "cases": 50,
+          "comparisonSha256": "c3df229fd3cb070b030eba2ea710a5f6bbafd995d578872dbd949ca25e3bcd19",
+          "passed": true,
+          "smokeSha256": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+        }
+      },
+      "manifestSha256": "393c34525ed0ef766d8fcac1a1d13c028c2a30f553450d732def4836fa9cf65c",
+      "report": {
+        "id": 18182938416,
+        "name": "report-macos-arm64",
+        "zipBytes": 580487,
+        "zipSha256": "1187044703c17d8d2ce781e952cab8de9b3f6f9dd9e06e139b5fc12661c396a7"
+      },
+      "reportSha256": "4cf64ce855c03802ae08cce6e1a0b65d64ddd06c43d0d4c78f53428349a58e13",
+      "runnerArch": "ARM64",
+      "sharedBytes": 2240884872,
+      "sharedSha256": "ac2f2b9cb47494f60276962f8c3101901a34647f75fca3e96cfbefd3f90534d5",
+      "smoke": {
+        "embedded": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5",
+        "standalone": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+      },
+      "staticLean": [
+        "bin/llvqm",
+        "bin/llvqm-checker"
+      ],
+      "system": "macOS-15.8.3-arm64-arm-64bit",
+      "url": "https://github.com/llvqm/llvqm-project/actions/runs/52604239439/job/162804636327",
+      "wsl": null
+    },
+    "macos-intel": {
+      "archiveBytes": 733160253,
+      "attempt": "1",
+      "binding": {
+        "archiveSha256": "08ecaa02f1c9c25d17ccc257dcfcace2df45c70268382db2eb60bd4a4bec1899",
+        "artifact": "18179453732",
+        "host": "macos-x86_64",
+        "recordSha256": "82834fc42cec6d567e3a63e2f210226e0fb95726feff40e98ed8b099c5cc214d",
+        "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+        "run": "52598202532",
+        "schema": "llvqm.artifact/1"
+      },
+      "capabilitiesSha256": "8b32c6f196d5b712e6d48075db336db923e6f47ea5cee7358d7974b56f87dd03",
+      "changedFilesFromUnsigned": [
+        "bin/llvqm",
+        "bin/llvqm-checker",
+        "bin/llvqm-inventory",
+        "bin/llvqm-link",
+        "lean/bin/lean",
+        "lean/lib/lean/libInit_shared.dylib",
+        "lean/lib/lean/libLake_shared.dylib",
+        "lean/lib/lean/libleanshared.dylib",
+        "lean/lib/lean/libleanshared_1.dylib",
+        "lean/lib/lean/libleanshared_2.dylib",
+        "lib/libllvqm_LLVQM.dylib"
+      ],
+      "commonFiles": 12103,
+      "componentFiles": 149,
+      "componentSha256": "7449b5a35beaad425d3b97fdd4e8b520fb77d48869c0564b213a3f0336c44fad",
+      "host": "macos-x86_64",
+      "images": 11,
+      "installation": {
+        "bell": "11",
+        "gatekeeper": "verified",
+        "identifier": "org.llvqm.cli.x86-64",
+        "images": [
+          "lean/lib/lean/libInit_shared.dylib",
+          "lean/lib/lean/libleanshared.dylib",
+          "lean/lib/lean/libleanshared_1.dylib",
+          "lean/lib/lean/libleanshared_2.dylib",
+          "lean/lib/lean/libLake_shared.dylib",
+          "lib/libllvqm_LLVQM.dylib",
+          "lean/bin/lean",
+          "bin/llvqm-link",
+          "bin/llvqm-checker",
+          "bin/llvqm",
+          "bin/llvqm-inventory"
+        ],
+        "location": "/Library/LLVQM/0.1.4/x86_64",
+        "manifestSha256": "c57648008b9b4a8a198615892f8009eb39bed15cf798b0503c72d08f5eaeafd8",
+        "parity": "1",
+        "registered": true,
+        "stapledSha256": "08ecaa02f1c9c25d17ccc257dcfcace2df45c70268382db2eb60bd4a4bec1899",
+        "stapler": "verified",
+        "teamSha256": "01857147683656fc39e6b2b2a1de611b92ea4df20b1725b8402e24b168809f58",
+        "version": "0.1.4"
+      },
+      "installedBytes": 2580326281,
+      "isolationRejections": [
+        "missing-standard",
+        "missing-backend",
+        "same-version",
+        "duplicate",
+        "wrong-host"
+      ],
+      "jobId": 162777817755,
+      "layouts": {
+        "embedded": {
+          "cases": 50,
+          "comparisonSha256": "084e1a0e03e6a217aefd0fb245db63830d8308e53dba919417c5a0b508497697",
+          "passed": true,
+          "smokeSha256": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5"
+        },
+        "standalone": {
+          "cases": 50,
+          "comparisonSha256": "cc807b77ff6846b1ebc5e6a1ba598fb2edb85de0340d9d5fe87690e55ef275aa",
+          "passed": true,
+          "smokeSha256": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+        }
+      },
+      "manifestSha256": "c57648008b9b4a8a198615892f8009eb39bed15cf798b0503c72d08f5eaeafd8",
+      "report": {
+        "id": 18181247876,
+        "name": "report-macos-intel",
+        "zipBytes": 580505,
+        "zipSha256": "37ca9e6e3c81f0252d9b85b90efc6fef37279a59de06753dcb53026b7713d39b"
+      },
+      "reportSha256": "423803320be75c4fdb1667698a4f646051f01cfff8eabd23f3a81318c5d4b08b",
+      "runnerArch": "X64",
+      "sharedBytes": 2248893624,
+      "sharedSha256": "931586a9b84398abd798542730a912ff622f9aa28b14349c8e15eee364c0efd9",
+      "smoke": {
+        "embedded": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5",
+        "standalone": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+      },
+      "staticLean": [
+        "bin/llvqm",
+        "bin/llvqm-checker"
+      ],
+      "system": "macOS-15.8.3-x86_64-i386-64bit",
+      "url": "https://github.com/llvqm/llvqm-project/actions/runs/52604239439/job/162777817755",
+      "wsl": null
+    },
+    "windows-wsl2": {
+      "archiveBytes": 737968672,
+      "attempt": "1",
+      "binding": {
+        "archiveSha256": "9ecd3699e7913e4ecee1b0651786e01be2ede7dc78875d973c392f3c43f7b0c7",
+        "artifact": "18149986787",
+        "host": "linux-x86_64",
+        "recordSha256": "83ad6d2f4d07dc00f8e7298e914a64ce4db5868e7e9efef0dac5b9eed75a08a0",
+        "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+        "run": "52532113851",
+        "schema": "llvqm.artifact/1"
+      },
+      "capabilitiesSha256": "d6a3bdcefe2c732610bacba0bd9f2590951f06e40ddae2ff0464c710895b4000",
+      "changedFilesFromUnsigned": [],
+      "commonFiles": 12103,
+      "componentFiles": 110,
+      "componentSha256": "fcf13f15bb854018afcb09199e4a8fa3fa7464277ca5b35c7da2a01eb60a1eaf",
+      "host": "linux-x86_64",
+      "images": 11,
+      "installation": null,
+      "installedBytes": 2639484208,
+      "isolationRejections": [
+        "missing-standard",
+        "missing-backend",
+        "same-version",
+        "duplicate",
+        "wrong-host"
+      ],
+      "jobId": 162777817905,
+      "layouts": {
+        "embedded": {
+          "cases": 50,
+          "comparisonSha256": "9b4d8b945c55d95da552ca114ef07ca160413607013e95f4ec076551893bac8a",
+          "passed": true,
+          "smokeSha256": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5"
+        },
+        "standalone": {
+          "cases": 50,
+          "comparisonSha256": "776c2e46ee8dd37faf559c867bbfb93c59c821cbac09b0e3541286907c4dd118",
+          "passed": true,
+          "smokeSha256": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+        }
+      },
+      "manifestSha256": "2ddfc889608bd0165c1bfc7949d20920c43ff719ebd6ab6a54d7887c6a75031d",
+      "report": {
+        "id": 18181075783,
+        "name": "report-windows-wsl2",
+        "zipBytes": 578986,
+        "zipSha256": "db13153863010775ef11b37fc159013b50a24b412fe1d11213b9f75e3802b08a"
+      },
+      "reportSha256": "666022daedaa6018801102a3b14e8559e7c26576e4eb92abfa34740d98fed38d",
+      "runnerArch": "X64",
+      "sharedBytes": 2298794320,
+      "sharedSha256": "f26ef7ba37450ae6decb5799272bb823029603f7ab5fec5d6422bea5b4ca727f",
+      "smoke": {
+        "embedded": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5",
+        "embedded-mounted": "c7fc7884b7fb3dfcd3af8c80e47d328860d423178bb0b847c2a899bbd7660ae5",
+        "standalone": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe",
+        "standalone-mounted": "28a26091b1e494721b9154c103fe5dbd3d5603749596619f5dcf572fa4900ffe"
+      },
+      "staticLean": [
+        "bin/llvqm",
+        "bin/llvqm-checker"
+      ],
+      "system": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "url": "https://github.com/llvqm/llvqm-project/actions/runs/52604239439/job/162777817905",
+      "wsl": {
+        "distribution": "Ubuntu-24.04",
+        "kernel": "6.18.58.1-microsoft-standard-WSL2",
+        "machine": "x86_64",
+        "observed": "* Ubuntu-24.04    Running         2",
+        "version": 2
+      }
+    }
+  },
+  "indexSha256": "ffbeda6b4d26a5295595a4414a923515aff3dfcf0f272af075f44884cf30e367",
+  "linuxWslSameBytes": true,
+  "offlineChecks": "passed",
+  "perLayout": 50,
+  "productsRun": "52598202532",
+  "profile": "offline",
+  "reference": {
+    "revision": "b9539f8f5d3eb0e0d12f3f67a054fbc84284544d",
+    "sourceSha256": "16ec2a8c249cbe40d55ca5dca33da888e2d4f6b3659764449ea088822e2e1caf",
+    "version": "0.1.3"
+  },
+  "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+  "run": "52604239439",
+  "sourceSha256": "7b7506a0c6b1130f81f96e73faa6f0ae13f6cece8edb62bf335b6e0019112f3b",
+  "totalObservations": 400,
+  "version": "0.1.4"
+}

@@ -1,0 +1,27 @@
+embedded 0 --version --json
+embedded 0 run parity.llc
+embedded 0 run changed parity.llc
+embedded 0 compile changed parity.llc -o parity.llcir
+embedded 0 verify parity.llcir
+embedded 2 run parity.llcir
+embedded 0 run select.llc
+embedded 0 run changed select.llc
+embedded 0 compile changed select.llc -o select.llcir
+embedded 0 verify select.llcir
+embedded 2 run select.llcir
+embedded 0 run ordered.llc
+embedded 0 run ordered.llc --json
+embedded 1 compile hidden.llc -o previous.llcir
+embedded 1 compile missing.llc -o previous.llcir
+embedded 1 compile duplicate.llc -o previous.llcir
+embedded 0 compile bell.llq -o saved bell.llqir
+embedded 0 verify saved bell.llqir
+embedded 0 run saved bell.llqir --samples .25,.25
+embedded 0 run adaptive.llq --samples .25,.75,.25,.75
+embedded 0 run first-hit-v2.llq --inputs {"want":true} --samples .25,.75
+embedded 0 run host-v2.llc --inputs {"n":"21"}
+embedded 3 run host-v2.llc --inputs {"n":"21"} --max-steps 0 --json
+embedded 1 verify leak-Qleisli.llc
+embedded 1 verify leak-QPTL.llc
+embedded 1 run parity.llc -I HOME/foreign
+embedded offline checks passed
