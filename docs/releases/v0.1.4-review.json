@@ -1,0 +1,7 @@
+{
+  "version": "0.1.4",
+  "archive": "7b7506a0c6b1130f81f96e73faa6f0ae13f6cece8edb62bf335b6e0019112f3b",
+  "agent": "Codex source reviewer",
+  "decision": "approve",
+  "reason": "All 589 source files match the reviewed commit and inventory. Both successful CI runs produced this exact archive, with 344 audited proofs and six verified device outputs per run. This approval covers the source archive only."
+}

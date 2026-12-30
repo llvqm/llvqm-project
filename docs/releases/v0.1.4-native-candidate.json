@@ -1,0 +1,13 @@
+{
+  "archive": "ffbeda6b4d26a5295595a4414a923515aff3dfcf0f272af075f44884cf30e367",
+  "buildRun": "52532113851",
+  "jobsSha256": "ae1368d8f5126d85625a61d6450d2a0f3c00d27c5c5daa60c84556830d524b35",
+  "matrixSha256": "83e2018cc998c863938cb21021c765ef6cc55d179ce0af12703147b0eb8ec3e9",
+  "productsRun": "52598202532",
+  "revision": "a858a878159dfe402cadfce1dac851281cd0578f",
+  "run": "52604239439",
+  "schema": "llvqm.native-reference/1",
+  "sourceSha256": "7b7506a0c6b1130f81f96e73faa6f0ae13f6cece8edb62bf335b6e0019112f3b",
+  "teamSha256": "01857147683656fc39e6b2b2a1de611b92ea4df20b1725b8402e24b168809f58",
+  "version": "0.1.4"
+}

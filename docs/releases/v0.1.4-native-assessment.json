@@ -1,0 +1,18 @@
+{
+  "indexSha256": "ffbeda6b4d26a5295595a4414a923515aff3dfcf0f272af075f44884cf30e367",
+  "linuxSha256": "9ecd3699e7913e4ecee1b0651786e01be2ede7dc78875d973c392f3c43f7b0c7",
+  "matrixSha256": "83e2018cc998c863938cb21021c765ef6cc55d179ce0af12703147b0eb8ec3e9",
+  "reasons": [],
+  "review": {
+    "agent": "Codex native distribution reviewer",
+    "archive": "ffbeda6b4d26a5295595a4414a923515aff3dfcf0f272af075f44884cf30e367",
+    "decision": "approve",
+    "reason": "The index and all four files match their pinned digests. Both notarized Mac installers passed native installation checks. Linux and WSL2 used identical bytes. All 400 offline CLI comparisons passed, and the source approval matches.",
+    "version": "0.1.4"
+  },
+  "run": "52604239439",
+  "schema": "llvqm.native-assessment/1",
+  "source": "pass",
+  "verdict": "pass",
+  "version": "0.1.4"
+}

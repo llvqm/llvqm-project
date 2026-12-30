@@ -1,0 +1,7 @@
+{
+  "version": "0.1.4",
+  "archive": "ffbeda6b4d26a5295595a4414a923515aff3dfcf0f272af075f44884cf30e367",
+  "agent": "Codex native distribution reviewer",
+  "decision": "approve",
+  "reason": "The index and all four files match their pinned digests. Both notarized Mac installers passed native installation checks. Linux and WSL2 used identical bytes. All 400 offline CLI comparisons passed, and the source approval matches."
+}
