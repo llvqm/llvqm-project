@@ -143,9 +143,31 @@ instance : FromJson Program where
     return { inputs := ← field j "inputs", qubits := ← field j "qubits", params := ← field j "params"
              registers, coefficients, entry := ← field j "entry", blocks := ← field j "blocks" }
 
+/-- Control documents and their request envelopes use JSON numbers only
+    for bounded structural integers. Check the spelling before the JSON
+    parser converts numbers. Literal Nats and angles travel as strings. -/
+def parseDataJson (text : String) : Result Json := do
+  let mut quoted := false
+  let mut escaped := false
+  let mut digits := 0
+  for c in text do
+    if quoted then
+      if escaped then escaped := false
+      else if c == '\\' then escaped := true
+      else if c == '"' then quoted := false
+    else if c.isDigit then
+      digits := digits + 1
+      if digits > 20 then throw "JSON integer exceeds 20 digits"
+    else
+      if digits != 0 && (c == '.' || c == 'e' || c == 'E') then
+        throw "expected a JSON integer without fraction or exponent"
+      digits := 0
+      quoted := c == '"'
+  Json.parse text
+
 def readIR (text : String) : Result Checked := do
   if text.utf8ByteSize > 16 * 1024 * 1024 then throw "LLQIR 2 input exceeds 16 MiB"
-  let p : Program ← fromJson? (← Json.parse text)
+  let p : Program ← fromJson? (← parseDataJson text)
   p.validate
 
 def readClassical (text : String) : Result Classical := do

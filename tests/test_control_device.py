@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import llvqm
 from llvqm import control_device, execution_profile, h2, kingston, profile_cost
@@ -58,6 +59,36 @@ control def parity : Bool := do
             self.assertIn("measurement bits", issue["message"])
             self.assertIn("after the shot", issue["suggestion"])
             self.assertNotIn("nested", issue["message"])
+
+    def test_capacity_before_scheduling(self):
+        from llvqm.profiles import profile
+        width = profile("forte")["qubits"]
+        ir = single(measure("a"), bits=["a"], width=width + 1)
+        with patch.object(control_device, "check", side_effect=AssertionError("unexpected schedule")):
+            with self.assertRaisesRegex(llvqm.Error, "capacity"):
+                control_device.validate(ir, arch="forte")
+            report = llvqm.build(ir, targets="forte", budget=1, output_dir=self.root)
+            self.assertEqual(report["status"], 1)
+            self.assertEqual(report["diagnostics"][0]["code"], "capacity")
+            self.assertIsNone(report["directory"])
+            with self.assertRaisesRegex(llvqm.Error, "capacity"):
+                report_data(report, paths=[[.25]])
+        # The same schedule can still be used by a larger target.
+        mixed = control_device.validate(ir, arch=["forte", "h2"])
+        self.assertEqual(mixed["schedule"]["qubits"], width + 1)
+        self.assertEqual(control_device.validate(dict(ir, qubits=width), arch="forte")["schedule"]["qubits"], width)
+
+    def test_recheck_capacity_before_scheduling(self):
+        from llvqm.core import digest
+        from llvqm.profiles import profile
+        report = llvqm.build(aliases(), targets="forte", budget=1, output_dir=self.root)
+        self.assertEqual(report["status"], 0, report["diagnostics"])
+        ir = report["input"]["ir"]
+        ir["qubits"] = profile("forte")["qubits"] + 1
+        report["input"]["hash"] = digest(ir)
+        with patch.object(control_device, "check", side_effect=AssertionError("unexpected schedule")):
+            with self.assertRaisesRegex(llvqm.Error, "capacity"):
+                llvqm.recheck_build(report)
 
     def test_classical_values_and_decisions(self):
         schedule = control_device.validate(arithmetic())["schedule"]

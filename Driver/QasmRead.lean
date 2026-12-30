@@ -6,24 +6,29 @@ without copying the rest of the circuit into both branches. -/
 namespace LLVQM.CLI.OpenQasm
 open Lean
 
-private abbrev Values := Std.HashMap Nat Int
-private abbrev Facts := Std.HashMap Nat Bool
+-- Both arms keep their parent state alive. Share unchanged subtrees on a
+-- split instead of copying a whole hash table on the first write.
+private abbrev Values := Std.TreeMap Nat Int
+private abbrev Facts := Std.TreeMap Nat Bool
 
-private def resolve (values : Values) : Bit → IO Int
+private def resolve (values changes : Values) : Bit → IO Int
   | .lit b => pure (if b then -2 else -1)
   | .cell k => do
-    let some v := values[k]? | fail s!"read before write: bit {k}"
+    let some v := changes[k]? <|> values[k]? | fail s!"read before write: bit {k}"
     return v
 
 private def straight (arm : Array Step) (values : Values) : IO (Option (Array Json × Values)) := do
-  let mut current := values
+  -- A write that restores the incoming value has no effect on the join.
+  let mut changes : Values := {}
   let mut ops := #[]
   for step in arm do
     match step with
     | .gate op => ops := ops.push op
-    | .assign k src => current := current.insert k (← resolve current src)
+    | .assign k src =>
+      let v ← resolve values changes src
+      changes := if values[k]? == some v then changes.erase k else changes.insert k v
     | _ => return none
-  return some (ops,current)
+  return some (ops,changes)
 
 private inductive Work where
   | path (todo : List Step) (values : Values) (facts : Facts)
@@ -78,7 +83,7 @@ private def build (steps : Array Step) (l : Layout) (room expansion : Budget) : 
         spend budget 1
         match step with
         | .gate op => ops := ops.push op
-        | .assign dest src => values := values.insert dest (← resolve values src)
+        | .assign dest src => values := values.insert dest (← resolve values {} src)
         | .measure wires cells =>
           spend expansion wires.size
           spend budget (wires.size - 1)
@@ -87,7 +92,7 @@ private def build (steps : Array Step) (l : Layout) (room expansion : Budget) : 
             if let some k := cells[i]? then values := values.insert k (Int.ofNat fresh)
             fresh := fresh+1
         | .branch test yes no =>
-          let slot ← resolve values test
+          let slot ← resolve values {} test
           if slot < 0 || facts.contains slot.toNat then
             let take := if slot < 0 then slot == -2 else facts[slot.toNat]!
             cursor := (if take then yes else no).toList ++ cursor
@@ -96,9 +101,10 @@ private def build (steps : Array Step) (l : Layout) (room expansion : Budget) : 
             let left ← straight yes values
             let right ← straight no values
             if let (some (lops, lv), some (rops, rv)) := (left,right) then
-              if lv.size == rv.size && lv.toList.all (fun (k,v) => rv[k]? == some v) then
+              if lv.size == rv.size && lv.toList == rv.toList then
                 spend budget (yes.size + no.size + 2)
-                stack := .path cursor lv facts :: .join ops slot lops rops :: stack
+                let joined := lv.foldl (fun env k v => env.insert k v) values
+                stack := .path cursor joined facts :: .join ops slot lops rops :: stack
                 break
           stack := .path (yes.toList ++ cursor) values (facts.insert slot.toNat true) ::
                    .path (no.toList ++ cursor) values (facts.insert slot.toNat false) ::

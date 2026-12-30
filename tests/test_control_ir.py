@@ -66,6 +66,19 @@ class ControlIR(unittest.TestCase):
                     '{"format":"llvqm.ir/2",' + json.dumps(flow(0, [block([])], 0))[1:], "duplicate")
         self.check('{"entry":0,' + json.dumps(graph())[1:], "duplicate")
 
+    def test_integer_tokens_and_quoted_values(self):
+        ir = graph(term=dict(op="fail", message='π "1.2" \\ 3E+4 ' + '9'*30 + '\\'))
+        ir["entry"] = ir["blocks"][0]["id"] = 10**20 - 1
+        for classical in (False, True):
+            self.check(ir, classical=classical)
+            for token in ("7.0", "7e0", "7E+0", "7E-1", "1"*21):
+                with self.subTest(token=token, classical=classical):
+                    text = json.dumps(graph()).replace('"entry": 7', '"entry": ' + token)
+                    self.check(text, "JSON integer", classical=classical)
+        # The outer decoder must check before it normalizes the nested program.
+        for mode in ("--device2", "--plan2", "--export2"):
+            self.invoke([CHECKER, mode], '{"program":{"entry":7e0}}', "JSON integer")
+
     def test_cycles_and_joins(self):
         spin = graph(term=dict(op="jump", edge=dict(target=7, args=[])))
         self.check(spin, classical=True)

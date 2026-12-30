@@ -64,7 +64,8 @@ def paths (r : Runtime) (build initial : Json) (records : Array Json)
       data := data.setObjVal! "comparison" (comparison saved jit (keys.length+1))
       rows := rows.push (← livePath src bindings (← samplesOf saved) original savedLimit inputs)
     if !extra.isEmpty then
-      discard <| Device.passed (Device.schedule r ir (toJson bindings) inputs {})
+      let names ← devices (strings build "targets")
+      discard <| Device.passed (Device.schedule r ir (toJson bindings) inputs {} names)
       for draws in extra do
         let out ← observe r ir inputs bindings limit 0 draws
         discard <| signature out

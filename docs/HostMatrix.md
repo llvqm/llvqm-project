@@ -189,10 +189,10 @@ The v0.1.3 release candidates are the source archive and the supplementary
 Linux x86_64 bundle. The Mac rows above test building, linking and running
 standalone programs. They do not qualify a macOS installer.
 
-The Apple Developer ID signing and notarization work in
-[issue 213](https://github.com/llvqm/llvqm-project/issues/213) is deferred
-to v0.1.4. [Issue 209](https://github.com/llvqm/llvqm-project/issues/209)
-tracks the v0.1.4 distribution tests for three packages in four environments.
+Version 0.1.4 was skipped. Repeat the [Developer ID signing and
+notarization checks](https://github.com/llvqm/llvqm-project/issues/213)
+on the v0.1.5 packages. [Issue 209](https://github.com/llvqm/llvqm-project/issues/209)
+tracks the distribution tests for three packages in four environments.
 Apple Silicon and Intel Mac each run their native package. Linux x86_64
 and WSL2 on Windows x86_64 must use the *same* Linux archive and SHA-256.
 The standalone programs transferred here are test inputs for issue 166.

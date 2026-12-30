@@ -27,8 +27,21 @@ def inputIssue (ir : Json) (lines : SourceMap) (reason arch : String) (kind := "
   let some (i,j) := site | return doc.setObjVal! "locations" (.arr #[])
   return (indexed i j doc).setObjVal! "locations" (.arr (lines.known i j))
 
+-- Only build a shared schedule if some requested target can use it.
+-- The later search still checks each pinned profile independently.
+private def requireCapacity (r : Runtime) (ir : Json) (targets : Array String) : Attempt Unit := do
+  require (!targets.isEmpty) "expected a device target"
+  let mut errors := #[]
+  for name in targets do
+    let check : IO Unit := do checkCapacity ir (← profile r name)
+    match ← check.toBaseIO with
+    | .ok _ => return
+    | .error e => errors := errors.push e.toString
+  throw (explain "input" (String.intercalate " / " errors.toList))
+
 def schedule (r : Runtime) (ir bindings inputs : Json) (lines : SourceMap)
-    (source : Option Json := none) (arch := "") : Attempt Schedule := do
+    (targets : Array String) (source : Option Json := none) : Attempt Schedule := do
+  let arch := String.intercalate ", " targets.toList
   if hostIR ir then
     for block in array ir "blocks" do
       if let some j := (array block "ops").findIdx? (string · "op" == "host") then
@@ -37,6 +50,7 @@ def schedule (r : Runtime) (ir bindings inputs : Json) (lines : SourceMap)
           "Use a local executable for Lean host calls."
         throw (inputIssue ir lines msg arch "host" (some (i,j)))
     fail "expected portable control for device output"
+  requireCapacity r ir targets
   let inputs := if inputs == .null then Json.mkObj [] else inputs
   require inputs.getObj?.isOk "--inputs requires a JSON object"
   let req := Json.mkObj [("program",ir),("inputs",inputs),("bindings",bindings)]

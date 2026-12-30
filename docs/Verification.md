@@ -394,11 +394,11 @@ and repacking that extracted archive preserves its original inventory.
 
 ```sh
 python3.12 ci/package.py
-archive="$PWD/dist/llvqm-0.1.4.tar.gz"
+archive="$PWD/dist/llvqm-0.1.5.tar.gz"
 python3.12 ci/package.py --check "$archive"
 dest="$(mktemp -d)"
 tar -xzf "$archive" -C "$dest"
-cd "$dest/llvqm-0.1.4"
+cd "$dest/llvqm-0.1.5"
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r python/requirements.txt \
   -r python/requirements-h2.txt -r python/requirements-metrics.txt
@@ -418,11 +418,11 @@ and GNU binutils. Install the [pinned Rust toolchain and library notices](RustLi
 on the build host. From a clean checkout with a matching source archive, run
 
 ```sh
-archive="$PWD/dist/llvqm-0.1.4.tar.gz"
+archive="$PWD/dist/llvqm-0.1.5.tar.gz"
 commit="$(git rev-parse HEAD)"
 out="$(mktemp -d)"
 .venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --output "$out" --adapters
-.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.4-linux-x86_64.tar.gz"
+.venv/bin/python ci/linux_bundle.py "$archive" --commit "$commit" --check "$out/llvqm-0.1.5-linux-x86_64.tar.gz"
 ```
 
 The [recipe](../ci/linux_bundle.py) compares the source with the checkout,

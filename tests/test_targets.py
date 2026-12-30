@@ -61,6 +61,23 @@ class Targets(unittest.TestCase):
             with self.assertRaisesRegex(l.Error, "expansion limit"):
                 read((header + separate * 6 + "x q;").encode(), "qasm")
 
+    def test_branch_local_bit_updates(self):
+        def branches(code):
+            src = "OPENQASM 3; qubit q; bit m; output bit[2] c; m = measure q; c[0] = 0;"
+            return l.kernel(read((src + code + "x q;").encode(), "qasm"))["blocks"]
+
+        # Both arms have the same effect, despite the extra temporary write.
+        joined = branches("if (m) { c[0] = 1; c[1] = c[0]; c[0] = 0; } else { c[1] = 1; }")
+        self.assertEqual(joined[-1]["one"], joined[-1]["zero"])
+        self.assertEqual(joined[0]["output"], [-1, -2])
+        # A measurement prevents a straight-line join. Undo both the partial
+        # trial and the full first arm before visiting the second arm.
+        split = branches("if (m) { c[0] = 1; c[0] = 1; c[1] = measure q; } else { c[1] = c[0]; }")
+        self.assertEqual(split[split[-1]["one"]]["output"], [-2, 1])
+        self.assertEqual(split[split[-1]["zero"]]["output"], [-1, -1])
+        with self.assertRaisesRegex(l.Error, "not defined on every path"):
+            branches("if (m) { c[1] = 1; }")
+
     def test_copied_operations_are_charged_by_size(self):
         from llvqm.core import SIZE_LIMIT
         source = """OPENQASM 3.0;
@@ -631,6 +648,16 @@ class Backend(unittest.TestCase):
                 _resolve_results(nodes, rename=True)
         graph = _resolve_results(nodes, rename=True)
         self.assertEqual({b["output"][0] for b in graph if b["test"] == -1}, {1, 2})
+
+    def test_result_address_snapshot_budget(self):
+        from llvqm.qir import _resolve_results
+        nodes = [block([]), block([op("measure", 0)], test=-2, one=0, zero=0)]
+        # Two units for the measurement, then one address at each lookup.
+        expected = _resolve_results(nodes, rename=False, room=2)
+        self.assertEqual(_resolve_results(nodes, rename=True, room=4), expected)
+        for room in (2, 3):
+            with self.assertRaisesRegex(l.Error, "expansion limit"):
+                _resolve_results(nodes, rename=True, room=room)
 
     def test_result_expansion_charges_wires_and_angles(self):
         from llvqm.qir import _ResultRead, _resolve_results

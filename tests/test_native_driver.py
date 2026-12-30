@@ -157,6 +157,65 @@ if (data[0]) { value[1] = data[0]; } else { value[1] = 0; }
                     "qubit q; rx(1.0e3000) q;", "qubit q; for int i in [0:200000] { x q; }"):
             self.invoke("verify", "-", "--from", "qasm", text=bad, status=1)
 
+    def test_control_integer_tokens(self):
+        from test_control_ir import graph
+        doc = graph(term=dict(op="fail", message='quoted "1.25" and 7e0'))
+        doc["entry"] = doc["blocks"][0]["id"] = 10**20 - 1
+        for fmt in ("llqir", "llcir"):
+            args = ("verify", "-", "--from", fmt)
+            self.invoke(*args, text=json.dumps(doc))
+            for token in ("7.0", "7e0", "1"*21):
+                with self.subTest(fmt=fmt, token=token):
+                    data = json.dumps(graph()).replace('"entry": 7', '"entry": ' + token)
+                    self.assertIn("JSON integer", self.invoke(*args, text=data, status=1))
+
+    def test_branch_assignments(self):
+        def blocks(arms):
+            source = ("OPENQASM 3; qubit q; bit m; output bit[2] c; m = measure q; c[0] = 0; "
+                      + arms + " x q;")
+            return json.loads(self.invoke("compile", "-", "--from", "qasm", text=source))["blocks"]
+
+        same = blocks("if (m) { c[0] = 1; c[1] = c[0]; c[0] = 0; } else { c[1] = 1; }")
+        self.assertEqual(same[-1]["one"], same[-1]["zero"])
+        self.assertEqual(same[0]["output"], [-1, -2])
+        split = blocks("if (m) { c[0] = 1; c[1] = measure q; } else { c[1] = c[0]; }")
+        self.assertEqual(split[split[-1]["one"]]["output"], [-2, 1])
+        self.assertEqual(split[split[-1]["zero"]]["output"], [-1, -1])
+
+    def test_device_width_before_specialization(self):
+        from llvqm.profiles import profile
+        from test_control_feedback import measure, single
+        width = profile("forte")["qubits"]
+        ir = single(measure("m"), bits=["m"], width=width + 1)
+        args = (DRIVER, "build", "-", "--from", "llqir", "--target", "forte", "--budget", "1",
+                "--json", "--inputs", '{"unused":true}')
+        # An unused input would be rejected by the scheduler. The width
+        # check comes first only if none of the selected devices can fit.
+        for targets, size, code in [((), width + 1, "capacity"),
+                                    (("--target", "h2"), width + 1, "llvqm.device.control"),
+                                    ((), width, "llvqm.device.control")]:
+            with self.subTest(targets=targets, size=size):
+                p = subprocess.run([*args, *targets], cwd=self.root, env=self.env, text=True,
+                                   input=json.dumps(dict(ir, qubits=size)), capture_output=True, timeout=30)
+                self.assertEqual(p.returncode, 1, p.stderr)
+                report = json.loads(p.stdout)
+                self.assertEqual(report["diagnostics"][0]["code"], code)
+                self.assertIn("capacity" if code == "capacity" else "unused", p.stderr)
+                self.assertIsNone(report["directory"])
+
+    def test_device_width_during_replay(self):
+        from llvqm.core import digest
+        from llvqm.profiles import profile
+        from test_control_device import aliases
+        record = json.loads(self.invoke("build", "-", "--from", "llqir", "--target", "forte",
+                                        "--budget", "1", "--json", text=json.dumps(aliases())))
+        ir = record["input"]["ir"]
+        ir["qubits"] = profile("forte")["qubits"] + 1
+        record["input"]["hash"] = digest(ir)
+        for args in [("verify-build", "-"), ("report", "-", "--path-samples", ".25", "-o", "extra.htm")]:
+            self.assertIn("capacity", self.invoke(*args, text=json.dumps(record), status=1))
+        self.assertFalse((self.root / "extra.htm").exists())
+
     def test_physical_joins(self):
         flags = ("check-isa", "-", "--target", "ibm-kingston-composer-v1")
         text = """OPENQASM 3.0;

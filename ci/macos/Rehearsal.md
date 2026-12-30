@@ -99,7 +99,7 @@ python3.12 -B ci/macos_notary.py check --target "$target" --revision "$revision"
   --input "$work/signed" --signing-sha256 "$signing_sha256" --signed-sha256 "$signed_sha256"
 ```
 
-The v0.1.4 procedure stops here for rehearsals. Only the protected
+The v0.1.5 procedure stops here for rehearsals. Only the protected
 [distribution jobs](Distribution.md) submit full products and resume
 requests for this release. Keep every rehearsal private.
 

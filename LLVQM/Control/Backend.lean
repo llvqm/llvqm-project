@@ -120,7 +120,7 @@ instance : Lean.ToJson Exit where
 deriving instance Lean.ToJson for Case, Code
 
 def request (text : String) : Result String := do
-  let obj ← Json.parse text
+  let obj ← parseDataJson text
   let fmt ← obj.getObjValAs? Format "target"
   let ready ← Export.readRequest obj
   let code := toJson (compile fmt ready.2.program)

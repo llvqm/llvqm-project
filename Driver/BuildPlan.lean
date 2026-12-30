@@ -46,14 +46,14 @@ structure Plan where
 
 def Plan.graph (p : Plan) (ir : Json) := (p.schedule.map (·.graph)).getD ir
 
-def prepare (r : Runtime) (src bindings inputs : Json) (skip : Array String := #[])
-    (arch := "") (warn : Option (Diagnostics × Arguments) := none) : Device.Attempt Plan := do
+def prepare (r : Runtime) (src bindings inputs : Json) (targets : Array String)
+    (skip : Array String := #[]) (warn : Option (Diagnostics × Arguments) := none) : Device.Attempt Plan := do
   let ir := field src "ir"
   let control := portableIR ir
   let info := SourceMap.fromRows (array src "locations")
   let mut schedule := none
   if control then
-    schedule := some (← Device.schedule r ir bindings inputs info none arch)
+    schedule := some (← Device.schedule r ir bindings inputs info targets)
   else require (inputs == .null) "--inputs requires a version 2 device program"
   if let some (d,a) := warn then
     let graph := (schedule.map (·.graph)).getD ir
@@ -72,7 +72,7 @@ def prepare (r : Runtime) (src bindings inputs : Json) (skip : Array String := #
     ("passes",toJson passes),("trace",.arr records),("replay",.str "checked"),("rewrites",.arr origins.changes),
     ("result",.str (← r.irDigest optimized))]
   if control && optimized != ir then
-    schedule := some (← Device.schedule r optimized bindings inputs origins (some ir) arch)
+    schedule := some (← Device.schedule r optimized bindings inputs origins targets (some ir))
   return {optimized,optimization,timings := steps.map Device.timing,lines := if control then origins else info,schedule}
 
 def validated (r : Runtime) (src : Json) : IO Json := do

@@ -10,6 +10,8 @@ from .core import Error, UnknownCapability, check, digest, flow, run, width
 from .debug_info import _locations_after, _points
 from .diagnostics import Diagnostic, LocatedError, control_position
 from .metrics import static_size
+from .profiles import profile
+from .search import check_capacity
 
 
 def _error(ir, sites, message, code="control", pos=None, arch=None):
@@ -36,8 +38,27 @@ def validate(ir, bindings=(), inputs=None, info=None, *, arch=None):
     return schedule(ir, bindings, inputs, sites, arch=arch)
 
 
+def _require_capacity(ir, targets):
+    """A shared schedule is useful if at least one selected device fits.
+    The search still checks each target and reports its own verdict."""
+    failures = []
+    for name in targets:
+        try:
+            check_capacity(ir, profile(name))
+        except Error as exc:
+            failures.append(exc)
+        else:
+            return
+    if len(failures) == 1:
+        raise failures[0]
+    failure = UnknownCapability if all(isinstance(e, UnknownCapability) for e in failures) else Error
+    raise failure(" / ".join(map(str, failures)))
+
+
 def schedule(ir, bindings, inputs, sites, *, source=None, arch=None):
     sites = sites or {}
+    targets = (arch,) if isinstance(arch, str) else arch
+    arch = ", ".join(targets) if targets else None
     if ir["format"] == "llvqm.host-layout/1":
         for b in ir["blocks"]:
             for j, op in enumerate(b["ops"]):
@@ -45,6 +66,8 @@ def schedule(ir, bindings, inputs, sites, *, source=None, arch=None):
                     raise _error(ir, sites, f"block {b['id']}, instruction {j}: host-only control cannot run on a device. "
                                  "Use a local executable for Lean host calls.", "host", (b["id"], j), arch)
         raise Error("expected portable control for device output")
+    if targets:
+        _require_capacity(ir, targets)
     if inputs is None:
         inputs = {}
     if not isinstance(inputs, dict) or any(not isinstance(k, str) for k in inputs):

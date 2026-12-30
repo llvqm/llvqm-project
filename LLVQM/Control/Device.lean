@@ -226,16 +226,38 @@ private def step (w : Work) (b : Block) (x : Incoming) : Compute Work := do
   let part : Part := ⟨b.id, x.tickets, ops.toList, sites.push b.ops.length, term⟩
   return {next with parts := next.parts.push part}
 
-private def collect (p : Program) (sorted : Array Block) (inputs : Env) : Compute (Array Part) := do
+private def maxBlocks := 100000
+private def maxScheduleCost := 2000000
+
+/-- Each incoming vector that cannot be joined creates another native
+    block. Reserve its terminator and operations before building the part.
+    Classical operations are evaluated here and never enter the schedule. -/
+private def partCost (b : Block) : Nat := Id.run do
+  let mut cost := 1
+  for op in b.ops do
+    match op with
+    | .compute .. => continue
+    | .gate _ qs angles =>
+      cost := angles.foldl (fun n a => n + a.length) (cost + 1 + qs.length)
+    | .measure .. | .reset _ => cost := cost + 2
+    | .barrier qs => cost := cost + 1 + qs.length
+  return cost
+
+private def collect (p : Program) (sorted : Array Block) (inputs : Env) (budget : Nat) :
+    Compute (Array Part × Nat) := do
+  let mut remaining := min budget maxScheduleCost
   let args ← p.inputs.mapM fun param => read inputs (.ref param.name)
   let start : Incoming := ⟨[0], args, 1, {}⟩
   let mut work : Work := {incoming := ({} : Std.HashMap Nat _).insert p.entry [start]}
   for b in sorted.reverse do
     let incoming := work.incoming.getD b.id []
     work := {work with incoming := work.incoming.erase b.id}
+    let cost := partCost b
     for x in ← join incoming do
+      if work.parts.size ≥ maxBlocks || cost > remaining then throw "native schedule limit exceeded"
+      remaining := remaining - cost
       work ← step work b x
-  return work.parts
+  return (work.parts, remaining)
 
 /- Commit a successor-first schedule. Each edge ticket belongs to exactly
 one incoming value vector. Terminal aliases keep their original order. -/
@@ -246,15 +268,17 @@ private structure Schedule where
   targets : Std.HashMap Nat Nat := {}
   branches : Std.HashMap Nat Nat := {}
   outputs : Std.HashMap (List Nat) Nat := {}
-  budget : Nat := 2000000
+  budget : Nat
 
 private abbrev Write := StateT Schedule Result
 
 private def append (p : Part) (b : LLVQM.Block) (root : Bool) : Write Nat := do
   let s ← get
   let id := s.blocks.size
-  let cost := b.output.length + (if root then p.sites.size else 1)
-  if id ≥ 100000 || cost > s.budget then throw "native schedule limit exceeded"
+  -- Collection already paid for the root. Charge additional decision
+  -- blocks and all output references against the same remaining budget.
+  let cost := b.output.length + (if root then 0 else 1)
+  if id ≥ maxBlocks || cost > s.budget then throw "native schedule limit exceeded"
   let ops := if root then p.ops else []
   let sites := if root then p.sites else #[p.sites.back!]
   set {s with blocks := s.blocks.push {b with ops}, labels := s.labels.push p.label,
@@ -336,28 +360,32 @@ private def checkAngles (p : Program) (bindings : IR.Bindings) : Result Unit := 
             let _ ← locate (IR.coefficients env (← locate (parseAngle p.params angle)))
 
 /-- The range certificate covers every edge before specialization. -/
-def request (text : String) : Result String := do
-  let raw ← Json.parse text
-  let c ← readIR (← raw.getObjVal? "program").compress
+def schedule (c : Checked) (values : Json) (bindings : IR.Bindings)
+    (budget : Nat := maxScheduleCost) : Result Json := do
   let p := c.program
   let sorted ← order p
-  let values ← raw.getObjVal? "inputs"
-  let bindings ← raw.getObjValAs? IR.Bindings "bindings"
   let initial ← Export.inputBounds p values none (some "device")
   let table ← Export.ranges p initial
   checkAngles p bindings
   let inputs ← parseInputs values.compress
-  let build : Compute (Array Part) := do
+  let build : Compute (Array Part × Nat) := do
     let mut env : Env := {}
     for (name, val) in inputs do env := env.insert name (← literal val)
-    collect p sorted env
-  let (parts, t) ← build.run {}
-  let (_, s) ← (emit t parts).run {}
+    collect p sorted env budget
+  let ((parts, remaining), t) ← build.run {}
+  let (_, s) ← (emit t parts).run {budget := remaining}
   let schedule : Flow := {qubits := p.qubits, registers := p.registers, coefficients := p.coefficients,
                           params := p.params, blocks := s.blocks}
   let _ ← schedule.validate
   let ranges := p.blocks.map fun b => (b.id, (table.getD b.id {}).caps)
-  return (Json.mkObj [("blocks", toJson s.blocks), ("labels", toJson s.labels),
-                      ("sites", toJson s.sites), ("ranges", toJson ranges)]).compress
+  return Json.mkObj [("blocks", toJson s.blocks), ("labels", toJson s.labels),
+                     ("sites", toJson s.sites), ("ranges", toJson ranges)]
+
+def request (text : String) : Result String := do
+  let raw ← parseDataJson text
+  let c ← readIR (← raw.getObjVal? "program").compress
+  let values ← raw.getObjVal? "inputs"
+  let bindings ← raw.getObjValAs? IR.Bindings "bindings"
+  return (← schedule c values bindings).compress
 
 end LLVQM.Control.Device

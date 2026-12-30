@@ -60,7 +60,7 @@ def _control_paths(data, build, records, paths, max_qubits):
                                   jit="jit" in saved, stages=len(stages))
         add(saved["samples"], saved["original"], build.get("maxQubits", max_qubits))
     if paths:
-        validate(ir, bindings, inputs)
+        validate(ir, bindings, inputs, arch=devices(build["targets"]))
         limit = static_size(ir)
         for samples in paths:
             result = run(ir, bindings=bindings, inputs=inputs, samples=samples, max_qubits=max_qubits,

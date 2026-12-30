@@ -51,12 +51,12 @@ private def Request.initial (q : Request) : Batch :=
     ("targets",toJson q.targets),("bindings",q.search.bindings),("devices",Json.mkObj []),
     ("files",.arr #[]),("directory",.null)]}
 
-private def load (r : Runtime) (d : Diagnostics) (a : Arguments) (arch : String) : Device.Attempt Json := do
+private def load (r : Runtime) (d : Diagnostics) (a : Arguments) (targets : Array String) : Device.Attempt Json := do
   let p ← checkedProgram r d a
   let src ← inputRecord r a p true
   if hostIR p.ir then
     let info := SourceMap.fromRows (array src "locations")
-    discard <| Device.schedule r p.ir (.arr #[]) (Json.mkObj []) info none arch
+    discard <| Device.schedule r p.ir (.arr #[]) (Json.mkObj []) info targets
   return src
 
 private def sourceFailure (d : Diagnostics) (batch : Batch) (issue : Json) : IO Batch := do
@@ -71,14 +71,13 @@ private def sourceFailure (d : Diagnostics) (batch : Batch) (issue : Json) : IO 
   return {out with emitted := out.diagnostics.size}
 
 private def perform (r : Runtime) (d : Diagnostics) (a : Arguments) (q : Request) : IO Batch := do
-  let arch := String.intercalate ", " q.targets.toList
-  let src ← match ← check "input" (load r d a arch) with
+  let src ← match ← check "input" (load r d a q.targets) with
     | .ok src => pure src
     | .error issue => return ← sourceFailure d q.initial issue
   let mut batch := q.initial.put "input" src
   if portableIR (field src "ir") then
     batch := batch.put "inputs" (if q.inputs == .null then Json.mkObj [] else q.inputs)
-  let prepareAll := prepare r src q.search.bindings q.inputs #[] arch (some (d,a))
+  let prepareAll := prepare r src q.search.bindings q.inputs q.targets #[] (some (d,a))
   let plan ← match ← check "optimization" prepareAll with
     | .ok plan => pure plan
     | .error issue => return batch.failure issue

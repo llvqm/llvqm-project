@@ -22,9 +22,14 @@ key `gpg.format ssh` and `gpg.ssh.allowedSignersFile`. Register the public key
 on GitHub as a signing key so that GitHub reports the tag as verified. Keep the
 private key outside the repository and outside CI.
 
-## v0.1.4 native release
+## v0.1.5 native release
 
-Use the [source and native assessments](../../evaluation/README.md#assess-v014-native-distributions)
+Version 0.1.4 was skipped. Keep its signed tag and historical records
+intact. Regenerate all evidence for the new version. Before tagging,
+review outstanding private reports against the exact source and package
+contents. Keep undisclosed details in the private review.
+
+Use the [source and native assessments](../../evaluation/README.md#assess-v015-native-distributions)
 and [production installation checks](../../ci/macos/Distribution.md).
 Keep both decisions, their reference files, the final `index.json` and a
 list of checksums under `docs/releases/`. The signed annotated tag must
@@ -36,10 +41,10 @@ commit from the signed record commit.
 Prepare a fresh directory with just these assets and their `.sha256`
 sidecars. Compare each byte digest to the signed record.
 
-- `llvqm-0.1.4.tar.gz`
-- `llvqm-0.1.4-linux-x86_64-native.tar.gz`
-- `llvqm-0.1.4-macos-x86_64.pkg`
-- `llvqm-0.1.4-macos-arm64.pkg`
+- `llvqm-0.1.5.tar.gz`
+- `llvqm-0.1.5-linux-x86_64-native.tar.gz`
+- `llvqm-0.1.5-macos-x86_64.pkg`
+- `llvqm-0.1.5-macos-arm64.pkg`
 - `index.json`
 
 Supply the exact files, manifests, capability records, compatibility
@@ -49,6 +54,25 @@ rehearsals. With separate maintainer authorization, sign and verify the
 tag as below, create a draft with the entire ten-file set, and reconcile
 all ten names and digests before publication. Include the supported hosts,
 installation procedure and source changes in the release notes.
+
+## v0.1.6 Kingston hardware check
+
+Before publishing v0.1.6, complete [issue 273](https://github.com/llvqm/llvqm-project/issues/273)
+outside public CI. Keep v0.1.6 on hold if the result is missing or
+inconclusive. Identify the v0.1.6 candidate revision and source digest.
+Build [the Bell example](../../examples/device/bell.llq) with
+`--target kingston`, run `llvqm verify-build`, and retain the OpenQASM 3
+file and SHA-256. Record the shot count, expected outcomes and thresholds
+for correlation and the balance of `00` and `11` before submitting.
+
+With authorization, select `ibm_kingston` explicitly through the IBM
+Quantum API. Preserve the physical qubits and readout mapping through
+any conversion. Retrieve the completed job's measurements and decode
+them in [public bit order](../Native.md#physical-openqasm-30).
+Link a sanitized record on the issue with the candidate, circuit, file
+digest, backend, execution date, job reference, shots, observed counts
+and verdict. Only a passing physical run on the specified backend
+satisfies this gate. Keep credentials and account details private.
 
 ## Earlier source and supplementary Linux releases
 

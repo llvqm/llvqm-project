@@ -1,6 +1,7 @@
 import LLVQM
 import LLVQM.Control.Lower
 import LLVQM.Control.Backend
+import LLVQM.Control.Device
 import LLVQM.Warnings
 import LLVQM.Placement
 import LLVQM.Target.Phase
@@ -646,6 +647,24 @@ private def testControlIR : IO Unit := do
     { id := 1, ops := [.compute "b" .not [.nat 1]], term := .ret [] }] }
   requireTest (!invalid.validate.isOk) "type error in a directly constructed program"
 
+private def testDeviceBudget : IO Unit := do
+  let p : Control.Program := {
+    entry := 0, qubits := 2, registers := [⟨"out", 1⟩]
+    blocks := #[
+      { id := 0, ops := [.measure "m" 0]
+        term := .br (.ref "m") ⟨1, []⟩ ⟨2, [.bool false]⟩ },
+      { id := 1, ops := [.measure "b" 1], term := .jump ⟨2, [.ref "b"]⟩ },
+      { id := 2, params := [⟨"bit", .bool⟩]
+        ops := [.gate .rz [0] ["pi/2"], .barrier [0, 1], .reset 1], term := .ret [.ref "bit"] }] }
+  let checked ← IO.ofExcept p.validate
+  -- Each measurement block costs 3. The arm-local result requires two
+  -- copies of block 2, each costing 1 + 6 + 3 + 2 + 1 (including output).
+  let run := fun n => Control.Device.schedule checked (Lean.Json.mkObj []) [] n
+  discard <| IO.ofExcept (run 32)
+  for limit in [29, 31] do
+    let .error "native schedule limit exceeded" := run limit
+      | throw (IO.userError "wrong native schedule accounting")
+
 private def testClassicalMachine : IO Unit := do
   let ports : List Control.Param := [⟨"a", .nat⟩, ⟨"b", .nat⟩]
   let p : Control.Program := {
@@ -752,6 +771,7 @@ def main : IO Unit := do
   testControlHost
   testClassicalMachine
   testControlIR
+  testDeviceBudget
   testClassical
   testWarnings
   testPassLaws
